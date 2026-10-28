@@ -10,8 +10,8 @@ control is applied in SQL before any row is retrieved (CLAUDE.md rule 4).
 Who can access what:
 - owner: everything about their own conversations
 - shared users: what their grant's level allows (viewer or editor)
-- admins: can view every conversation, but cannot edit or share ones they
-  neither own nor were granted (those still need ownership or a share)
+- admins: can view and edit every conversation, but cannot share ones they
+  do not own (sharing stays with the owner)
 """
 
 from typing import Any, TypeVar
@@ -31,7 +31,7 @@ def accessible_conversation_ids(
     user: User, level: AccessLevel = AccessLevel.VIEWER
 ) -> Select[Any] | CompoundSelect:
     """SQL selecting the ids of conversations `user` can access at `level` or above."""
-    if user.role == Role.ADMIN and level == AccessLevel.VIEWER:
+    if user.role == Role.ADMIN and level != AccessLevel.OWNER:
         return select(Conversation.id)
     owned = select(Conversation.id).where(Conversation.owner_id == user.id)
     if level == AccessLevel.OWNER:

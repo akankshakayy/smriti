@@ -1,6 +1,6 @@
 """A user must never read, list or search a conversation they have no access to.
 
-Admins are the exception: they can view (not edit or share) every conversation.
+Admins are the exception: they can view and edit (not share) every conversation.
 """
 
 import uuid
@@ -28,7 +28,7 @@ SECRET_WORD = "zanzibar"
 class World:
     alice: Actor  # owns the conversation
     bob: Actor  # ordinary member, no access
-    carol: Actor  # admin: may view everything, not share
+    carol: Actor  # admin: may view and edit everything, not share
     dave: Actor  # another member, no access
     conversation_id: uuid.UUID
     segment_id: uuid.UUID
@@ -161,9 +161,11 @@ def test_query_helper_filters_in_sql(world: World, sessions: sessionmaker[Sessio
         assert session.scalars(restrict_to_accessible(stmt, bob, col)).all() == []
         assert len(session.scalars(restrict_to_accessible(stmt, alice, col)).all()) == 1
         assert len(session.scalars(restrict_to_accessible(stmt, carol, col)).all()) == 1
-        # Admin view access does not extend to editing.
+        # Admins can edit everything, but owner-level actions (sharing) stay with the owner.
         editable = restrict_to_accessible(stmt, carol, col, AccessLevel.EDITOR)
-        assert session.scalars(editable).all() == []
+        assert len(session.scalars(editable).all()) == 1
+        owned = restrict_to_accessible(stmt, carol, col, AccessLevel.OWNER)
+        assert session.scalars(owned).all() == []
         convs = restrict_to_accessible(select(Conversation), bob, Conversation.id)
         assert session.scalars(convs).all() == []
 

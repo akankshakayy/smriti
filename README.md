@@ -108,7 +108,7 @@ curl -s http://127.0.0.1:8000/auth/me -H "Authorization: Bearer <access_token>"
 | `GET /search?q=...` | logged in | keyword search over transcripts you can access |
 | `POST /conversations/{id}/shares`, `DELETE /conversations/{id}/shares/{user_id}` | owner | share as `viewer` or `editor`, or revoke |
 
-Roles: `admin` manages users and can view every conversation (but only the owner can share it); `member` sees only conversations they own or that were shared with them. Every read, edit, share, export, deletion and login attempt is written to the `audit_log` table.
+Roles: `admin` manages users and can view and edit every conversation (but only the owner can share it); `member` sees only conversations they own or that were shared with them. Every read, edit, share, export, deletion and login attempt is written to the `audit_log` table.
 
 ## Development
 
