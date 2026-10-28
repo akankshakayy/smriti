@@ -104,11 +104,11 @@ curl -s http://127.0.0.1:8000/auth/me -H "Authorization: Bearer <access_token>"
 | `GET /auth/me` | logged in | current user |
 | `GET/POST /admin/users`, `PATCH /admin/users/{id}` | admin | list, create, change role / deactivate / reset password |
 | `POST /conversations`, `GET /conversations` | logged in | create; list only the conversations you can access |
-| `GET /conversations/{id}`, `GET /conversations/{id}/segments` | viewer+ | read |
+| `GET /conversations/{id}`, `GET /conversations/{id}/segments` | viewer+ or admin | read |
 | `GET /search?q=...` | logged in | keyword search over transcripts you can access |
 | `POST /conversations/{id}/shares`, `DELETE /conversations/{id}/shares/{user_id}` | owner | share as `viewer` or `editor`, or revoke |
 
-Roles: `admin` manages users; `member` is everyone else. **Admins cannot see conversations they were not given access to.** Every read, edit, share, export, deletion and login attempt is written to the `audit_log` table.
+Roles: `admin` manages users and can view every conversation (but only the owner can share it); `member` sees only conversations they own or that were shared with them. Every read, edit, share, export, deletion and login attempt is written to the `audit_log` table.
 
 ## Development
 
