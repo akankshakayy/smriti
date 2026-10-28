@@ -1,0 +1,46 @@
+"""Central configuration for all Smriti Python services.
+
+Values come from environment variables, falling back to a `.env` file in the
+working directory. Every variable here must also appear in `.env.example`.
+"""
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    app_env: Literal["dev", "test", "prod"] = "dev"
+    log_level: str = "INFO"
+
+    postgres_host: str = "localhost"
+    postgres_port: int = 5432
+    postgres_db: str = "smriti"
+    postgres_user: str = "smriti"
+    postgres_password: SecretStr
+
+    # Relative paths resolve against the working directory (the repo root via make).
+    storage_dir: Path = Path("data/storage")
+
+    worker_poll_interval_seconds: float = Field(default=3.0, gt=0)
+    job_max_attempts: int = Field(default=3, ge=1)
+    # Delay before retry n is job_retry_backoff_seconds * 2**(n-1).
+    job_retry_backoff_seconds: float = Field(default=10.0, ge=0)
+
+    @property
+    def database_url(self) -> str:
+        password = self.postgres_password.get_secret_value()
+        return (
+            f"postgresql+psycopg://{self.postgres_user}:{password}"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        )
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()  # type: ignore[call-arg]  # required fields come from the environment

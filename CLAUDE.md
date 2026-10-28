@@ -1,0 +1,66 @@
+# CLAUDE.md
+
+Permanent context for this project. Read this before making changes.
+
+## Project
+
+**Smriti** is v1 of Eko's Conversation Intelligence & Organizational Memory Platform.
+
+## v1 Goal
+
+A desktop app records meetings:
+- **Online meetings:** system audio + microphone, captured as **two separate tracks**.
+- **In-room meetings:** microphone only.
+
+After the meeting, the backend:
+1. Transcribes precisely (English, Hindi, Hinglish).
+2. Labels speakers.
+3. Summarizes: summary, decisions, commitments, action items.
+4. Stores everything.
+
+An agent then answers questions about past meetings and documents, **with citations**.
+
+## Architecture (monorepo)
+
+| Path        | Purpose                                   | Stack                                                        |
+|-------------|-------------------------------------------|--------------------------------------------------------------|
+| `/backend`  | API and core domain logic                 | Python 3.11, FastAPI, SQLAlchemy 2.x, Alembic, Pydantic v2, `uv` |
+| `/worker`   | Background jobs for the processing pipeline | Python process polling the Postgres `jobs` table           |
+| `/web`      | Review app                                | React + TypeScript + Vite                                    |
+| `/desktop`  | Meeting recorder (Windows first)          | Tauri (Rust + React/TS)                                      |
+| `/indexer`  | Document indexer for files on a mounted file share | Python                                              |
+| `/eval`     | Benchmark and evaluation scripts          | Python                                                       |
+
+**Infra:** `docker-compose` runs only Postgres 16 + pgvector. Backend and worker run on the host with `uv`.
+
+## v1 is localhost-only
+
+v1 runs on one machine; scalability comes later. Two things are deliberately behind interfaces so they can be upgraded without touching callers:
+
+- **Storage:** `smriti_backend.storage.Storage` (`save`, `open`, `delete`, `exists`), keyed by relative names like `meetings/42/audio/mic.wav`. Today: `LocalFileStorage` under `STORAGE_DIR`. Later: object storage. Always get it via `get_storage()`; **never use raw file paths** for stored data. `save` refuses to overwrite unless `overwrite=True` (supports rule 2).
+- **Jobs:** `smriti_backend.jobs.JobQueue` (`enqueue`, `claim_next`, `mark_succeeded`, `mark_failed`, `requeue_running`). Today: `PostgresJobQueue` on the `jobs` table, polled by a single worker process (`make worker`) that runs one stage at a time with exponential-backoff retries. Later: a real broker. Always get it via `get_job_queue()`.
+  - State machine (`jobs/states.py`): `pending → running → succeeded | failed`, plus `running → pending` for a retry. Change status only via `Job.transition()`.
+  - Stage handlers live in `worker/src/smriti_worker/stages.py` (`HANDLERS`). Raise `PermanentError` to fail without retrying.
+
+## Non-negotiable rules
+
+1. **On-premises only.** No calls to cloud AI APIs. The LLM is reached through an OpenAI-compatible endpoint configured by env var (Ollama in dev, vLLM in production).
+2. **Immutable source data.** Original audio and raw ASR output are never modified. Corrections and normalized text are stored as separate versions.
+3. **Cite everything.** Every AI-generated claim (summary point, decision, commitment, answer) must cite transcript segment IDs or document chunk IDs. If there is no evidence, say "unknown". Never invent owners, deadlines, decisions, or speaker identities.
+4. **Access control before retrieval.** Enforce permissions in the database query before retrieval, never only after generation.
+5. **Audit everything.** Every access, edit, export, and deletion is written to an audit log.
+6. **No covert recording.** Recording state must always be visible to the user.
+7. **No hard-coded config.** All model names, devices (`cuda`/`cpu`), and endpoints come from config/env.
+
+## Commands
+
+`make dev` (Postgres + migrations + backend + worker, labelled logs, via `scripts/devrun.py`) · `make up` (Postgres) · `make migrate` · `make backend` · `make worker` · `make test` · `make test-integration` · `make lint` · `make format` · `make health` · `make down`.
+Python is a uv workspace (root `pyproject.toml`; members `backend`, `worker`). Settings: `backend/src/smriti_backend/settings.py`. Integration tests are marked `@pytest.mark.integration` and only run with `--integration`; they use a throwaway `<POSTGRES_DB>_test` database.
+
+## Conventions
+
+- Type hints everywhere.
+- `pytest` for tests; every new feature ships with tests.
+- `ruff` for lint and format.
+- Small, focused modules.
+- Keep `.env.example` up to date whenever a new config/env var is added.
