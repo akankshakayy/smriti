@@ -1,11 +1,17 @@
 from fastapi import FastAPI
 
+from smriti_backend.admin.router import router as admin_router
 from smriti_backend.api import health
+from smriti_backend.auth.router import router as auth_router
+from smriti_backend.conversations.router import router as conversations_router
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="Smriti API", version="0.1.0")
     app.include_router(health.router)
+    app.include_router(auth_router)
+    app.include_router(admin_router)
+    app.include_router(conversations_router)
     return app
 
 

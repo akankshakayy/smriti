@@ -1,5 +1,17 @@
 """Imports every ORM model so Base.metadata is complete (used by Alembic)."""
 
+from smriti_backend.access.models import ConversationAccess
+from smriti_backend.audit.models import AuditLog
+from smriti_backend.auth.models import RefreshToken, User
+from smriti_backend.conversations.models import Conversation, TranscriptSegment
 from smriti_backend.jobs.models import Job
 
-__all__ = ["Job"]
+__all__ = [
+    "AuditLog",
+    "Conversation",
+    "ConversationAccess",
+    "Job",
+    "RefreshToken",
+    "TranscriptSegment",
+    "User",
+]

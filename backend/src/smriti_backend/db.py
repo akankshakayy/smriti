@@ -1,6 +1,7 @@
+from enum import StrEnum
 from functools import lru_cache
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, Enum, create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from smriti_backend.settings import get_settings
@@ -10,6 +11,18 @@ CONNECT_TIMEOUT_SECONDS = 5
 
 class Base(DeclarativeBase):
     pass
+
+
+def str_enum(enum: type[StrEnum], name: str) -> Enum:
+    """VARCHAR + CHECK constraint storing the enum's values (not names)."""
+    return Enum(
+        enum,
+        name=name,
+        native_enum=False,
+        create_constraint=True,
+        length=16,
+        values_callable=lambda e: [m.value for m in e],
+    )
 
 
 @lru_cache
