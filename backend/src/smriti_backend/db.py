@@ -36,4 +36,8 @@ def get_engine() -> Engine:
 
 @lru_cache
 def get_sessionmaker() -> sessionmaker[Session]:
+    # Every process that uses the ORM (API, worker, CLI) needs all models
+    # registered, or foreign keys to unimported tables cannot be resolved.
+    import smriti_backend.models  # noqa: F401
+
     return sessionmaker(get_engine(), expire_on_commit=False)
