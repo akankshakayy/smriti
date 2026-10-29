@@ -1,0 +1,166 @@
+"""The `transcribe` stage: speech recognition for every audio track of a conversation.
+
+Writes one raw ASR transcript version (CLAUDE.md rule 2): the model's full output
+as JSON in Storage, plus its segments in the database. Both are written once and
+never modified. Mic and system tracks are transcribed separately; each segment
+records its track, but no speaker identity is invented (rule 3).
+"""
+
+import json
+import logging
+import uuid
+from dataclasses import dataclass
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from smriti_backend.audit.logger import record
+from smriti_backend.audit.models import AuditAction
+from smriti_backend.conversations.models import (
+    Conversation,
+    TrackSource,
+    Transcript,
+    TranscriptKind,
+    TranscriptSegment,
+)
+from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.storage import Storage
+from smriti_worker.asr import AsrResult, Transcriber
+
+logger = logging.getLogger(__name__)
+
+
+class TranscriptionInputError(Exception):
+    """The conversation cannot be transcribed as it stands; retrying will not help."""
+
+
+@dataclass(frozen=True)
+class _Track:
+    id: uuid.UUID
+    source: TrackSource
+    storage_key: str
+    sha256: str
+
+
+def _raw_transcript_exists(session: Session, conversation_id: uuid.UUID) -> bool:
+    stmt = select(Transcript.id).where(
+        Transcript.conversation_id == conversation_id, Transcript.kind == TranscriptKind.RAW_ASR
+    )
+    return session.scalars(stmt).first() is not None
+
+
+def _load_tracks(
+    sessions: sessionmaker[Session], conversation_id: uuid.UUID
+) -> list[_Track] | None:
+    """The tracks to transcribe, or None if a raw transcript already exists."""
+    with sessions() as session:
+        conversation = session.get(Conversation, conversation_id)
+        if conversation is None:
+            raise TranscriptionInputError(f"conversation {conversation_id} not found")
+        if conversation.recording_completed_at is None:
+            raise TranscriptionInputError(f"recording of {conversation_id} is not complete")
+        if _raw_transcript_exists(session, conversation_id):
+            return None
+        tracks = session.scalars(
+            select(AudioTrack)
+            .where(AudioTrack.conversation_id == conversation_id)
+            .order_by(AudioTrack.source)
+        ).all()
+        if not tracks:
+            raise TranscriptionInputError(f"conversation {conversation_id} has no audio tracks")
+        return [_Track(t.id, t.source, t.storage_key, t.sha256) for t in tracks]
+
+
+def transcribe_conversation(
+    conversation_id: uuid.UUID,
+    sessions: sessionmaker[Session],
+    storage: Storage,
+    transcriber: Transcriber,
+) -> uuid.UUID | None:
+    """Create the raw ASR transcript. Returns its id, or None if it already existed
+    (a retried job is a no-op)."""
+    tracks = _load_tracks(sessions, conversation_id)
+    if tracks is None:
+        logger.info("conversation %s already has a raw transcript", conversation_id)
+        return None
+
+    # No database transaction is held during recognition, which can take longer
+    # than the meeting itself on a CPU.
+    results: list[tuple[_Track, AsrResult]] = []
+    for track in tracks:
+        logger.info("transcribing %s track of %s", track.source.value, conversation_id)
+        with storage.open(track.storage_key) as audio:
+            results.append((track, transcriber.transcribe(audio)))
+
+    transcript_id = uuid.uuid4()
+    raw_key = f"conversations/{conversation_id}/transcripts/{transcript_id}/raw_asr.json"
+    raw = {
+        "transcript_id": str(transcript_id),
+        "conversation_id": str(conversation_id),
+        "model": transcriber.model_name,
+        "tracks": [
+            {
+                "track_id": str(track.id),
+                "source": track.source.value,
+                "audio_sha256": track.sha256,
+                **result.to_dict(),
+            }
+            for track, result in results
+        ],
+    }
+    storage.save(raw_key, json.dumps(raw, ensure_ascii=False).encode())
+
+    try:
+        with sessions.begin() as session:
+            if _raw_transcript_exists(session, conversation_id):
+                # Lost a race with another run; keep the first one.
+                storage.delete(raw_key)
+                return None
+            session.add(
+                Transcript(
+                    id=transcript_id,
+                    conversation_id=conversation_id,
+                    kind=TranscriptKind.RAW_ASR,
+                    model=transcriber.model_name,
+                    raw_output_key=raw_key,
+                )
+            )
+            session.flush()
+            segments = [
+                TranscriptSegment(
+                    conversation_id=conversation_id,
+                    transcript_id=transcript_id,
+                    source=track.source,
+                    language=segment.language,
+                    start_ms=segment.start_ms,
+                    end_ms=segment.end_ms,
+                    text=segment.text,
+                )
+                for track, result in results
+                for segment in result.segments
+            ]
+            session.add_all(segments)
+            record(
+                session,
+                actor_id=None,  # the pipeline, not a user
+                action=AuditAction.CREATE,
+                resource_type="transcript",
+                resource_id=transcript_id,
+                details={
+                    "conversation_id": str(conversation_id),
+                    "kind": TranscriptKind.RAW_ASR.value,
+                    "model": transcriber.model_name,
+                    "segment_count": len(segments),
+                },
+            )
+    except BaseException:
+        if storage.exists(raw_key):
+            storage.delete(raw_key)
+        raise
+    logger.info(
+        "conversation %s: raw transcript %s with %d segments",
+        conversation_id,
+        transcript_id,
+        len(segments),
+    )
+    return transcript_id

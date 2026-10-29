@@ -149,3 +149,15 @@ def test_run_forever_survives_database_outage() -> None:
     run_forever(queue, HANDLERS, poll_interval=0.01, stop=stop)
 
     assert calls == 2
+
+
+def test_transcribe_stage_is_registered() -> None:
+    assert "transcribe" in HANDLERS
+
+
+def test_transcribe_rejects_payload_without_conversation_id() -> None:
+    queue = FakeQueue([ClaimedJob(uuid.uuid4(), "transcribe", {"x": 1}, 1, 3)])
+
+    run_once(queue, HANDLERS)
+
+    assert queue.failed[0][1] is False  # permanent: retrying cannot help

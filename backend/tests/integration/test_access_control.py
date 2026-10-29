@@ -15,7 +15,12 @@ from smriti_backend.access.models import AccessLevel
 from smriti_backend.access.query import restrict_to_accessible
 from smriti_backend.audit.models import AuditLog, AuditOutcome
 from smriti_backend.auth.models import Role, User
-from smriti_backend.conversations.models import Conversation, TranscriptSegment
+from smriti_backend.conversations.models import (
+    Conversation,
+    Transcript,
+    TranscriptKind,
+    TranscriptSegment,
+)
 
 from .conftest import Actor, MakeActor
 
@@ -49,8 +54,12 @@ def world(client: TestClient, sessions: sessionmaker[Session], make_actor: MakeA
     assert created.status_code == 201
     conversation_id = uuid.UUID(created.json()["id"])
     with sessions.begin() as session:
+        transcript = Transcript(conversation_id=conversation_id, kind=TranscriptKind.RAW_ASR)
+        session.add(transcript)
+        session.flush()
         segment = TranscriptSegment(
             conversation_id=conversation_id,
+            transcript_id=transcript.id,
             speaker_label="SPEAKER_1",
             start_ms=0,
             end_ms=4000,

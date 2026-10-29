@@ -1,4 +1,20 @@
+"""Shared test setup. `test_engine` and `sessions` give integration tests in any
+package (backend, worker) a throwaway database built by the real migrations."""
+
+from collections.abc import Iterator
+from pathlib import Path
+
 import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import Engine, create_engine, make_url, text
+from sqlalchemy.orm import Session, sessionmaker
+
+import smriti_backend.models  # noqa: F401  (registers all models on Base.metadata)
+from smriti_backend.db import Base
+from smriti_backend.settings import get_settings
+
+ALEMBIC_INI = Path(__file__).resolve().parent / "backend" / "alembic.ini"
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -17,3 +33,34 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     for item in items:
         if "integration" in item.keywords:
             item.add_marker(skip)
+
+
+@pytest.fixture(scope="session")
+def test_engine() -> Iterator[Engine]:
+    """A throwaway database next to the dev one, built by the real migrations."""
+    settings = get_settings()
+    name = f"{settings.postgres_db}_test"
+    admin = create_engine(settings.database_url, isolation_level="AUTOCOMMIT")
+    with admin.connect() as conn:
+        conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        conn.execute(text(f'CREATE DATABASE "{name}"'))
+
+    engine = create_engine(make_url(settings.database_url).set(database=name))
+    config = Config(str(ALEMBIC_INI))
+    with engine.begin() as conn:
+        config.attributes["connection"] = conn
+        command.upgrade(config, "head")
+    yield engine
+
+    engine.dispose()
+    with admin.connect() as conn:
+        conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+    admin.dispose()
+
+
+@pytest.fixture
+def sessions(test_engine: Engine) -> Iterator[sessionmaker[Session]]:
+    tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
+    with test_engine.begin() as conn:
+        conn.execute(text(f"TRUNCATE {tables} CASCADE"))
+    yield sessionmaker(test_engine, expire_on_commit=False)

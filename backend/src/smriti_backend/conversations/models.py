@@ -1,14 +1,15 @@
-"""Conversations and their transcript segments.
+"""Conversations, their transcript versions and segments.
 
-Audio tracks live in `recordings`. The transcription pipeline will extend these
-further (raw vs. corrected versions, speakers).
+Audio tracks live in `recordings`. A transcript is one immutable version of a
+conversation's text (CLAUDE.md rule 2): the raw ASR output is stored once and
+never modified; corrections will be added as new versions.
 """
 
 import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, func
+from sqlalchemy import DateTime, ForeignKey, Index, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
@@ -19,6 +20,15 @@ class MeetingType(StrEnum):
 
     ONLINE = "online"  # system audio + microphone, as two tracks
     IN_ROOM = "in_room"  # microphone only
+
+
+class TrackSource(StrEnum):
+    MIC = "mic"  # the local microphone
+    SYSTEM = "system"  # system audio: the other participants of an online meeting
+
+
+class TranscriptKind(StrEnum):
+    RAW_ASR = "raw_asr"  # speech recognition output, exactly as produced
 
 
 class Conversation(Base):
@@ -33,6 +43,30 @@ class Conversation(Base):
     recording_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class Transcript(Base):
+    __tablename__ = "transcripts"
+    __table_args__ = (
+        # One raw ASR version per conversation; it is the source all others derive from.
+        Index(
+            "uq_transcripts_one_raw_asr",
+            "conversation_id",
+            unique=True,
+            postgresql_where=text("kind = 'raw_asr'"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[TranscriptKind] = mapped_column(str_enum(TranscriptKind, "transcript_kind"))
+    # The model that produced it, e.g. "faster-whisper:large-v3".
+    model: Mapped[str | None] = mapped_column(String(200))
+    # Storage key of the full, unmodified model output (words, probabilities, ...).
+    raw_output_key: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class TranscriptSegment(Base):
     __tablename__ = "transcript_segments"
     __table_args__ = (
@@ -43,7 +77,14 @@ class TranscriptSegment(Base):
     conversation_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("conversations.id", ondelete="CASCADE")
     )
+    transcript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("transcripts.id", ondelete="CASCADE"), index=True
+    )
+    # Which audio track it was heard on; mic vs. system is not a speaker identity.
+    source: Mapped[TrackSource | None] = mapped_column(str_enum(TrackSource, "track_source"))
     speaker_label: Mapped[str | None] = mapped_column(String(100))
+    # Language detected for this segment, e.g. "hi" or "en".
+    language: Mapped[str | None] = mapped_column(String(16))
     start_ms: Mapped[int]
     end_ms: Mapped[int]
     text: Mapped[str] = mapped_column(Text)

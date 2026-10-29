@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -35,10 +35,29 @@ class Settings(BaseSettings):
     # Largest accepted audio track upload. A 3-hour 48 kHz stereo WAV is about 2 GiB.
     max_upload_bytes: int = Field(default=4 * 1024**3, gt=0)
 
+    # Speech recognition (faster-whisper). Model: a faster-whisper size name such as
+    # "large-v3" or "large-v3-turbo", or a path to a converted model.
+    asr_model: str = "large-v3-turbo"
+    asr_device: Literal["cpu", "cuda", "auto"] = "cpu"
+    # int8 on CPU; float16 (or int8_float16) on GPU.
+    asr_compute_type: str = "int8"
+    # Force one language ("hi", "en"); empty means detect it per segment (Hinglish).
+    asr_language: str | None = None
+    asr_beam_size: int = Field(default=5, ge=1)
+    # 0 lets CTranslate2 decide.
+    asr_cpu_threads: int = Field(default=0, ge=0)
+    # Downloaded models are cached here; relative to the working directory.
+    asr_model_dir: Path = Path("data/models")
+
     worker_poll_interval_seconds: float = Field(default=3.0, gt=0)
     job_max_attempts: int = Field(default=3, ge=1)
     # Delay before retry n is job_retry_backoff_seconds * 2**(n-1).
     job_retry_backoff_seconds: float = Field(default=10.0, ge=0)
+
+    @field_validator("asr_language", mode="before")
+    @classmethod
+    def _empty_means_detect(cls, value: object) -> object:
+        return None if value == "" else value
 
     @model_validator(mode="after")
     def _no_placeholder_secrets_in_prod(self) -> "Settings":

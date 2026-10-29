@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Smriti background worker: runs pipeline jobs from the Postgres jobs table"
 requires-python = ">=3.11"
 dependencies = [
+    "faster-whisper>=1.1",
     "smriti-backend",
 ]
 

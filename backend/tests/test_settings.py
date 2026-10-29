@@ -41,3 +41,10 @@ def test_placeholder_jwt_secret_rejected_in_prod() -> None:
     make(app_env="dev", jwt_secret=placeholder)  # fine for local dev
     with pytest.raises(ValidationError):
         make(app_env="prod", jwt_secret=placeholder)
+
+
+def test_empty_asr_language_means_detect(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ASR_LANGUAGE", "")
+    assert make().asr_language is None
+    monkeypatch.setenv("ASR_LANGUAGE", "hi")
+    assert make().asr_language == "hi"
