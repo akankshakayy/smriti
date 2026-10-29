@@ -29,8 +29,17 @@ class ClaimedJob:
 
 class JobQueue(Protocol):
     def enqueue(
-        self, stage: str, payload: dict[str, Any], *, max_attempts: int | None = None
-    ) -> uuid.UUID: ...
+        self,
+        stage: str,
+        payload: dict[str, Any],
+        *,
+        max_attempts: int | None = None,
+        session: Session | None = None,
+    ) -> uuid.UUID:
+        """Add a job. With `session`, the job is part of the caller's transaction and
+        only becomes visible when the caller commits; otherwise it is committed now.
+        """
+        ...
 
     def claim_next(self) -> ClaimedJob | None:
         """Atomically move the oldest due pending job to running and return it."""
@@ -60,15 +69,24 @@ class PostgresJobQueue:
         self._retry_backoff_seconds = retry_backoff_seconds
 
     def enqueue(
-        self, stage: str, payload: dict[str, Any], *, max_attempts: int | None = None
+        self,
+        stage: str,
+        payload: dict[str, Any],
+        *,
+        max_attempts: int | None = None,
+        session: Session | None = None,
     ) -> uuid.UUID:
         job = Job(
+            id=uuid.uuid4(),
             stage=stage,
             payload=payload,
             max_attempts=max_attempts or self._default_max_attempts,
         )
-        with self._sessions.begin() as session:
+        if session is not None:
             session.add(job)
+        else:
+            with self._sessions.begin() as own_session:
+                own_session.add(job)
         return job.id
 
     def claim_next(self) -> ClaimedJob | None:

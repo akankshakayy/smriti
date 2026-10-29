@@ -58,6 +58,9 @@ def require_conversation_access(
 
 
 ViewableConversation = Annotated[Conversation, Depends(require_conversation_access())]
+EditableConversation = Annotated[
+    Conversation, Depends(require_conversation_access(AccessLevel.EDITOR, AuditAction.EDIT))
+]
 OwnedConversation = Annotated[
     Conversation, Depends(require_conversation_access(AccessLevel.OWNER, AuditAction.SHARE))
 ]

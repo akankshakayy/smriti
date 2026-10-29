@@ -3,6 +3,7 @@ import uuid
 from typing import Any
 
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
 from smriti_backend.jobs import ClaimedJob, JobStatus
 from smriti_worker.runner import run_forever, run_once
@@ -19,7 +20,12 @@ class FakeQueue:
         self.requeued = False
 
     def enqueue(
-        self, stage: str, payload: dict[str, Any], *, max_attempts: int | None = None
+        self,
+        stage: str,
+        payload: dict[str, Any],
+        *,
+        max_attempts: int | None = None,
+        session: Session | None = None,
     ) -> uuid.UUID:
         job_id = uuid.uuid4()
         self.jobs.append(ClaimedJob(job_id, stage, payload, 1, max_attempts or 3))

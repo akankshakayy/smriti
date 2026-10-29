@@ -41,7 +41,11 @@ def world(client: TestClient, sessions: sessionmaker[Session], make_actor: MakeA
     carol = make_actor("carol", Role.ADMIN)
     dave = make_actor("dave")
 
-    created = client.post("/conversations", json={"title": "Board meeting"}, headers=alice.headers)
+    created = client.post(
+        "/conversations",
+        json={"title": "Board meeting", "meeting_type": "online"},
+        headers=alice.headers,
+    )
     assert created.status_code == 201
     conversation_id = uuid.UUID(created.json()["id"])
     with sessions.begin() as session:
