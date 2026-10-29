@@ -4,12 +4,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.sql.elements import Label
 
 from smriti_backend.access.dependencies import OwnedConversation, ViewableConversation
 from smriti_backend.access.models import AccessLevel, ConversationAccess
-from smriti_backend.access.query import restrict_to_accessible
+from smriti_backend.access.query import access_level, restrict_to_accessible
 from smriti_backend.api.deps import DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
@@ -19,6 +20,7 @@ from smriti_backend.conversations.models import (
     Conversation,
     MeetingType,
     TrackSource,
+    Transcript,
     TranscriptSegment,
 )
 
@@ -39,6 +41,9 @@ class ConversationOut(BaseModel):
     meeting_type: MeetingType
     created_at: datetime
     recording_completed_at: datetime | None
+    has_transcript: bool = False
+    # The caller's own access; filled in only by GET /conversations/{id}.
+    my_access: AccessLevel | None = None
 
 
 class SegmentOut(BaseModel):
@@ -66,6 +71,25 @@ class ShareOut(BaseModel):
     level: AccessLevel
 
 
+class ShareListItem(BaseModel):
+    user_id: uuid.UUID
+    username: str
+    display_name: str
+    level: AccessLevel
+    created_at: datetime
+
+
+def _has_transcript() -> Label[bool]:
+    """Correlated SQL: does the outer query's conversation have a transcript yet?"""
+    return exists().where(Transcript.conversation_id == Conversation.id).label("has_transcript")
+
+
+def _conversation_out(conversation: Conversation, has_transcript: bool) -> ConversationOut:
+    out = ConversationOut.model_validate(conversation)
+    out.has_transcript = has_transcript
+    return out
+
+
 @router.post("/conversations", response_model=ConversationOut, status_code=201)
 def create_conversation(
     body: CreateConversationRequest, user: CurrentUser, db: DbSession, request: Request
@@ -88,24 +112,27 @@ def create_conversation(
 
 @router.get("/conversations", response_model=list[ConversationOut])
 def list_conversations(user: CurrentUser, db: DbSession, request: Request) -> list[ConversationOut]:
-    stmt = select(Conversation).order_by(Conversation.created_at.desc())
-    conversations = db.scalars(restrict_to_accessible(stmt, user, Conversation.id)).all()
+    stmt = select(Conversation, _has_transcript()).order_by(Conversation.created_at.desc())
+    rows = db.execute(restrict_to_accessible(stmt, user, Conversation.id)).all()
     record(
         db,
         actor_id=user.id,
         action=AuditAction.READ,
         resource_type="conversation",
-        details={"listed": [str(c.id) for c in conversations]},
+        details={"listed": [str(c.id) for c, _ in rows]},
         request=request,
     )
     db.commit()
-    return [ConversationOut.model_validate(c) for c in conversations]
+    return [_conversation_out(c, has) for c, has in rows]
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationOut)
 def get_conversation(
     conversation: ViewableConversation, user: CurrentUser, db: DbSession, request: Request
 ) -> ConversationOut:
+    stmt = select(Transcript.id).where(Transcript.conversation_id == conversation.id)
+    stmt = restrict_to_accessible(stmt, user, Transcript.conversation_id)
+    has_transcript = db.scalars(stmt).first() is not None
     record(
         db,
         actor_id=user.id,
@@ -115,7 +142,9 @@ def get_conversation(
         request=request,
     )
     db.commit()
-    return ConversationOut.model_validate(conversation)
+    out = _conversation_out(conversation, has_transcript)
+    out.my_access = access_level(db, user, conversation)
+    return out
 
 
 @router.get("/conversations/{conversation_id}/segments", response_model=list[SegmentOut])
@@ -176,6 +205,41 @@ def search_segments(
     )
     db.commit()
     return [SegmentOut.model_validate(s) for s in segments]
+
+
+@router.get("/conversations/{conversation_id}/shares", response_model=list[ShareListItem])
+def list_shares(
+    conversation: OwnedConversation, user: CurrentUser, db: DbSession, request: Request
+) -> list[ShareListItem]:
+    stmt = (
+        select(ConversationAccess, User)
+        .join(User, User.id == ConversationAccess.user_id)
+        .where(ConversationAccess.conversation_id == conversation.id)
+        .order_by(User.username)
+    )
+    rows = db.execute(
+        restrict_to_accessible(stmt, user, ConversationAccess.conversation_id, AccessLevel.OWNER)
+    ).all()
+    record(
+        db,
+        actor_id=user.id,
+        action=AuditAction.READ,
+        resource_type="conversation_share",
+        resource_id=conversation.id,
+        details={"count": len(rows)},
+        request=request,
+    )
+    db.commit()
+    return [
+        ShareListItem(
+            user_id=target.id,
+            username=target.username,
+            display_name=target.display_name,
+            level=grant.level,
+            created_at=grant.created_at,
+        )
+        for grant, target in rows
+    ]
 
 
 @router.post("/conversations/{conversation_id}/shares", response_model=ShareOut)

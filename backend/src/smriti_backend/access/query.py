@@ -17,7 +17,7 @@ Who can access what:
 from typing import Any, TypeVar
 
 from sqlalchemy import Select, select, union
-from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.orm import InstrumentedAttribute, Session
 from sqlalchemy.sql.selectable import CompoundSelect
 
 from smriti_backend.access.models import AccessLevel, ConversationAccess
@@ -55,3 +55,19 @@ def restrict_to_accessible(
     e.g. Conversation.id or TranscriptSegment.conversation_id.
     """
     return stmt.where(conversation_id_column.in_(accessible_conversation_ids(user, level)))
+
+
+def access_level(db: Session, user: User, conversation: Conversation) -> AccessLevel | None:
+    """The level `user` has on `conversation` (for showing what they may do; enforcement
+    stays in `restrict_to_accessible`)."""
+    if conversation.owner_id == user.id:
+        return AccessLevel.OWNER
+    grant = db.scalar(
+        select(ConversationAccess.level).where(
+            ConversationAccess.conversation_id == conversation.id,
+            ConversationAccess.user_id == user.id,
+        )
+    )
+    if user.role == Role.ADMIN and (grant is None or grant.rank < AccessLevel.EDITOR.rank):
+        return AccessLevel.EDITOR
+    return grant

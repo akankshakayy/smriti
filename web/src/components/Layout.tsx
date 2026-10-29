@@ -1,0 +1,58 @@
+import { LayoutGrid, LogOut, Search, ShieldCheck } from "lucide-react";
+import { Link, NavLink, Outlet } from "react-router-dom";
+
+import { useAuth, useUser } from "../auth/AuthContext";
+import { initials } from "../lib/format";
+import { Logo } from "./ui";
+
+export function Layout() {
+  const user = useUser();
+  const { signOut } = useAuth();
+
+  return (
+    <div className="shell">
+      <aside className="sidebar clay">
+        <Link to="/" className="brand">
+          <Logo size={46} />
+          <div>
+            <div className="brand-name">Smriti</div>
+            <div className="brand-tag">Organizational memory</div>
+          </div>
+        </Link>
+
+        <nav className="nav" aria-label="Main">
+          <NavLink to="/" end>
+            <LayoutGrid size={19} /> Conversations
+          </NavLink>
+          <NavLink to="/search">
+            <Search size={19} /> Search
+          </NavLink>
+          {user.role === "admin" && (
+            <NavLink to="/admin/users">
+              <ShieldCheck size={19} /> Users
+            </NavLink>
+          )}
+        </nav>
+
+        <div className="spacer" />
+
+        <div className="user-chip clay-sunken">
+          <div className="avatar">{initials(user.display_name || user.username)}</div>
+          <div className="user-chip-meta" style={{ minWidth: 0, flex: 1 }}>
+            <div className="user-chip-name">{user.display_name || user.username}</div>
+            <div className="faint" style={{ fontSize: 12, fontWeight: 750 }}>
+              {user.role === "admin" ? "Administrator" : "Member"}
+            </div>
+          </div>
+          <button className="btn btn-icon btn-sm" onClick={signOut} aria-label="Sign out" title="Sign out">
+            <LogOut size={16} strokeWidth={2.4} />
+          </button>
+        </div>
+      </aside>
+
+      <main className="main">
+        <Outlet />
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,112 @@
+import { Check, Copy, Mic, MonitorSpeaker } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+
+import type { Segment, TrackSource } from "../api/types";
+import { formatTimestamp } from "../lib/format";
+import { SOURCE_LABEL } from "../lib/status";
+
+interface Props {
+  segments: Segment[];
+  activeId: string | undefined;
+  focusId: string | null;
+  onPlay: (segment: Segment) => void;
+}
+
+/** Mic lines on the left, system-audio lines on the right. A track is not a person:
+ *  labels name the track until speakers are identified. */
+export function Transcript({ segments, activeId, focusId, onPlay }: Props) {
+  const focusRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    focusRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [focusId, segments.length]);
+
+  const sources = new Set(segments.map((s) => s.source));
+  return (
+    <div className="transcript">
+      <div className="legend">
+        {[...sources].map((source) => (
+          <span key={source ?? "unknown"} className={`pill ${source === "system" ? "pill-sky" : "pill-coral"}`}>
+            {source === "system" ? <MonitorSpeaker size={13} /> : <Mic size={13} />}
+            {source ? SOURCE_LABEL[source] : "Unknown track"}
+          </span>
+        ))}
+        <span className="pill">Speakers not identified yet</span>
+      </div>
+      {segments.map((segment) => (
+        <SegmentBubble
+          key={segment.id}
+          segment={segment}
+          active={segment.id === activeId}
+          focused={segment.id === focusId}
+          innerRef={segment.id === focusId ? focusRef : undefined}
+          onPlay={() => onPlay(segment)}
+        />
+      ))}
+    </div>
+  );
+}
+
+function SegmentBubble({
+  segment,
+  active,
+  focused,
+  innerRef,
+  onPlay,
+}: {
+  segment: Segment;
+  active: boolean;
+  focused: boolean;
+  innerRef?: React.Ref<HTMLDivElement>;
+  onPlay: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const source: TrackSource = segment.source ?? "mic";
+
+  async function copyCitation(event: React.MouseEvent) {
+    event.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(`[seg:${segment.id}]`);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1400);
+    } catch {
+      // Clipboard blocked; nothing else to do.
+    }
+  }
+
+  return (
+    <div
+      ref={innerRef}
+      id={`seg-${segment.id}`}
+      className={`seg ${source} ${active ? "playing" : ""} ${focused ? "flash" : ""}`}
+    >
+      <div className={`orb seg-icon ${source === "system" ? "orb-sky" : "orb-coral"}`} aria-hidden="true">
+        {source === "system" ? <MonitorSpeaker size={16} /> : <Mic size={16} />}
+      </div>
+      <div
+        className="seg-bubble"
+        role="button"
+        tabIndex={0}
+        onClick={onPlay}
+        onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), onPlay())}
+        aria-label={`Play from ${formatTimestamp(segment.start_ms)}`}
+      >
+        <div className="seg-head">
+          <span className="mono">{formatTimestamp(segment.start_ms)}</span>
+          {segment.speaker_label && <span>{segment.speaker_label}</span>}
+          {segment.language && <span className="pill" style={{ padding: "0 8px" }}>{segment.language}</span>}
+          <div className="spacer" />
+          <button
+            className="btn btn-icon btn-sm btn-ghost seg-tools"
+            onClick={copyCitation}
+            aria-label="Copy citation"
+            title="Copy citation ID"
+          >
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+          </button>
+        </div>
+        <div className="seg-text">{segment.text}</div>
+      </div>
+    </div>
+  );
+}

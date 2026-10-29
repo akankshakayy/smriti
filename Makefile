@@ -1,7 +1,8 @@
-.PHONY: up down migrate dev backend worker create-admin test test-integration lint format health
+.PHONY: up down migrate dev backend worker web web-install web-test web-build create-admin test test-integration lint format health
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
+WEB_CMD = npm --prefix web run dev
 
 # Create .env from the example on first use.
 .env:
@@ -16,16 +17,34 @@ down:
 migrate: .env
 	uv run alembic -c backend/alembic.ini upgrade head
 
-# Everything in one terminal: Postgres, pending migrations, then backend + worker
-# with labelled logs. Ctrl+C stops backend and worker; Postgres keeps running.
-dev: up migrate
-	uv run python scripts/devrun.py "backend=$(BACKEND_CMD)" "worker=$(WORKER_CMD)"
+# Everything in one terminal: Postgres, pending migrations, then backend + worker + web
+# with labelled logs. Ctrl+C stops them; Postgres keeps running.
+dev: up migrate web/node_modules
+	uv run python scripts/devrun.py "backend=$(BACKEND_CMD)" "worker=$(WORKER_CMD)" "web=$(WEB_CMD)"
 
 backend: .env
 	uv run $(BACKEND_CMD)
 
 worker: .env
 	uv run $(WORKER_CMD)
+
+# Review web app (http://127.0.0.1:5173); proxies /api to the backend (web/.env).
+web: web/node_modules
+	$(WEB_CMD)
+
+web/node_modules: web/package-lock.json
+	npm --prefix web ci
+	@touch web/node_modules
+
+web-install:
+	npm --prefix web ci
+
+web-test: web/node_modules
+	npm --prefix web run typecheck
+	npm --prefix web test
+
+web-build: web/node_modules
+	npm --prefix web run build
 
 # Create an admin user (prompts for username and password): make create-admin
 create-admin: .env
