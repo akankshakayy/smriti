@@ -52,9 +52,18 @@ v1 runs on one machine; scalability comes later. Two things are deliberately beh
 6. **No covert recording.** Recording state must always be visible to the user.
 7. **No hard-coded config.** All model names, devices (`cuda`/`cpu`), and endpoints come from config/env.
 
+## Auth, access control and audit (how every endpoint must work)
+
+- **Authentication:** `smriti_backend.auth`. Identity providers (today `LocalPasswordProvider`: username + argon2id) only verify who someone is; `auth.service.issue_tokens` then issues Smriti's own tokens: a short-lived JWT access token and an opaque, rotated refresh token (stored hashed; reuse revokes all of that user's sessions). Add OIDC/SSO as another provider in `auth/providers/` that resolves to a `User` (`auth_provider="oidc"`, `external_subject=<sub>`), without changing endpoints.
+- **Current user:** depend on `CurrentUser` (or `AdminUser`) from `auth.dependencies`. The user is reloaded on every request, so deactivation takes effect immediately.
+- **Conversation access (rule 4):** every query on conversations or anything belonging to one (segments, summaries, embeddings, ...) **must** go through `access.query.restrict_to_accessible(stmt, user, <conversation_id column>, level)`. For `/conversations/{conversation_id}/...` routes use `ViewableConversation` / `OwnedConversation` or `require_conversation_access(level, action)` from `access.dependencies`. No access returns 404 (existence is not revealed).
+- **Who sees what:** owners have full access; shared users get their grant's level (`conversation_access`, `viewer` < `editor` < `owner`); **admins can view and edit every conversation** but cannot share ones they do not own. All of this lives only in `access/query.py`; admin reads are audited like any other.
+- **Audit (rule 5):** call `audit.logger.record(...)` in every endpoint that reads, creates, edits, shares, exports or deletes, before `db.commit()`. Use `record_now(...)` for denials and failures that must survive a rolled-back request. `audit_log` is append-only (a DB trigger rejects UPDATE/DELETE). Never put passwords or tokens in `details`.
+- **Sessions:** endpoints get a request-scoped session via `DbSession` and commit explicitly.
+
 ## Commands
 
-`make dev` (Postgres + migrations + backend + worker, labelled logs, via `scripts/devrun.py`) · `make up` (Postgres) · `make migrate` · `make backend` · `make worker` · `make test` · `make test-integration` · `make lint` · `make format` · `make health` · `make down`.
+`make dev` (Postgres + migrations + backend + worker, labelled logs, via `scripts/devrun.py`) · `make up` (Postgres) · `make migrate` · `make backend` · `make worker` · `make create-admin` · `make test` · `make test-integration` · `make lint` · `make format` · `make health` · `make down`.
 Python is a uv workspace (root `pyproject.toml`; members `backend`, `worker`). Settings: `backend/src/smriti_backend/settings.py`. Integration tests are marked `@pytest.mark.integration` and only run with `--integration`; they use a throwaway `<POSTGRES_DB>_test` database.
 
 ## Conventions

@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -24,6 +24,12 @@ class Settings(BaseSettings):
     postgres_user: str = "smriti"
     postgres_password: SecretStr
 
+    # Signs access tokens. Generate one with:
+    #   python -c "import secrets; print(secrets.token_urlsafe(48))"
+    jwt_secret: SecretStr = Field(min_length=32)
+    access_token_ttl_minutes: int = Field(default=15, gt=0)
+    refresh_token_ttl_days: int = Field(default=7, gt=0)
+
     # Relative paths resolve against the working directory (the repo root via make).
     storage_dir: Path = Path("data/storage")
 
@@ -31,6 +37,12 @@ class Settings(BaseSettings):
     job_max_attempts: int = Field(default=3, ge=1)
     # Delay before retry n is job_retry_backoff_seconds * 2**(n-1).
     job_retry_backoff_seconds: float = Field(default=10.0, ge=0)
+
+    @model_validator(mode="after")
+    def _no_placeholder_secrets_in_prod(self) -> "Settings":
+        if self.app_env == "prod" and self.jwt_secret.get_secret_value().startswith("change-me"):
+            raise ValueError("JWT_SECRET is still the .env.example placeholder")
+        return self
 
     @property
     def database_url(self) -> str:

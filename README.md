@@ -78,6 +78,38 @@ Web app and desktop recorder: _to be filled in as they are built._
 | worker    | host, `uv`      | –                              | Polls `jobs` every `WORKER_POLL_INTERVAL_SECONDS`, retries with backoff |
 | storage   | host filesystem | `STORAGE_DIR` (`./data/storage`) | Accessed only through the `Storage` interface |
 
+## Users and login
+
+Create the first admin (prompts for a username, then the password twice; minimum 12 characters):
+
+```bash
+make create-admin
+```
+
+Then log in and call the API (interactive docs at http://127.0.0.1:8000/docs):
+
+```bash
+curl -s -X POST http://127.0.0.1:8000/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"username": "alice", "password": "..."}'
+# -> {"access_token": "...", "refresh_token": "...", "token_type": "bearer", "expires_in": 900}
+
+curl -s http://127.0.0.1:8000/auth/me -H "Authorization: Bearer <access_token>"
+```
+
+| Endpoint | Who | What |
+|----------|-----|------|
+| `POST /auth/login` | anyone | username + password → access + refresh token |
+| `POST /auth/refresh` | anyone with a refresh token | new token pair (the old refresh token stops working) |
+| `GET /auth/me` | logged in | current user |
+| `GET/POST /admin/users`, `PATCH /admin/users/{id}` | admin | list, create, change role / deactivate / reset password |
+| `POST /conversations`, `GET /conversations` | logged in | create; list only the conversations you can access |
+| `GET /conversations/{id}`, `GET /conversations/{id}/segments` | viewer+ or admin | read |
+| `GET /search?q=...` | logged in | keyword search over transcripts you can access |
+| `POST /conversations/{id}/shares`, `DELETE /conversations/{id}/shares/{user_id}` | owner | share as `viewer` or `editor`, or revoke |
+
+Roles: `admin` manages users and can view and edit every conversation (but only the owner can share it); `member` sees only conversations they own or that were shared with them. Every read, edit, share, export, deletion and login attempt is written to the `audit_log` table.
+
 ## Development
 
 Python dependencies are managed with uv as a workspace (`backend`, `worker`).

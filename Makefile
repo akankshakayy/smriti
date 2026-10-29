@@ -1,4 +1,4 @@
-.PHONY: up down migrate dev backend worker test test-integration lint format health
+.PHONY: up down migrate dev backend worker create-admin test test-integration lint format health
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -26,6 +26,10 @@ backend: .env
 
 worker: .env
 	uv run $(WORKER_CMD)
+
+# Create an admin user (prompts for username and password): make create-admin
+create-admin: .env
+	@printf "Admin username: " && read username && uv run python -m smriti_backend.cli create-admin --username "$$username"
 
 test: .env
 	uv run pytest
