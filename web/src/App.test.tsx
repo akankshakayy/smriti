@@ -1,0 +1,77 @@
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import { tokens } from "./api/client";
+import { App } from "./App";
+import { Transcript } from "./components/Transcript";
+import type { Segment } from "./api/types";
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+const USER = { id: "u1", username: "akanksha", display_name: "Akanksha Kashyap", role: "member", is_active: true, auth_provider: "local" };
+const CONVERSATIONS = [
+  { id: "c1", title: "Launch sync", owner_id: "u1", meeting_type: "online", created_at: "2026-10-29T10:00:00Z", recording_completed_at: "2026-10-29T11:00:00Z", has_transcript: true },
+  { id: "c2", title: "Design review", owner_id: "u2", meeting_type: "in_room", created_at: "2026-10-28T10:00:00Z", recording_completed_at: null, has_transcript: false },
+];
+
+describe("App", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    tokens.clear();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("signs in and shows the meetings dashboard", async () => {
+    const fetchMock = vi.fn((url: string, _init?: RequestInit) => {
+      if (url === "/api/auth/login")
+        return Promise.resolve(json({ access_token: "a", refresh_token: "r", token_type: "bearer", expires_in: 900 }));
+      if (url === "/api/auth/me") return Promise.resolve(json(USER));
+      if (url === "/api/conversations") return Promise.resolve(json(CONVERSATIONS));
+      return Promise.resolve(json({ detail: "not found" }, 404));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+
+    render(<App />);
+    await user.type(await screen.findByLabelText("Username"), "akanksha");
+    await user.type(screen.getByLabelText("Password"), "correct horse");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+
+    expect(await screen.findByText("Launch sync")).toBeInTheDocument();
+    expect(screen.getByText(/, Akanksha$/)).toBeInTheDocument();
+    expect(screen.getByText("Design review")).toBeInTheDocument();
+    expect(screen.getByText("Shared")).toBeInTheDocument(); // c2 belongs to someone else
+    expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string)).toEqual({ username: "akanksha", password: "correct horse" });
+  });
+
+  it("shows the backend's message when sign-in fails", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json({ detail: "invalid username or password" }, 401))));
+    const user = userEvent.setup();
+
+    render(<App />);
+    await user.type(await screen.findByLabelText("Username"), "x");
+    await user.type(screen.getByLabelText("Password"), "y");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("invalid username or password");
+  });
+});
+
+describe("Transcript", () => {
+  const segment = (id: string, source: "mic" | "system", start: number, text: string): Segment => ({
+    id, conversation_id: "c1", transcript_id: "t1", source, speaker_label: null, language: null, start_ms: start, end_ms: start + 1000, text,
+  });
+
+  it("labels tracks, never invents speakers, and plays on click", async () => {
+    const onPlay = vi.fn();
+    const segments = [segment("s1", "mic", 0, "नमस्ते सबको"), segment("s2", "system", 65_000, "Hello everyone")];
+    render(<Transcript segments={segments} activeId={undefined} focusId={null} onPlay={onPlay} />);
+
+    expect(screen.getByText("Speakers not identified yet")).toBeInTheDocument();
+    expect(screen.getByText("नमस्ते सबको")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Play from 1:05" }));
+    expect(onPlay).toHaveBeenCalledWith(segments[1]);
+  });
+});

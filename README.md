@@ -42,7 +42,7 @@ That one command:
 
 1. starts Postgres + pgvector in Docker (and creates `.env` from `.env.example` on the first run),
 2. applies any pending database migrations,
-3. runs the backend (http://127.0.0.1:8000, auto-reloads on code changes) and the worker together, with each log line labelled:
+3. runs the backend (http://127.0.0.1:8000, auto-reloads on code changes), the worker and the review web app (http://127.0.0.1:5173) together, with each log line labelled:
 
 ```text
 backend | INFO:     Application startup complete.
@@ -67,7 +67,13 @@ Change `POSTGRES_PASSWORD` in `.env` before the first run; Postgres stores it on
 
 To check that the worker picks up jobs, run `uv run python -m smriti_worker enqueue ping '{"hello": "world"}'` and watch the worker log.
 
-Web app and desktop recorder: _to be filled in as they are built._
+### Web app
+
+The review app lives in `web/` (React + TypeScript + Vite). `make dev` starts it; on its own it's `make web`, then open http://127.0.0.1:5173 and sign in. It lists meetings, uploads a meeting's audio tracks, shows the transcript (click a line to hear it), searches every transcript you can access, manages sharing, and lets admins manage people.
+
+The dev server proxies `/api` to the backend, so no CORS setup is needed. If your backend isn't on port 8000, copy `web/.env.example` to `web/.env` and set `SMRITI_API_URL`. Fonts and icons are bundled, so the app works fully offline. `make web-test` type-checks and runs its tests; `make web-build` builds it into `web/dist`.
+
+Desktop recorder: _to be filled in as it is built._
 
 ### What runs where
 
@@ -76,6 +82,7 @@ Web app and desktop recorder: _to be filled in as they are built._
 | postgres  | Docker          | 127.0.0.1:`POSTGRES_PORT` (5432) | pgvector enabled by the first migration |
 | backend   | host, `uv`      | http://127.0.0.1:8000          | `/health` checks the database and storage (503 if either fails) |
 | worker    | host, `uv`      | –                              | Polls `jobs` every `WORKER_POLL_INTERVAL_SECONDS`, retries with backoff |
+| web       | host, Node      | http://127.0.0.1:5173          | Vite dev server; `/api` is proxied to the backend |
 | storage   | host filesystem | `STORAGE_DIR` (`./data/storage`) | Accessed only through the `Storage` interface |
 
 ## Users and login

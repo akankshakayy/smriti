@@ -1,0 +1,248 @@
+import { ArrowLeft, AudioLines, Clock3, FileText, Loader2, MonitorSpeaker, Users } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+
+import * as api from "../api/endpoints";
+import type { Segment, TrackSource } from "../api/types";
+import { useUser } from "../auth/AuthContext";
+import { PipelineStepper } from "../components/PipelineStepper";
+import { SharePanel } from "../components/SharePanel";
+import { TrackPlayer } from "../components/TrackPlayer";
+import { Transcript } from "../components/Transcript";
+import { UploadPanel } from "../components/UploadPanel";
+import { Empty, ErrorAlert, Loading, StatusPill } from "../components/ui";
+import { formatDateTime } from "../lib/format";
+import { MEETING_LABEL, pipelineStatus } from "../lib/status";
+import { useAsync, useInterval } from "../lib/useAsync";
+
+export function ConversationPage() {
+  const { id = "" } = useParams();
+  const [params] = useSearchParams();
+  const user = useUser();
+
+  const conversation = useAsync(() => api.getConversation(id), [id]);
+  const tracks = useAsync(() => api.listTracks(id), [id]);
+  const segments = useAsync(() => api.listSegments(id), [id]);
+
+  const c = conversation.data;
+  const status = c ? pipelineStatus(c) : undefined;
+
+  const reloadAll = useCallback(async () => {
+    await Promise.all([conversation.reload(), tracks.reload(), segments.reload()]);
+  }, [conversation, tracks, segments]);
+
+  // While the worker transcribes, check back until the transcript lands.
+  useInterval(() => void reloadAll(), 5000, status === "transcribing");
+
+  const player = useTrackAudio(id);
+  const activeId = useMemo(() => {
+    if (!player.position) return undefined;
+    const { source, ms } = player.position;
+    return segments.data?.find((s) => s.source === source && s.start_ms <= ms && ms < s.end_ms)?.id;
+  }, [player.position, segments.data]);
+
+  if (conversation.error) {
+    return (
+      <>
+        <BackLink />
+        <ErrorAlert error={conversation.error} />
+      </>
+    );
+  }
+  if (!c) return <Loading label="Opening meeting" />;
+
+  const canEdit = c.my_access === "owner" || c.my_access === "editor";
+  const online = c.meeting_type === "online";
+  const trackList = tracks.data ?? [];
+
+  return (
+    <>
+      <BackLink />
+      <section className="hero clay rise">
+        <div className="row" style={{ alignItems: "flex-start", gap: 18 }}>
+          <div className={`orb ${online ? "orb-sky" : "orb-coral"}`} style={{ width: 60, height: 60, borderRadius: 22 }}>
+            {online ? <MonitorSpeaker size={28} /> : <Users size={28} />}
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <h1 className="page-title" style={{ overflowWrap: "anywhere" }}>{c.title}</h1>
+            <div className="hero-meta">
+              {status && <StatusPill status={status} />}
+              <span className="pill">{MEETING_LABEL[c.meeting_type]}</span>
+              <span className="pill">
+                <Clock3 size={13} /> {formatDateTime(c.created_at)}
+              </span>
+              {c.owner_id !== user.id && <span className="pill pill-violet">Shared with you · {c.my_access}</span>}
+            </div>
+          </div>
+        </div>
+        <PipelineStepper conversation={c} trackCount={trackList.length} />
+      </section>
+
+      <div className="detail">
+        <div className="stack" style={{ gap: 24 }}>
+          {status === "awaiting_audio" &&
+            (canEdit ? (
+              <UploadPanel conversation={c} tracks={trackList} onChange={reloadAll} />
+            ) : (
+              <div className="clay">
+                <Empty icon={<AudioLines size={30} />} tone="orb-sun" title="Waiting for audio">
+                  The meeting's audio hasn't been uploaded yet.
+                </Empty>
+              </div>
+            ))}
+
+          {status === "transcribing" && (
+            <div className="clay rise">
+              <Empty icon={<Loader2 size={30} className="spin" />} tone="orb-sky" title="Transcribing…">
+                The worker is turning the audio into text. This page updates by itself when it's done; on a
+                laptop CPU it can take about as long as the meeting itself.
+              </Empty>
+            </div>
+          )}
+
+          {status === "transcribed" && (
+            <section className="clay card rise">
+              <h2 className="card-title">
+                <FileText size={20} /> Transcript
+                <span className="spacer" />
+                <span className="faint" style={{ fontSize: 13, fontWeight: 750 }}>
+                  {segments.data?.length ?? 0} segments · click a line to play it
+                </span>
+              </h2>
+              <ErrorAlert error={segments.error ?? player.error} />
+              {segments.data?.length ? (
+                <Transcript
+                  segments={segments.data}
+                  activeId={activeId}
+                  focusId={params.get("seg")}
+                  onPlay={(s: Segment) => void player.playAt(s.source ?? "mic", s.start_ms)}
+                />
+              ) : (
+                <Empty icon={<FileText size={30} />} title="No speech found">
+                  The recognizer didn't find any speech in this recording.
+                </Empty>
+              )}
+            </section>
+          )}
+        </div>
+
+        <aside className="detail-side">
+          {trackList.length > 0 && (
+            <section className="clay card">
+              <h2 className="card-title">
+                <AudioLines size={19} /> Audio
+              </h2>
+              <div className="stack" style={{ gap: 12 }}>
+                {trackList.map((track) => (
+                  <TrackPlayer
+                    key={track.id}
+                    track={track}
+                    url={player.urls[track.source]}
+                    loading={player.loading === track.source}
+                    onLoad={() => void player.load(track.source)}
+                    audioRef={player.ref(track.source)}
+                    audio={player.elements[track.source] ?? null}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+          {c.owner_id === user.id && <SharePanel conversationId={c.id} ownerId={c.owner_id} />}
+        </aside>
+      </div>
+    </>
+  );
+}
+
+function BackLink() {
+  return (
+    <Link to="/" className="back-link">
+      <ArrowLeft size={17} /> All meetings
+    </Link>
+  );
+}
+
+type Elements = Partial<Record<TrackSource, HTMLAudioElement>>;
+
+/** Loads track audio on demand (it needs auth, so it's fetched as a blob) and
+ *  plays a track from a given moment. Only one track plays at a time. */
+function useTrackAudio(conversationId: string) {
+  const [urls, setUrls] = useState<Partial<Record<TrackSource, string>>>({});
+  const [elements, setElements] = useState<Elements>({});
+  const [loading, setLoading] = useState<TrackSource | null>(null);
+  const [error, setError] = useState<Error>();
+  const [position, setPosition] = useState<{ source: TrackSource; ms: number } | null>(null);
+  const pending = useRef<{ source: TrackSource; ms: number } | null>(null);
+  const urlsRef = useRef(urls);
+  urlsRef.current = urls;
+
+  useEffect(() => () => Object.values(urlsRef.current).forEach((u) => u && URL.revokeObjectURL(u)), []);
+
+  const load = useCallback(
+    async (source: TrackSource) => {
+      if (urlsRef.current[source]) return;
+      setLoading(source);
+      setError(undefined);
+      try {
+        const url = await api.trackAudioUrl(conversationId, source);
+        setUrls((prev) => ({ ...prev, [source]: url }));
+      } catch (err) {
+        setError(err as Error);
+      } finally {
+        setLoading(null);
+      }
+    },
+    [conversationId],
+  );
+
+  const elementsRef = useRef<Elements>({});
+  const refCallbacks = useRef<Partial<Record<TrackSource, (audio: HTMLAudioElement | null) => void>>>({});
+
+  const start = useCallback((audio: HTMLAudioElement, source: TrackSource, ms: number) => {
+    Object.entries(elementsRef.current).forEach(([s, el]) => s !== source && el?.pause());
+    audio.currentTime = ms / 1000;
+    void audio.play().catch(() => undefined);
+  }, []);
+
+  const attach = useCallback(
+    (source: TrackSource, audio: HTMLAudioElement | null) => {
+      if (elementsRef.current[source] === (audio ?? undefined)) return;
+      if (audio) {
+        elementsRef.current[source] = audio;
+        audio.ontimeupdate = () => setPosition({ source, ms: audio.currentTime * 1000 });
+        audio.onplay = () => Object.entries(elementsRef.current).forEach(([s, el]) => s !== source && el?.pause());
+        // A play requested before the audio had loaded.
+        if (pending.current?.source === source) {
+          const { ms } = pending.current;
+          pending.current = null;
+          audio.addEventListener("loadedmetadata", () => start(audio, source, ms), { once: true });
+        }
+      } else {
+        delete elementsRef.current[source];
+      }
+      setElements({ ...elementsRef.current });
+    },
+    [start],
+  );
+
+  // One stable callback per track, so React doesn't detach/reattach on every render.
+  const ref = useCallback(
+    (source: TrackSource) => {
+      refCallbacks.current[source] ??= (audio) => attach(source, audio);
+      return refCallbacks.current[source];
+    },
+    [attach],
+  );
+
+  const playAt = useCallback(
+    async (source: TrackSource, ms: number) => {
+      const audio = elementsRef.current[source];
+      if (audio) return start(audio, source, ms);
+      pending.current = { source, ms };
+      await load(source);
+    },
+    [load, start],
+  );
+
+  return { urls, elements, loading, error, position, load, ref, playAt };
+}

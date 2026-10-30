@@ -70,8 +70,12 @@ The worker's `transcribe` stage (`smriti_worker/transcribe.py`) runs ASR on each
 
 ## Commands
 
-`make dev` (Postgres + migrations + backend + worker, labelled logs, via `scripts/devrun.py`) · `make up` (Postgres) · `make migrate` · `make backend` · `make worker` · `make create-admin` · `make test` · `make test-integration` · `make lint` · `make format` · `make health` · `make down`.
+`make dev` (Postgres + migrations + backend + worker + web, labelled logs, via `scripts/devrun.py`) · `make web` · `make web-test` · `make web-build` · `make up` (Postgres) · `make migrate` · `make backend` · `make worker` · `make create-admin` · `make test` · `make test-integration` · `make lint` · `make format` · `make health` · `make down`.
 Python is a uv workspace (root `pyproject.toml`; members `backend`, `worker`). Settings: `backend/src/smriti_backend/settings.py`. Integration tests are marked `@pytest.mark.integration` and only run with `--integration`; they use a throwaway `<POSTGRES_DB>_test` database.
+
+## Web app (`/web`)
+
+React 19 + TypeScript + Vite, no UI framework. Claymorphism design: all colours, radii and clay shadows are tokens in `web/src/styles/theme.css` (light + dark); never use a plain white background. API calls go through `web/src/api/` (`client.ts` keeps the access token in memory and the refresh token in sessionStorage, and refreshes once on 401). The dev server proxies `/api` to `SMRITI_API_URL`. Fonts (Nunito, plus Baloo 2 for Devanagari) and icons (lucide-react) are bundled: no CDN calls. Show only what the backend actually knows: pipeline stages not built yet appear as "coming soon", and tracks are never presented as speaker identities. Tests: Vitest + Testing Library (`make web-test`).
 
 ## Conventions
 

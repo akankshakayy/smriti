@@ -1,0 +1,79 @@
+import { rawRequest, request, tokens, upload } from "./client";
+import type {
+  AccessLevel,
+  CompleteResult,
+  Conversation,
+  DirectoryUser,
+  MeetingType,
+  Role,
+  Segment,
+  Share,
+  TokenResponse,
+  Track,
+  TrackSource,
+  User,
+} from "./types";
+
+export async function login(username: string, password: string): Promise<void> {
+  tokens.set(await request<TokenResponse>("/auth/login", { method: "POST", json: { username, password } }));
+}
+
+export const me = () => request<User>("/auth/me");
+
+export const listConversations = () => request<Conversation[]>("/conversations");
+
+export const getConversation = (id: string) => request<Conversation>(`/conversations/${id}`);
+
+export const createConversation = (title: string, meeting_type: MeetingType) =>
+  request<Conversation>("/conversations", { method: "POST", json: { title, meeting_type } });
+
+export const listSegments = (id: string) => request<Segment[]>(`/conversations/${id}/segments`);
+
+export const searchSegments = (q: string, signal?: AbortSignal) =>
+  request<Segment[]>("/search", { query: { q, limit: 100 }, signal });
+
+export const listTracks = (id: string) => request<Track[]>(`/conversations/${id}/tracks`);
+
+export function uploadTrack(
+  id: string,
+  source: TrackSource,
+  file: File,
+  onProgress: (fraction: number) => void,
+): Promise<Track> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  return upload<Track>(`/conversations/${id}/tracks/${source}`, form, onProgress);
+}
+
+/** The track's audio as an object URL (the endpoint needs auth, so <audio src> can't fetch it). */
+export async function trackAudioUrl(id: string, source: TrackSource): Promise<string> {
+  const response = await rawRequest(`/conversations/${id}/tracks/${source}/audio`);
+  return URL.createObjectURL(await response.blob());
+}
+
+export const completeRecording = (id: string) =>
+  request<CompleteResult>(`/conversations/${id}/recording/complete`, { method: "POST" });
+
+export const listShares = (id: string) => request<Share[]>(`/conversations/${id}/shares`);
+
+export const share = (id: string, user_id: string, level: AccessLevel) =>
+  request(`/conversations/${id}/shares`, { method: "POST", json: { user_id, level } });
+
+export const revokeShare = (id: string, userId: string) =>
+  request<void>(`/conversations/${id}/shares/${userId}`, { method: "DELETE" });
+
+export const searchUsers = (q: string) => request<DirectoryUser[]>("/users", { query: { q } });
+
+export const adminListUsers = () => request<User[]>("/admin/users");
+
+export const adminCreateUser = (body: {
+  username: string;
+  password: string;
+  display_name?: string;
+  role: Role;
+}) => request<User>("/admin/users", { method: "POST", json: body });
+
+export const adminUpdateUser = (
+  userId: string,
+  body: Partial<{ display_name: string; role: Role; is_active: boolean; password: string }>,
+) => request<User>(`/admin/users/${userId}`, { method: "PATCH", json: body });

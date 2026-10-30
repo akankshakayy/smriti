@@ -1,0 +1,69 @@
+import { Compass } from "lucide-react";
+import type { ReactNode } from "react";
+import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
+
+import { AuthProvider, useAuth } from "./auth/AuthContext";
+import { Layout } from "./components/Layout";
+import { Backdrop, Empty, Loading } from "./components/ui";
+import { AdminUsersPage } from "./pages/AdminUsersPage";
+import { ConversationPage } from "./pages/ConversationPage";
+import { ConversationsPage } from "./pages/ConversationsPage";
+import { LoginPage } from "./pages/LoginPage";
+import { SearchPage } from "./pages/SearchPage";
+
+function Gate({ children }: { children: ReactNode }) {
+  const { state } = useAuth();
+  if (state.status === "loading") {
+    return (
+      <div style={{ display: "grid", placeItems: "center", height: "100%" }}>
+        <Loading label="Waking up" />
+      </div>
+    );
+  }
+  if (state.status === "signed_out") return <LoginPage />;
+  return <>{children}</>;
+}
+
+function AdminOnly({ children }: { children: ReactNode }) {
+  const { state } = useAuth();
+  if (state.status !== "signed_in" || state.user.role !== "admin") return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+function NotFound() {
+  return (
+    <div className="clay">
+      <Empty icon={<Compass size={30} />} tone="orb-sun" title="Nothing here">
+        <Link to="/">Back to your meetings</Link>
+      </Empty>
+    </div>
+  );
+}
+
+export function App() {
+  return (
+    <AuthProvider>
+      <Backdrop />
+      <BrowserRouter>
+        <Gate>
+          <Routes>
+            <Route element={<Layout />}>
+              <Route index element={<ConversationsPage />} />
+              <Route path="conversations/:id" element={<ConversationPage />} />
+              <Route path="search" element={<SearchPage />} />
+              <Route
+                path="admin/users"
+                element={
+                  <AdminOnly>
+                    <AdminUsersPage />
+                  </AdminOnly>
+                }
+              />
+              <Route path="*" element={<NotFound />} />
+            </Route>
+          </Routes>
+        </Gate>
+      </BrowserRouter>
+    </AuthProvider>
+  );
+}

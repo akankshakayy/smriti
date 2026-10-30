@@ -1,0 +1,78 @@
+// Mirrors the backend's response models (backend/src/smriti_backend/**/router.py).
+
+export type Role = "admin" | "member";
+export type MeetingType = "online" | "in_room";
+export type TrackSource = "mic" | "system";
+export type AccessLevel = "viewer" | "editor" | "owner";
+
+export interface TokenResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  expires_in: number;
+}
+
+export interface User {
+  id: string;
+  username: string;
+  display_name: string;
+  role: Role;
+  is_active: boolean;
+  auth_provider: string;
+}
+
+export interface DirectoryUser {
+  id: string;
+  username: string;
+  display_name: string;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  owner_id: string;
+  meeting_type: MeetingType;
+  created_at: string;
+  recording_completed_at: string | null;
+  has_transcript: boolean;
+  /** The signed-in user's access; only on GET /conversations/{id}. */
+  my_access?: AccessLevel | null;
+}
+
+export interface Segment {
+  id: string;
+  conversation_id: string;
+  transcript_id: string;
+  source: TrackSource | null;
+  speaker_label: string | null;
+  language: string | null;
+  start_ms: number;
+  end_ms: number;
+  text: string;
+}
+
+export interface Track {
+  id: string;
+  conversation_id: string;
+  source: TrackSource;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  original_filename: string | null;
+  uploaded_by: string | null;
+  created_at: string;
+}
+
+export interface Share {
+  user_id: string;
+  username: string;
+  display_name: string;
+  level: AccessLevel;
+  created_at: string;
+}
+
+export interface CompleteResult {
+  conversation_id: string;
+  recording_completed_at: string;
+  job_id: string;
+}
