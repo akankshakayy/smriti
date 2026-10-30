@@ -79,6 +79,13 @@ Python is a uv workspace (root `pyproject.toml`; members `backend`, `worker`). S
 
 React 19 + TypeScript + Vite, no UI framework. Claymorphism design: all colours, radii and clay shadows are tokens in `web/src/styles/theme.css` (light + dark); never use a plain white background. API calls go through `web/src/api/` (`client.ts` keeps the access token in memory and the refresh token in sessionStorage, and refreshes once on 401). The dev server proxies `/api` to `SMRITI_API_URL`. Fonts (Nunito, plus Baloo 2 for Devanagari) and icons (lucide-react) are bundled: no CDN calls. Show only what the backend actually knows: pipeline stages not built yet appear as "coming soon", and tracks are never presented as speaker identities. Tests: Vitest + Testing Library (`make web-test`).
 
+## Git workflow
+
+- **One short-lived branch per feature**, cut from the latest `main` (`feat/<name>`, `fix/<name>`, `docs/<name>`). Never stack a feature branch on another unmerged one.
+- **Merge to `main` as soon as its checks pass**: `make lint`, `make test-integration` (full Python suite, needs `make up`), `make web-test` and `make web-build`. If any fails, fix it on the branch; never merge red or skip a check.
+- Merge with `git merge --no-ff` so each feature stays one visible merge commit, then delete the branch. Work never sits unmerged across features.
+- Ship database changes with their migration in the same branch; check it goes up and down cleanly.
+
 ## Conventions
 
 - Type hints everywhere.
