@@ -1,4 +1,4 @@
-.PHONY: up down migrate dev backend worker web web-install web-test web-build create-admin test test-integration lint format health
+.PHONY: up down migrate dev backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -45,6 +45,10 @@ web-test: web/node_modules
 
 web-build: web/node_modules
 	npm --prefix web run build
+
+# Speaker diarization models for the worker (~32 MB, checksummed) into data/models/diarization.
+diarization-models:
+	uv run python scripts/download_diarization_models.py
 
 # Create an admin user (prompts for username and password): make create-admin
 create-admin: .env

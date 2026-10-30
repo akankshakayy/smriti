@@ -29,6 +29,14 @@ class TrackSource(StrEnum):
 
 class TranscriptKind(StrEnum):
     RAW_ASR = "raw_asr"  # speech recognition output, exactly as produced
+    DIARIZED = "diarized"  # raw ASR text with anonymous speaker labels ("Speaker 1", ...)
+
+
+# Which version a reader sees by default: the most processed one that exists.
+TRANSCRIPT_PRECEDENCE: tuple[TranscriptKind, ...] = (
+    TranscriptKind.DIARIZED,
+    TranscriptKind.RAW_ASR,
+)
 
 
 class Conversation(Base):
@@ -53,6 +61,13 @@ class Transcript(Base):
             unique=True,
             postgresql_where=text("kind = 'raw_asr'"),
         ),
+        # Diarization runs once per conversation, on the raw version.
+        Index(
+            "uq_transcripts_one_diarized",
+            "conversation_id",
+            unique=True,
+            postgresql_where=text("kind = 'diarized'"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -60,6 +75,10 @@ class Transcript(Base):
         ForeignKey("conversations.id", ondelete="CASCADE"), index=True
     )
     kind: Mapped[TranscriptKind] = mapped_column(str_enum(TranscriptKind, "transcript_kind"))
+    # The version this one was derived from (None for raw ASR).
+    derived_from_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("transcripts.id", ondelete="CASCADE")
+    )
     # The model that produced it, e.g. "faster-whisper:large-v3".
     model: Mapped[str | None] = mapped_column(String(200))
     # Storage key of the full, unmodified model output (words, probabilities, ...).
@@ -80,8 +99,14 @@ class TranscriptSegment(Base):
     transcript_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("transcripts.id", ondelete="CASCADE"), index=True
     )
+    # The segment of the version this one derives from (None in raw ASR). A raw
+    # segment can be split into several when the speaker changes mid-segment.
+    source_segment_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("transcript_segments.id", ondelete="CASCADE"), index=True
+    )
     # Which audio track it was heard on; mic vs. system is not a speaker identity.
     source: Mapped[TrackSource | None] = mapped_column(str_enum(TrackSource, "track_source"))
+    # Anonymous diarization label ("Speaker 1"), never a guessed name (rule 3).
     speaker_label: Mapped[str | None] = mapped_column(String(100))
     # Language detected for this segment, e.g. "hi" or "en".
     language: Mapped[str | None] = mapped_column(String(16))

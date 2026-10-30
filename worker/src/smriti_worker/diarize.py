@@ -1,0 +1,400 @@
+"""The `diarize` stage: anonymous speaker labels for a conversation's transcript.
+
+Runs the Diarizer on every audio track, then writes a new `diarized` transcript
+version derived from the raw ASR one (CLAUDE.md rule 2: the raw version is never
+touched). Each raw segment is split where the speaker changes, using the word
+timings ASR kept; every new segment points back to its raw segment, so a
+citation can always be traced to the original text.
+
+Labels are "Speaker 1", "Speaker 2", ... numbered by first appearance across the
+conversation. Tracks are diarized separately, so a voice heard on both the mic and
+the system track gets two labels; no label is ever turned into a name (rule 3).
+"""
+
+import json
+import logging
+import uuid
+from collections import defaultdict
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+from sqlalchemy import String, exists, func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from smriti_backend.audit.logger import record
+from smriti_backend.audit.models import AuditAction
+from smriti_backend.conversations.models import (
+    Conversation,
+    TrackSource,
+    Transcript,
+    TranscriptKind,
+    TranscriptSegment,
+)
+from smriti_backend.jobs import Job, JobQueue, JobStatus
+from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.storage import Storage
+from smriti_worker.diarization import Diarizer, SpeakerTurn
+
+logger = logging.getLogger(__name__)
+
+# A word outside every turn takes the nearest turn's speaker if it is this close.
+NEAREST_TURN_MS = 1000
+# A speaker change shorter than this inside a segment is treated as noise (often
+# overlapping speech or a cough) and merged into its neighbour.
+MIN_SPLIT_MS = 500
+
+# (track, speaker number within that track)
+TrackSpeaker = tuple[TrackSource, int]
+
+
+class DiarizationInputError(Exception):
+    """The conversation cannot be diarized as it stands; retrying will not help."""
+
+
+@dataclass(frozen=True)
+class Word:
+    start_ms: int
+    end_ms: int
+    text: str
+
+
+@dataclass(frozen=True)
+class RawSegment:
+    id: uuid.UUID
+    source: TrackSource
+    start_ms: int
+    end_ms: int
+    text: str
+    language: str | None
+    words: list[Word] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Piece:
+    """One segment of the diarized version."""
+
+    source_segment_id: uuid.UUID
+    source: TrackSource
+    start_ms: int
+    end_ms: int
+    text: str
+    language: str | None
+    speaker: int | None
+
+
+def _overlap(a_start: int, a_end: int, b_start: int, b_end: int) -> int:
+    return max(0, min(a_end, b_end) - max(a_start, b_start))
+
+
+def speaker_at(start_ms: int, end_ms: int, turns: Sequence[SpeakerTurn]) -> int | None:
+    """The speaker who talks most during [start_ms, end_ms], else the nearest one."""
+    talk: dict[int, int] = defaultdict(int)
+    for turn in turns:
+        talk[turn.speaker] += _overlap(start_ms, end_ms, turn.start_ms, turn.end_ms)
+    best = max(talk.items(), key=lambda item: item[1], default=None)
+    if best is not None and best[1] > 0:
+        return best[0]
+    gaps = [(max(turn.start_ms - end_ms, start_ms - turn.end_ms), turn.speaker) for turn in turns]
+    nearest = min(gaps, default=None)
+    if nearest is not None and nearest[0] <= NEAREST_TURN_MS:
+        return nearest[1]
+    return None
+
+
+def _runs(words: list[Word], speakers: list[int | None]) -> list[tuple[int | None, list[Word]]]:
+    """Consecutive words with the same speaker; unknown words join their neighbour."""
+    known = [s for s in speakers if s is not None]
+    current = known[0] if known else None
+    runs: list[tuple[int | None, list[Word]]] = []
+    for word, speaker in zip(words, speakers, strict=True):
+        current = speaker if speaker is not None else current
+        if runs and runs[-1][0] == current:
+            runs[-1][1].append(word)
+        else:
+            runs.append((current, [word]))
+    # Merge short blips into the previous run (or the next one, for the first).
+    merged: list[tuple[int | None, list[Word]]] = []
+    for speaker, run_words in runs:
+        too_short = run_words[-1].end_ms - run_words[0].start_ms < MIN_SPLIT_MS
+        if merged and (too_short or merged[-1][0] == speaker):
+            merged[-1][1].extend(run_words)
+        else:
+            merged.append((speaker, list(run_words)))
+    if len(merged) > 1:
+        first_speaker, first_words = merged[0]
+        if first_words[-1].end_ms - first_words[0].start_ms < MIN_SPLIT_MS:
+            merged[1] = (merged[1][0], first_words + merged[1][1])
+            merged.pop(0)
+    return merged
+
+
+def split_by_speaker(segment: RawSegment, turns: Sequence[SpeakerTurn]) -> list[Piece]:
+    """The pieces of one raw segment, split where its speaker changes."""
+
+    def piece(start_ms: int, end_ms: int, text: str, speaker: int | None) -> Piece:
+        return Piece(segment.id, segment.source, start_ms, end_ms, text, segment.language, speaker)
+
+    if not segment.words:
+        speaker = speaker_at(segment.start_ms, segment.end_ms, turns)
+        return [piece(segment.start_ms, segment.end_ms, segment.text, speaker)]
+
+    speakers = [speaker_at(w.start_ms, w.end_ms, turns) for w in segment.words]
+    runs = _runs(segment.words, speakers)
+    if len(runs) == 1:
+        # Not split: keep the raw text and timing exactly.
+        return [piece(segment.start_ms, segment.end_ms, segment.text, runs[0][0])]
+    return [
+        piece(
+            words[0].start_ms,
+            words[-1].end_ms,
+            "".join(w.text for w in words).strip(),
+            speaker,
+        )
+        for speaker, words in runs
+    ]
+
+
+def speaker_labels(pieces: Sequence[Piece]) -> dict[TrackSpeaker, str]:
+    """ "Speaker 1", "Speaker 2", ... in order of first appearance in the conversation."""
+    labels: dict[TrackSpeaker, str] = {}
+    for p in sorted(pieces, key=lambda p: (p.start_ms, p.source.value)):
+        if p.speaker is not None and (p.source, p.speaker) not in labels:
+            labels[(p.source, p.speaker)] = f"Speaker {len(labels) + 1}"
+    return labels
+
+
+@dataclass(frozen=True)
+class _Track:
+    source: TrackSource
+    storage_key: str
+
+
+@dataclass(frozen=True)
+class _Input:
+    raw_transcript_id: uuid.UUID
+    segments: list[RawSegment]
+    tracks: list[_Track]
+
+
+def _diarized_exists(session: Session, conversation_id: uuid.UUID) -> bool:
+    stmt = select(Transcript.id).where(
+        Transcript.conversation_id == conversation_id, Transcript.kind == TranscriptKind.DIARIZED
+    )
+    return session.scalars(stmt).first() is not None
+
+
+def _attach_words(db_segments: Sequence[TranscriptSegment], raw_output: dict) -> list[RawSegment]:
+    """Pair each raw segment row with its word timings from the stored ASR output.
+
+    Rows were written from that output, so per track both list the same segments;
+    they are matched in time order and checked."""
+    json_by_source: dict[str, list[dict]] = {
+        track["source"]: sorted(track["segments"], key=lambda s: (s["start_ms"], s["end_ms"]))
+        for track in raw_output["tracks"]
+    }
+    rows_by_source: dict[str, list[TranscriptSegment]] = defaultdict(list)
+    for row in sorted(db_segments, key=lambda s: (s.start_ms, s.end_ms)):
+        rows_by_source[row.source.value if row.source else ""].append(row)
+
+    result: list[RawSegment] = []
+    for source, rows in rows_by_source.items():
+        stored = json_by_source.get(source, [])
+        if len(stored) != len(rows):
+            raise DiarizationInputError(
+                f"raw output has {len(stored)} {source!r} segments, database has {len(rows)}"
+            )
+        for row, data in zip(rows, stored, strict=True):
+            if (row.start_ms, row.end_ms, row.text) != (
+                data["start_ms"],
+                data["end_ms"],
+                data["text"],
+            ):
+                raise DiarizationInputError(f"segment {row.id} does not match the raw output")
+            result.append(
+                RawSegment(
+                    id=row.id,
+                    source=TrackSource(source),
+                    start_ms=row.start_ms,
+                    end_ms=row.end_ms,
+                    text=row.text,
+                    language=row.language,
+                    words=[
+                        Word(w["start_ms"], w["end_ms"], w["word"]) for w in data.get("words", [])
+                    ],
+                )
+            )
+    return result
+
+
+def _load_input(
+    sessions: sessionmaker[Session], storage: Storage, conversation_id: uuid.UUID
+) -> _Input | None:
+    """What to diarize, or None if a diarized version already exists."""
+    with sessions() as session:
+        if session.get(Conversation, conversation_id) is None:
+            raise DiarizationInputError(f"conversation {conversation_id} not found")
+        if _diarized_exists(session, conversation_id):
+            return None
+        raw = session.scalars(
+            select(Transcript).where(
+                Transcript.conversation_id == conversation_id,
+                Transcript.kind == TranscriptKind.RAW_ASR,
+            )
+        ).first()
+        if raw is None or raw.raw_output_key is None:
+            raise DiarizationInputError(f"conversation {conversation_id} has no raw transcript")
+        db_segments = session.scalars(
+            select(TranscriptSegment).where(TranscriptSegment.transcript_id == raw.id)
+        ).all()
+        tracks = session.scalars(
+            select(AudioTrack)
+            .where(AudioTrack.conversation_id == conversation_id)
+            .order_by(AudioTrack.source)
+        ).all()
+        with storage.open(raw.raw_output_key) as f:
+            raw_output = json.load(f)
+        return _Input(
+            raw_transcript_id=raw.id,
+            segments=_attach_words(db_segments, raw_output),
+            tracks=[_Track(t.source, t.storage_key) for t in tracks],
+        )
+
+
+def diarize_conversation(
+    conversation_id: uuid.UUID,
+    sessions: sessionmaker[Session],
+    storage: Storage,
+    diarizer: Diarizer,
+) -> uuid.UUID | None:
+    """Create the diarized transcript version. Returns its id, or None if it already
+    existed (a retried job is a no-op)."""
+    data = _load_input(sessions, storage, conversation_id)
+    if data is None:
+        logger.info("conversation %s is already diarized", conversation_id)
+        return None
+
+    # Only tracks with speech need diarizing; no transaction is held meanwhile.
+    sources_with_speech = {s.source for s in data.segments}
+    turns: dict[TrackSource, list[SpeakerTurn]] = {}
+    for track in data.tracks:
+        if track.source not in sources_with_speech:
+            continue
+        logger.info("diarizing %s track of %s", track.source.value, conversation_id)
+        with storage.open(track.storage_key) as audio:
+            turns[track.source] = diarizer.diarize(audio)
+
+    pieces = [
+        piece
+        for segment in data.segments
+        for piece in split_by_speaker(segment, turns.get(segment.source, []))
+    ]
+    pieces.sort(key=lambda p: (p.start_ms, p.source.value))
+    labels = speaker_labels(pieces)
+
+    transcript_id = uuid.uuid4()
+    output_key = f"conversations/{conversation_id}/transcripts/{transcript_id}/diarization.json"
+    output = {
+        "transcript_id": str(transcript_id),
+        "conversation_id": str(conversation_id),
+        "derived_from": str(data.raw_transcript_id),
+        "model": diarizer.model_name,
+        "tracks": [
+            {
+                "source": source.value,
+                "turns": [
+                    {**turn.to_dict(), "label": labels.get((source, turn.speaker))}
+                    for turn in source_turns
+                ],
+            }
+            for source, source_turns in turns.items()
+        ],
+    }
+    storage.save(output_key, json.dumps(output, ensure_ascii=False).encode())
+
+    try:
+        with sessions.begin() as session:
+            if _diarized_exists(session, conversation_id):
+                # Lost a race with another run; keep the first one.
+                storage.delete(output_key)
+                return None
+            session.add(
+                Transcript(
+                    id=transcript_id,
+                    conversation_id=conversation_id,
+                    kind=TranscriptKind.DIARIZED,
+                    derived_from_id=data.raw_transcript_id,
+                    model=diarizer.model_name,
+                    raw_output_key=output_key,
+                )
+            )
+            session.flush()
+            session.add_all(
+                TranscriptSegment(
+                    conversation_id=conversation_id,
+                    transcript_id=transcript_id,
+                    source_segment_id=p.source_segment_id,
+                    source=p.source,
+                    speaker_label=labels.get((p.source, p.speaker))
+                    if p.speaker is not None
+                    else None,
+                    language=p.language,
+                    start_ms=p.start_ms,
+                    end_ms=p.end_ms,
+                    text=p.text,
+                )
+                for p in pieces
+            )
+            record(
+                session,
+                actor_id=None,  # the pipeline, not a user
+                action=AuditAction.CREATE,
+                resource_type="transcript",
+                resource_id=transcript_id,
+                details={
+                    "conversation_id": str(conversation_id),
+                    "kind": TranscriptKind.DIARIZED.value,
+                    "derived_from": str(data.raw_transcript_id),
+                    "model": diarizer.model_name,
+                    "segment_count": len(pieces),
+                    "speaker_count": len(labels),
+                },
+            )
+    except BaseException:
+        if storage.exists(output_key):
+            storage.delete(output_key)
+        raise
+    logger.info(
+        "conversation %s: diarized transcript %s, %d segments, %d speakers",
+        conversation_id,
+        transcript_id,
+        len(pieces),
+        len(labels),
+    )
+    return transcript_id
+
+
+def enqueue_missing(sessions: sessionmaker[Session], queue: JobQueue) -> list[uuid.UUID]:
+    """Enqueue `diarize` for every transcribed conversation that has no diarized
+    version and no diarize job waiting or running. Returns those conversations."""
+    diarized = exists().where(
+        Transcript.conversation_id == Conversation.id, Transcript.kind == TranscriptKind.DIARIZED
+    )
+    transcribed = exists().where(
+        Transcript.conversation_id == Conversation.id, Transcript.kind == TranscriptKind.RAW_ASR
+    )
+    queued = exists().where(
+        Job.stage == "diarize",
+        Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
+        Job.payload["conversation_id"].astext == func.cast(Conversation.id, String),
+    )
+    with sessions.begin() as session:
+        ids = list(
+            session.scalars(
+                select(Conversation.id)
+                .where(transcribed, ~diarized, ~queued)
+                .order_by(Conversation.created_at)
+            )
+        )
+        for conversation_id in ids:
+            queue.enqueue("diarize", {"conversation_id": str(conversation_id)}, session=session)
+    return ids

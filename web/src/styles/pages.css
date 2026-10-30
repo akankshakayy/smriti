@@ -442,6 +442,10 @@
   color: var(--text-muted);
 }
 
+.seg-speaker {
+  color: var(--text);
+}
+
 .seg-text {
   font-size: 15.5px;
   font-weight: 600;

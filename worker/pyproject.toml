@@ -5,6 +5,7 @@ description = "Smriti background worker: runs pipeline jobs from the Postgres jo
 requires-python = ">=3.11"
 dependencies = [
     "faster-whisper>=1.1",
+    "sherpa-onnx>=1.12",
     "smriti-backend",
 ]
 

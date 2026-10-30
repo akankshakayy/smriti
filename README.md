@@ -65,6 +65,16 @@ make down        # stop Postgres (data stays in a Docker volume)
 
 Change `POSTGRES_PASSWORD` in `.env` before the first run; Postgres stores it on first start. If port 5432 is already in use on your machine (e.g. a system PostgreSQL), set `POSTGRES_PORT=5433` in `.env`.
 
+### Speech models
+
+The worker runs two local models. faster-whisper (speech recognition) downloads itself into `data/models` on first use. The speaker diarization models (~32 MB, checksummed) need one command:
+
+```bash
+make diarization-models
+```
+
+After a recording is completed the worker transcribes it (`transcribe`), then labels speakers (`diarize`): a new transcript version where lines carry anonymous labels such as "Speaker 1". To diarize meetings transcribed before that stage existed, or after installing the models late, run `uv run python -m smriti_worker backfill-diarize`.
+
 To check that the worker picks up jobs, run `uv run python -m smriti_worker enqueue ping '{"hello": "world"}'` and watch the worker log.
 
 ### Web app

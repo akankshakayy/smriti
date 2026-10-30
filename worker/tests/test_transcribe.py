@@ -21,6 +21,7 @@ from smriti_backend.conversations.models import (
     TranscriptKind,
     TranscriptSegment,
 )
+from smriti_backend.jobs import Job, PostgresJobQueue
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.storage import LocalFileStorage
 from smriti_worker.asr import AsrResult, AsrSegment, AsrWord
@@ -71,6 +72,11 @@ def storage(tmp_path: Path) -> LocalFileStorage:
     return LocalFileStorage(tmp_path / "storage")
 
 
+@pytest.fixture
+def queue(sessions: sessionmaker[Session]) -> PostgresJobQueue:
+    return PostgresJobQueue(sessions, default_max_attempts=3, retry_backoff_seconds=0)
+
+
 def make_conversation(
     sessions: sessionmaker[Session],
     storage: LocalFileStorage,
@@ -112,11 +118,16 @@ BOTH_TRACKS = {TrackSource.MIC: MIC_AUDIO, TrackSource.SYSTEM: SYSTEM_AUDIO}
 
 
 def test_transcribes_every_track_into_one_raw_version(
-    sessions: sessionmaker[Session], storage: LocalFileStorage, tmp_path: Path
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    queue: PostgresJobQueue,
+    tmp_path: Path,
 ) -> None:
     conversation_id = make_conversation(sessions, storage, BOTH_TRACKS)
 
-    transcript_id = transcribe_conversation(conversation_id, sessions, storage, FakeTranscriber())
+    transcript_id = transcribe_conversation(
+        conversation_id, sessions, storage, FakeTranscriber(), queue
+    )
 
     assert transcript_id is not None
     with sessions() as session:
@@ -142,6 +153,11 @@ def test_transcribes_every_track_into_one_raw_version(
     assert entry.actor_user_id is None
     assert entry.details["segment_count"] == 3
 
+    # Diarization is queued in the same transaction.
+    with sessions() as session:
+        [job] = session.scalars(select(Job)).all()
+    assert (job.stage, job.payload) == ("diarize", {"conversation_id": str(conversation_id)})
+
     # The full model output is kept unmodified, including word timings.
     raw = json.loads(storage.open(transcript.raw_output_key).read())
     assert raw["model"] == "fake:test"
@@ -150,12 +166,14 @@ def test_transcribes_every_track_into_one_raw_version(
     assert raw["tracks"][0]["segments"][0]["words"][0]["word"] == "Namaste"
 
 
-def test_rerun_is_a_no_op(sessions: sessionmaker[Session], storage: LocalFileStorage) -> None:
+def test_rerun_is_a_no_op(
+    sessions: sessionmaker[Session], storage: LocalFileStorage, queue: PostgresJobQueue
+) -> None:
     conversation_id = make_conversation(sessions, storage, BOTH_TRACKS)
-    transcribe_conversation(conversation_id, sessions, storage, FakeTranscriber())
+    transcribe_conversation(conversation_id, sessions, storage, FakeTranscriber(), queue)
     again = FakeTranscriber()
 
-    assert transcribe_conversation(conversation_id, sessions, storage, again) is None
+    assert transcribe_conversation(conversation_id, sessions, storage, again, queue) is None
 
     assert again.calls == 0
     with sessions() as session:
@@ -170,37 +188,43 @@ def test_rerun_is_a_no_op(sessions: sessionmaker[Session], storage: LocalFileSto
 def test_unusable_conversations_are_refused(
     sessions: sessionmaker[Session],
     storage: LocalFileStorage,
+    queue: PostgresJobQueue,
     tracks: dict[TrackSource, bytes],
     completed: bool,
 ) -> None:
     conversation_id = make_conversation(sessions, storage, tracks, completed=completed)
     with pytest.raises(TranscriptionInputError):
-        transcribe_conversation(conversation_id, sessions, storage, FakeTranscriber())
+        transcribe_conversation(conversation_id, sessions, storage, FakeTranscriber(), queue)
 
 
 def test_unknown_conversation_is_refused(
-    sessions: sessionmaker[Session], storage: LocalFileStorage
+    sessions: sessionmaker[Session], storage: LocalFileStorage, queue: PostgresJobQueue
 ) -> None:
     with pytest.raises(TranscriptionInputError):
-        transcribe_conversation(uuid.uuid4(), sessions, storage, FakeTranscriber())
+        transcribe_conversation(uuid.uuid4(), sessions, storage, FakeTranscriber(), queue)
 
 
 def test_model_failure_writes_nothing(
-    sessions: sessionmaker[Session], storage: LocalFileStorage, tmp_path: Path
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    queue: PostgresJobQueue,
+    tmp_path: Path,
 ) -> None:
     conversation_id = make_conversation(sessions, storage, BOTH_TRACKS)
 
     with pytest.raises(RuntimeError):
-        transcribe_conversation(conversation_id, sessions, storage, BrokenTranscriber())
+        transcribe_conversation(conversation_id, sessions, storage, BrokenTranscriber(), queue)
 
     assert stored_transcripts(tmp_path / "storage") == []
     with sessions() as session:
         assert session.scalars(select(Transcript)).all() == []
+        assert session.scalars(select(Job)).all() == []
 
 
 def test_database_failure_removes_the_raw_output(
     sessions: sessionmaker[Session],
     storage: LocalFileStorage,
+    queue: PostgresJobQueue,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -211,8 +235,9 @@ def test_database_failure_removes_the_raw_output(
 
     monkeypatch.setattr(transcribe_module, "record", fail)
     with pytest.raises(RuntimeError):
-        transcribe_conversation(conversation_id, sessions, storage, FakeTranscriber())
+        transcribe_conversation(conversation_id, sessions, storage, FakeTranscriber(), queue)
 
     assert stored_transcripts(tmp_path / "storage") == []
     with sessions() as session:
         assert session.scalars(select(Transcript)).all() == []
+        assert session.scalars(select(Job)).all() == []

@@ -12,8 +12,8 @@ function json(body: unknown, status = 200): Response {
 
 const USER = { id: "u1", username: "akanksha", display_name: "Akanksha Kashyap", role: "member", is_active: true, auth_provider: "local" };
 const CONVERSATIONS = [
-  { id: "c1", title: "Launch sync", owner_id: "u1", meeting_type: "online", created_at: "2026-10-29T10:00:00Z", recording_completed_at: "2026-10-29T11:00:00Z", has_transcript: true },
-  { id: "c2", title: "Design review", owner_id: "u2", meeting_type: "in_room", created_at: "2026-10-28T10:00:00Z", recording_completed_at: null, has_transcript: false },
+  { id: "c1", title: "Launch sync", owner_id: "u1", meeting_type: "online", created_at: "2026-10-29T10:00:00Z", recording_completed_at: "2026-10-29T11:00:00Z", has_transcript: true, has_speakers: true },
+  { id: "c2", title: "Design review", owner_id: "u2", meeting_type: "in_room", created_at: "2026-10-28T10:00:00Z", recording_completed_at: null, has_transcript: false, has_speakers: false },
 ];
 
 describe("App", () => {
@@ -61,7 +61,7 @@ describe("App", () => {
 
 describe("Transcript", () => {
   const segment = (id: string, source: "mic" | "system", start: number, text: string): Segment => ({
-    id, conversation_id: "c1", transcript_id: "t1", source, speaker_label: null, language: null, start_ms: start, end_ms: start + 1000, text,
+    id, conversation_id: "c1", transcript_id: "t1", source_segment_id: null, source, speaker_label: null, language: null, start_ms: start, end_ms: start + 1000, text,
   });
 
   it("labels tracks, never invents speakers, and plays on click", async () => {
@@ -73,5 +73,18 @@ describe("Transcript", () => {
     expect(screen.getByText("नमस्ते सबको")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Play from 1:05" }));
     expect(onPlay).toHaveBeenCalledWith(segments[1]);
+  });
+
+  it("shows anonymous speaker labels from diarization", () => {
+    const segments = [
+      { ...segment("s1", "mic", 0, "Budget final hai?"), speaker_label: "Speaker 1" },
+      { ...segment("s2", "mic", 2000, "Haan, final."), speaker_label: "Speaker 2" },
+      { ...segment("s3", "mic", 4000, "Theek hai."), speaker_label: "Speaker 1" },
+    ];
+    render(<Transcript segments={segments} activeId={undefined} focusId={null} onPlay={vi.fn()} />);
+
+    expect(screen.getByText("2 speakers · unnamed")).toBeInTheDocument();
+    expect(screen.getAllByText("Speaker 1")).toHaveLength(2);
+    expect(screen.queryByText("Speakers not identified yet")).not.toBeInTheDocument();
   });
 });

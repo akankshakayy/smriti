@@ -49,6 +49,19 @@ class Settings(BaseSettings):
     # Downloaded models are cached here; relative to the working directory.
     asr_model_dir: Path = Path("data/models")
 
+    # Speaker diarization (sherpa-onnx: pyannote segmentation + a speaker-embedding
+    # model, both ONNX files; fetch them with `make diarization-models`).
+    diarization_segmentation_model: Path = Path(
+        "data/models/diarization/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
+    )
+    diarization_embedding_model: Path = Path(
+        "data/models/diarization/wespeaker_en_voxceleb_resnet34_LM.onnx"
+    )
+    diarization_device: Literal["cpu", "cuda"] = "cpu"
+    diarization_num_threads: int = Field(default=2, ge=1)
+    # Cosine-distance cut for merging voices into one speaker: higher means fewer speakers.
+    diarization_cluster_threshold: float = Field(default=0.5, gt=0, lt=2)
+
     worker_poll_interval_seconds: float = Field(default=3.0, gt=0)
     job_max_attempts: int = Field(default=3, ge=1)
     # Delay before retry n is job_retry_backoff_seconds * 2**(n-1).

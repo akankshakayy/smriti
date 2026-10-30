@@ -21,8 +21,10 @@ from smriti_backend.conversations.models import (
     MeetingType,
     TrackSource,
     Transcript,
+    TranscriptKind,
     TranscriptSegment,
 )
+from smriti_backend.conversations.versions import current_transcript_ids
 
 router = APIRouter(tags=["conversations"])
 
@@ -42,6 +44,8 @@ class ConversationOut(BaseModel):
     created_at: datetime
     recording_completed_at: datetime | None
     has_transcript: bool = False
+    # A diarized version exists: segments carry anonymous speaker labels.
+    has_speakers: bool = False
     # The caller's own access; filled in only by GET /conversations/{id}.
     my_access: AccessLevel | None = None
 
@@ -52,6 +56,8 @@ class SegmentOut(BaseModel):
     id: uuid.UUID
     conversation_id: uuid.UUID
     transcript_id: uuid.UUID
+    # The raw ASR segment this one was derived from (None for raw segments).
+    source_segment_id: uuid.UUID | None
     source: TrackSource | None
     speaker_label: str | None
     language: str | None
@@ -84,9 +90,24 @@ def _has_transcript() -> Label[bool]:
     return exists().where(Transcript.conversation_id == Conversation.id).label("has_transcript")
 
 
-def _conversation_out(conversation: Conversation, has_transcript: bool) -> ConversationOut:
+def _has_speakers() -> Label[bool]:
+    """Correlated SQL: has the outer query's conversation been diarized?"""
+    return (
+        exists()
+        .where(
+            Transcript.conversation_id == Conversation.id,
+            Transcript.kind == TranscriptKind.DIARIZED,
+        )
+        .label("has_speakers")
+    )
+
+
+def _conversation_out(
+    conversation: Conversation, has_transcript: bool, has_speakers: bool
+) -> ConversationOut:
     out = ConversationOut.model_validate(conversation)
     out.has_transcript = has_transcript
+    out.has_speakers = has_speakers
     return out
 
 
@@ -112,27 +133,28 @@ def create_conversation(
 
 @router.get("/conversations", response_model=list[ConversationOut])
 def list_conversations(user: CurrentUser, db: DbSession, request: Request) -> list[ConversationOut]:
-    stmt = select(Conversation, _has_transcript()).order_by(Conversation.created_at.desc())
+    stmt = select(Conversation, _has_transcript(), _has_speakers()).order_by(
+        Conversation.created_at.desc()
+    )
     rows = db.execute(restrict_to_accessible(stmt, user, Conversation.id)).all()
     record(
         db,
         actor_id=user.id,
         action=AuditAction.READ,
         resource_type="conversation",
-        details={"listed": [str(c.id) for c, _ in rows]},
+        details={"listed": [str(c.id) for c, _, _ in rows]},
         request=request,
     )
     db.commit()
-    return [_conversation_out(c, has) for c, has in rows]
+    return [_conversation_out(c, has, speakers) for c, has, speakers in rows]
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationOut)
 def get_conversation(
     conversation: ViewableConversation, user: CurrentUser, db: DbSession, request: Request
 ) -> ConversationOut:
-    stmt = select(Transcript.id).where(Transcript.conversation_id == conversation.id)
-    stmt = restrict_to_accessible(stmt, user, Transcript.conversation_id)
-    has_transcript = db.scalars(stmt).first() is not None
+    stmt = select(Transcript.kind).where(Transcript.conversation_id == conversation.id)
+    kinds = set(db.scalars(restrict_to_accessible(stmt, user, Transcript.conversation_id)))
     record(
         db,
         actor_id=user.id,
@@ -142,7 +164,7 @@ def get_conversation(
         request=request,
     )
     db.commit()
-    out = _conversation_out(conversation, has_transcript)
+    out = _conversation_out(conversation, bool(kinds), TranscriptKind.DIARIZED in kinds)
     out.my_access = access_level(db, user, conversation)
     return out
 
@@ -153,8 +175,11 @@ def list_segments(
 ) -> list[SegmentOut]:
     stmt = (
         select(TranscriptSegment)
-        .where(TranscriptSegment.conversation_id == conversation.id)
-        .order_by(TranscriptSegment.start_ms)
+        .where(
+            TranscriptSegment.conversation_id == conversation.id,
+            TranscriptSegment.transcript_id.in_(current_transcript_ids()),
+        )
+        .order_by(TranscriptSegment.start_ms, TranscriptSegment.source)
     )
     segments = db.scalars(
         restrict_to_accessible(stmt, user, TranscriptSegment.conversation_id)
@@ -165,7 +190,10 @@ def list_segments(
         action=AuditAction.READ,
         resource_type="transcript",
         resource_id=conversation.id,
-        details={"segment_count": len(segments)},
+        details={
+            "transcript_ids": sorted({str(s.transcript_id) for s in segments}),
+            "segment_count": len(segments),
+        },
         request=request,
     )
     db.commit()
@@ -185,10 +213,14 @@ def search_segments(
     q: Annotated[str, Query(min_length=2, max_length=200)],
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
 ) -> list[SegmentOut]:
-    """Keyword search over transcript segments the user can access."""
+    """Keyword search over the current transcript version of conversations the user
+    can access."""
     stmt = (
         select(TranscriptSegment)
-        .where(TranscriptSegment.text.ilike(_like_pattern(q), escape="\\"))
+        .where(
+            TranscriptSegment.text.ilike(_like_pattern(q), escape="\\"),
+            TranscriptSegment.transcript_id.in_(current_transcript_ids()),
+        )
         .order_by(TranscriptSegment.conversation_id, TranscriptSegment.start_ms)
         .limit(limit)
     )

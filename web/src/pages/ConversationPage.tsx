@@ -12,7 +12,7 @@ import { Transcript } from "../components/Transcript";
 import { UploadPanel } from "../components/UploadPanel";
 import { Empty, ErrorAlert, Loading, StatusPill } from "../components/ui";
 import { formatDateTime } from "../lib/format";
-import { MEETING_LABEL, pipelineStatus } from "../lib/status";
+import { hasText, inProgress, MEETING_LABEL, pipelineStatus } from "../lib/status";
 import { useAsync, useInterval } from "../lib/useAsync";
 
 export function ConversationPage() {
@@ -31,8 +31,8 @@ export function ConversationPage() {
     await Promise.all([conversation.reload(), tracks.reload(), segments.reload()]);
   }, [conversation, tracks, segments]);
 
-  // While the worker transcribes, check back until the transcript lands.
-  useInterval(() => void reloadAll(), 5000, status === "transcribing");
+  // While the worker transcribes or finds speakers, check back until it's done.
+  useInterval(() => void reloadAll(), 5000, status !== undefined && inProgress(status));
 
   const player = useTrackAudio(id);
   const activeId = useMemo(() => {
@@ -100,7 +100,7 @@ export function ConversationPage() {
             </div>
           )}
 
-          {status === "transcribed" && (
+          {status && hasText(status) && (
             <section className="clay card rise">
               <h2 className="card-title">
                 <FileText size={20} /> Transcript
@@ -109,6 +109,12 @@ export function ConversationPage() {
                   {segments.data?.length ?? 0} segments · click a line to play it
                 </span>
               </h2>
+              {status === "finding_speakers" && (
+                <p className="faint" style={{ margin: "0 0 12px", fontSize: 13, fontWeight: 700 }}>
+                  <Loader2 size={13} className="spin" style={{ verticalAlign: "-2px" }} /> Finding who spoke when.
+                  Speaker labels appear here when that's done.
+                </p>
+              )}
               <ErrorAlert error={segments.error ?? player.error} />
               {segments.data?.length ? (
                 <Transcript

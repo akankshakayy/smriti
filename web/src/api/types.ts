@@ -35,6 +35,8 @@ export interface Conversation {
   created_at: string;
   recording_completed_at: string | null;
   has_transcript: boolean;
+  /** Diarized: segments carry anonymous speaker labels ("Speaker 1"). */
+  has_speakers: boolean;
   /** The signed-in user's access; only on GET /conversations/{id}. */
   my_access?: AccessLevel | null;
 }
@@ -43,6 +45,8 @@ export interface Segment {
   id: string;
   conversation_id: string;
   transcript_id: string;
+  /** The raw ASR segment this one was split from; null on raw segments. */
+  source_segment_id: string | null;
   source: TrackSource | null;
   speaker_label: string | null;
   language: string | null;

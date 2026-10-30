@@ -25,7 +25,11 @@ export function PipelineStepper({ conversation, trackCount }: { conversation: Co
       icon: <FileText size={18} />,
       state: conversation.has_transcript ? "done" : closed ? "current" : "todo",
     },
-    { label: "Speakers", icon: <MessagesSquare size={18} />, state: "later" },
+    {
+      label: "Speakers",
+      icon: <MessagesSquare size={18} />,
+      state: conversation.has_speakers ? "done" : conversation.has_transcript ? "current" : "todo",
+    },
     { label: "Summary", icon: <Sparkles size={18} />, state: "later" },
   ];
 
