@@ -37,10 +37,15 @@ An agent then answers questions about past meetings and documents, **with citati
 
 v1 runs on one machine; scalability comes later. Two things are deliberately behind interfaces so they can be upgraded without touching callers:
 
-- **Storage:** `smriti_backend.storage.Storage` (`save`, `open`, `delete`, `exists`), keyed by relative names like `meetings/42/audio/mic.wav`. Today: `LocalFileStorage` under `STORAGE_DIR`. Later: object storage. Always get it via `get_storage()`; **never use raw file paths** for stored data. `save` refuses to overwrite unless `overwrite=True` (supports rule 2).
+- **Storage:** `smriti_backend.storage.Storage` (`save`, `open`, `delete`, `exists`), keyed by relative names like `conversations/<id>/audio/mic-<track id>.wav`. Today: `LocalFileStorage` under `STORAGE_DIR`. Later: object storage. Always get it via `get_storage()`; **never use raw file paths** for stored data. `save` refuses to overwrite unless `overwrite=True` (supports rule 2).
 - **Jobs:** `smriti_backend.jobs.JobQueue` (`enqueue`, `claim_next`, `mark_succeeded`, `mark_failed`, `requeue_running`). Today: `PostgresJobQueue` on the `jobs` table, polled by a single worker process (`make worker`) that runs one stage at a time with exponential-backoff retries. Later: a real broker. Always get it via `get_job_queue()`.
   - State machine (`jobs/states.py`): `pending → running → succeeded | failed`, plus `running → pending` for a retry. Change status only via `Job.transition()`.
   - Stage handlers live in `worker/src/smriti_worker/stages.py` (`HANDLERS`). Raise `PermanentError` to fail without retrying.
+  - Pass `session=db` to `enqueue` when the job must commit atomically with the caller's changes.
+
+## Recording flow
+
+`POST /conversations` (with `meeting_type`: `online` needs `mic` + `system` tracks, `in_room` only `mic`) → `POST /conversations/{id}/tracks/{source}` once per track (multipart; each track is immutable, a re-upload is 409) → `POST /conversations/{id}/recording/complete`, which closes the recording and enqueues a `transcribe` job with `{"conversation_id": ...}`. Code: `smriti_backend.recordings`.
 
 ## Non-negotiable rules
 

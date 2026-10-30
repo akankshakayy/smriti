@@ -15,13 +15,14 @@ from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.auth.models import User
-from smriti_backend.conversations.models import Conversation, TranscriptSegment
+from smriti_backend.conversations.models import Conversation, MeetingType, TranscriptSegment
 
 router = APIRouter(tags=["conversations"])
 
 
 class CreateConversationRequest(BaseModel):
     title: str = Field(min_length=1, max_length=300)
+    meeting_type: MeetingType
 
 
 class ConversationOut(BaseModel):
@@ -30,7 +31,9 @@ class ConversationOut(BaseModel):
     id: uuid.UUID
     title: str
     owner_id: uuid.UUID
+    meeting_type: MeetingType
     created_at: datetime
+    recording_completed_at: datetime | None
 
 
 class SegmentOut(BaseModel):
@@ -59,7 +62,7 @@ class ShareOut(BaseModel):
 def create_conversation(
     body: CreateConversationRequest, user: CurrentUser, db: DbSession, request: Request
 ) -> ConversationOut:
-    conversation = Conversation(title=body.title, owner_id=user.id)
+    conversation = Conversation(title=body.title, owner_id=user.id, meeting_type=body.meeting_type)
     db.add(conversation)
     db.flush()
     record(
@@ -68,6 +71,7 @@ def create_conversation(
         action=AuditAction.CREATE,
         resource_type="conversation",
         resource_id=conversation.id,
+        details={"meeting_type": body.meeting_type.value},
         request=request,
     )
     db.commit()

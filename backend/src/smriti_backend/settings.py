@@ -32,6 +32,8 @@ class Settings(BaseSettings):
 
     # Relative paths resolve against the working directory (the repo root via make).
     storage_dir: Path = Path("data/storage")
+    # Largest accepted audio track upload. A 3-hour 48 kHz stereo WAV is about 2 GiB.
+    max_upload_bytes: int = Field(default=4 * 1024**3, gt=0)
 
     worker_poll_interval_seconds: float = Field(default=3.0, gt=0)
     job_max_attempts: int = Field(default=3, ge=1)

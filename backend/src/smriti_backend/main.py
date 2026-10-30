@@ -4,6 +4,7 @@ from smriti_backend.admin.router import router as admin_router
 from smriti_backend.api import health
 from smriti_backend.auth.router import router as auth_router
 from smriti_backend.conversations.router import router as conversations_router
+from smriti_backend.recordings.router import router as recordings_router
 
 
 def create_app() -> FastAPI:
@@ -12,6 +13,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(admin_router)
     app.include_router(conversations_router)
+    app.include_router(recordings_router)
     return app
 
 

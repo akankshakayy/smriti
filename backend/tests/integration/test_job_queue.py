@@ -34,6 +34,21 @@ def test_enqueue_then_claim(sessions: sessionmaker[Session]) -> None:
     assert load(sessions, job_id).status == JobStatus.RUNNING
 
 
+def test_enqueue_in_caller_transaction_waits_for_commit(sessions: sessionmaker[Session]) -> None:
+    queue = make_queue(sessions)
+    with sessions() as session:
+        job_id = queue.enqueue("transcribe", {}, session=session)
+        assert queue.claim_next() is None  # not committed yet
+        session.rollback()
+    assert queue.claim_next() is None  # rolled back with the caller
+
+    with sessions() as session:
+        job_id = queue.enqueue("transcribe", {}, session=session)
+        session.commit()
+    claimed = queue.claim_next()
+    assert claimed is not None and claimed.id == job_id
+
+
 def test_claim_returns_none_when_empty(sessions: sessionmaker[Session]) -> None:
     assert make_queue(sessions).claim_next() is None
 
