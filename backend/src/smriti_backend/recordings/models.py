@@ -7,18 +7,14 @@ it again is refused.
 
 import uuid
 from datetime import datetime
-from enum import StrEnum
 
 from sqlalchemy import BigInteger, DateTime, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
-from smriti_backend.conversations.models import MeetingType
+from smriti_backend.conversations.models import MeetingType, TrackSource
 from smriti_backend.db import Base, str_enum
 
-
-class TrackSource(StrEnum):
-    MIC = "mic"  # the local microphone
-    SYSTEM = "system"  # system audio: the other participants of an online meeting
+__all__ = ["AudioTrack", "TrackSource", "required_sources"]
 
 
 def required_sources(meeting_type: MeetingType) -> set[TrackSource]:

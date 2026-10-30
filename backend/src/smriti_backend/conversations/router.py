@@ -15,7 +15,12 @@ from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.auth.models import User
-from smriti_backend.conversations.models import Conversation, MeetingType, TranscriptSegment
+from smriti_backend.conversations.models import (
+    Conversation,
+    MeetingType,
+    TrackSource,
+    TranscriptSegment,
+)
 
 router = APIRouter(tags=["conversations"])
 
@@ -41,7 +46,10 @@ class SegmentOut(BaseModel):
 
     id: uuid.UUID
     conversation_id: uuid.UUID
+    transcript_id: uuid.UUID
+    source: TrackSource | None
     speaker_label: str | None
+    language: str | None
     start_ms: int
     end_ms: int
     text: str

@@ -47,6 +47,8 @@ v1 runs on one machine; scalability comes later. Two things are deliberately beh
 
 `POST /conversations` (with `meeting_type`: `online` needs `mic` + `system` tracks, `in_room` only `mic`) → `POST /conversations/{id}/tracks/{source}` once per track (multipart; each track is immutable, a re-upload is 409) → `POST /conversations/{id}/recording/complete`, which closes the recording and enqueues a `transcribe` job with `{"conversation_id": ...}`. Code: `smriti_backend.recordings`.
 
+The worker's `transcribe` stage (`smriti_worker/transcribe.py`) runs ASR on each track through the `Transcriber` interface (`smriti_worker/asr.py`; today faster-whisper, configured by `ASR_*` env vars) and writes one immutable `raw_asr` **transcript version**: the full model output as JSON in Storage (`raw_output_key`) plus `transcript_segments` rows, each tagged with its track `source`. A track is not a speaker: `speaker_label` stays empty until diarization. Corrections must be new `transcripts` rows, never edits of the raw version. Dev runs on CPU (`large-v3-turbo`, `int8`); production is meant for an on-prem GPU (`large-v3`, `cuda`). Never run the pipeline on external cloud GPUs (rule 1).
+
 ## Non-negotiable rules
 
 1. **On-premises only.** No calls to cloud AI APIs. The LLM is reached through an OpenAI-compatible endpoint configured by env var (Ollama in dev, vLLM in production).
