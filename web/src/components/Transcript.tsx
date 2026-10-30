@@ -1,4 +1,4 @@
-import { Check, Copy, Mic, MonitorSpeaker } from "lucide-react";
+import { Check, Copy, Mic, MonitorSpeaker, UserRound } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type { Segment, TrackSource } from "../api/types";
@@ -12,8 +12,8 @@ interface Props {
   onPlay: (segment: Segment) => void;
 }
 
-/** Mic lines on the left, system-audio lines on the right. A track is not a person:
- *  labels name the track until speakers are identified. */
+/** Mic lines on the left, system-audio lines on the right. A track is not a person;
+ *  speakers come only from diarization, as anonymous labels ("Speaker 1"), never names. */
 export function Transcript({ segments, activeId, focusId, onPlay }: Props) {
   const focusRef = useRef<HTMLDivElement>(null);
 
@@ -22,6 +22,7 @@ export function Transcript({ segments, activeId, focusId, onPlay }: Props) {
   }, [focusId, segments.length]);
 
   const sources = new Set(segments.map((s) => s.source));
+  const speakers = new Set(segments.flatMap((s) => (s.speaker_label ? [s.speaker_label] : [])));
   return (
     <div className="transcript">
       <div className="legend">
@@ -31,7 +32,14 @@ export function Transcript({ segments, activeId, focusId, onPlay }: Props) {
             {source ? SOURCE_LABEL[source] : "Unknown track"}
           </span>
         ))}
-        <span className="pill">Speakers not identified yet</span>
+        {speakers.size > 0 ? (
+          <span className="pill pill-violet" title="Labels are anonymous: who each speaker is isn't known">
+            <UserRound size={13} />
+            {speakers.size === 1 ? "1 speaker" : `${speakers.size} speakers`} · unnamed
+          </span>
+        ) : (
+          <span className="pill">Speakers not identified yet</span>
+        )}
       </div>
       {segments.map((segment) => (
         <SegmentBubble
@@ -93,7 +101,7 @@ function SegmentBubble({
       >
         <div className="seg-head">
           <span className="mono">{formatTimestamp(segment.start_ms)}</span>
-          {segment.speaker_label && <span>{segment.speaker_label}</span>}
+          {segment.speaker_label && <span className="seg-speaker">{segment.speaker_label}</span>}
           {segment.language && <span className="pill" style={{ padding: "0 8px" }}>{segment.language}</span>}
           <div className="spacer" />
           <button

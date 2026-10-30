@@ -7,7 +7,7 @@ import type { Conversation, MeetingType } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { Empty, ErrorAlert, Loading, Modal, StatusPill } from "../components/ui";
 import { formatDate, greeting } from "../lib/format";
-import { MEETING_LABEL, pipelineStatus, type PipelineStatus } from "../lib/status";
+import { hasText, inProgress, MEETING_LABEL, pipelineStatus, type PipelineStatus } from "../lib/status";
 import { useAsync, useInterval } from "../lib/useAsync";
 
 type Filter = "all" | MeetingType | PipelineStatus;
@@ -23,7 +23,10 @@ const FILTERS: { key: Filter; label: string }[] = [
 function matches(c: Conversation, filter: Filter): boolean {
   if (filter === "all") return true;
   if (filter === "online" || filter === "in_room") return c.meeting_type === filter;
-  return pipelineStatus(c) === filter;
+  const status = pipelineStatus(c);
+  if (filter === "transcribed") return hasText(status);
+  if (filter === "transcribing") return inProgress(status);
+  return status === filter;
 }
 
 export function ConversationsPage() {
@@ -37,14 +40,14 @@ export function ConversationsPage() {
     const by = (s: PipelineStatus) => conversations.filter((c) => pipelineStatus(c) === s).length;
     return {
       total: conversations.length,
-      transcribed: by("transcribed"),
-      transcribing: by("transcribing"),
+      transcribed: conversations.filter((c) => hasText(pipelineStatus(c))).length,
+      transcribing: conversations.filter((c) => inProgress(pipelineStatus(c))).length,
       awaiting: by("awaiting_audio"),
     };
   }, [conversations]);
   const shown = conversations.filter((c) => matches(c, filter));
 
-  // Keep "Transcribing" cards live.
+  // Keep in-progress cards live.
   useInterval(() => void reload(), 8000, counts.transcribing > 0);
 
   return (
@@ -65,7 +68,7 @@ export function ConversationsPage() {
       <section className="stats" aria-label="Overview">
         <Stat i={0} tone="" icon={<AudioLines size={22} />} value={counts.total} label="Meetings" />
         <Stat i={1} tone="orb-mint" icon={<CheckCircle2 size={22} />} value={counts.transcribed} label="Transcribed" />
-        <Stat i={2} tone="orb-sky" icon={<Sparkles size={22} />} value={counts.transcribing} label="Transcribing" />
+        <Stat i={2} tone="orb-sky" icon={<Sparkles size={22} />} value={counts.transcribing} label="In progress" />
         <Stat i={3} tone="orb-sun" icon={<Clock3 size={22} />} value={counts.awaiting} label="Awaiting audio" />
       </section>
 

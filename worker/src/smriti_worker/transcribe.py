@@ -23,6 +23,7 @@ from smriti_backend.conversations.models import (
     TranscriptKind,
     TranscriptSegment,
 )
+from smriti_backend.jobs import JobQueue
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.storage import Storage
 from smriti_worker.asr import AsrResult, Transcriber
@@ -76,9 +77,11 @@ def transcribe_conversation(
     sessions: sessionmaker[Session],
     storage: Storage,
     transcriber: Transcriber,
+    queue: JobQueue,
 ) -> uuid.UUID | None:
-    """Create the raw ASR transcript. Returns its id, or None if it already existed
-    (a retried job is a no-op)."""
+    """Create the raw ASR transcript and enqueue the `diarize` stage in the same
+    transaction. Returns its id, or None if it already existed (a retried job is a
+    no-op)."""
     tracks = _load_tracks(sessions, conversation_id)
     if tracks is None:
         logger.info("conversation %s already has a raw transcript", conversation_id)
@@ -140,6 +143,7 @@ def transcribe_conversation(
                 for segment in result.segments
             ]
             session.add_all(segments)
+            queue.enqueue("diarize", {"conversation_id": str(conversation_id)}, session=session)
             record(
                 session,
                 actor_id=None,  # the pipeline, not a user

@@ -2,7 +2,7 @@ import { AlertCircle, X } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 
 import type { PipelineStatus } from "../lib/status";
-import { STATUS_LABEL, STATUS_TONE } from "../lib/status";
+import { inProgress, STATUS_LABEL, STATUS_TONE } from "../lib/status";
 
 export function Backdrop() {
   return (
@@ -34,7 +34,7 @@ export function Logo({ size = 48 }: { size?: number }) {
 export function StatusPill({ status }: { status: PipelineStatus }) {
   return (
     <span className={`pill ${STATUS_TONE[status]}`}>
-      {status === "transcribing" && <span className="dot-pulse" />}
+      {inProgress(status) && <span className="dot-pulse" />}
       {STATUS_LABEL[status]}
     </span>
   );

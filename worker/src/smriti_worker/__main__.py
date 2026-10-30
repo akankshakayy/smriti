@@ -2,6 +2,7 @@
 
 python -m smriti_worker run                       # start the worker (make worker)
 python -m smriti_worker enqueue ping '{"x": 1}'   # add a job, e.g. to test
+python -m smriti_worker backfill-diarize          # diarize transcripts made before that stage
 """
 
 import argparse
@@ -11,8 +12,10 @@ import signal
 import threading
 from types import FrameType
 
+from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.settings import get_settings
+from smriti_worker.diarize import enqueue_missing
 from smriti_worker.runner import run_forever
 from smriti_worker.stages import HANDLERS
 
@@ -37,6 +40,13 @@ def _enqueue(stage: str, payload: str) -> None:
     print(job_id)
 
 
+def _backfill_diarize() -> None:
+    ids = enqueue_missing(get_sessionmaker(), get_job_queue())
+    print(f"enqueued diarize for {len(ids)} conversation(s)")
+    for conversation_id in ids:
+        print(conversation_id)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="smriti_worker")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -44,6 +54,9 @@ def main() -> None:
     enqueue = commands.add_parser("enqueue", help="add a job to the queue")
     enqueue.add_argument("stage", choices=sorted(HANDLERS))
     enqueue.add_argument("payload", nargs="?", default="{}", help="JSON object")
+    commands.add_parser(
+        "backfill-diarize", help="enqueue diarize for transcribed, not yet diarized conversations"
+    )
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -52,6 +65,8 @@ def main() -> None:
     )
     if args.command == "run":
         _run()
+    elif args.command == "backfill-diarize":
+        _backfill_diarize()
     else:
         _enqueue(args.stage, args.payload)
 
