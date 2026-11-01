@@ -63,6 +63,32 @@ On success `diarize` enqueues `summarize` in the same transaction. The `summariz
 6. **No covert recording.** Recording state must always be visible to the user.
 7. **No hard-coded config.** All model names, devices (`cuda`/`cpu`), and endpoints come from config/env.
 
+## Product principles: harness, context, zero UI
+
+Every future change must follow these.
+
+### Harness engineering
+
+- Every LLM call goes through one gateway module. It records a context snapshot: the exact assembled prompt, the prompt template name and version, the model, the retrieved chunks with IDs and scores, token counts, latency, and the output. Snapshots are immutable.
+- Prompts live as versioned template files in a prompt registry, never as inline strings.
+- Every agent tool is registered with a risk level: read, write, or external. Read tools run freely. Write and external tools pause for human approval (approve / reject / edit-then-approve). There is a global kill switch per tool.
+- Generated output is checked by a separate evaluator step with its own prompt. A worker never grades its own work.
+- Golden datasets in `/eval` are the regression gate. No prompt, model, or pipeline change ships if golden scores drop.
+- Telemetry (edits, acceptances, copies, questions, overrides) is written asynchronously and must never slow down a user request.
+
+### Context engineering
+
+- One context assembler builds every prompt from three layers: global (org rules, glossary, people directory), workspace (team/project knowledge, pinned documents), and session (the current meeting or question).
+- Each layer has a token budget. Content is ranked, deduplicated, and compressed (hierarchical summaries for long meetings) to fit it.
+- Prompts use explicit XML tags for each context block, e.g. `<meeting_transcript>`, `<glossary>`, `<related_meetings>`.
+- Users can switch context sources on and off. Every answer can show exactly which sources it used.
+
+### Zero UI
+
+- Employees should get value without opening the app: automatic processing, results delivered where they already work, questions answered from anywhere, proactive reminders.
+- Zero UI never means covert. Recording always shows a visible indicator, and auto-start always gives a cancel window.
+- Rich control screens (traces, snapshots, token budgets, prompt playground, evaluations) are for the internal operator console, not employees. The employee app shows only what builds trust: sources ("why"), confidence highlights, and inline editing.
+
 ## Auth, access control and audit (how every endpoint must work)
 
 - **Authentication:** `smriti_backend.auth`. Identity providers (today `LocalPasswordProvider`: username + argon2id) only verify who someone is; `auth.service.issue_tokens` then issues Smriti's own tokens: a short-lived JWT access token and an opaque, rotated refresh token (stored hashed; reuse revokes all of that user's sessions). Add OIDC/SSO as another provider in `auth/providers/` that resolves to a `User` (`auth_provider="oidc"`, `external_subject=<sub>`), without changing endpoints.
