@@ -83,7 +83,7 @@ After speakers are labelled the worker summarizes the meeting (`summarize`) with
 ollama pull qwen2.5:7b-instruct   # or qwen2.5:3b-instruct on a laptop with little RAM
 ```
 
-The summary lists summary points, decisions, commitments and action items. Every item cites the transcript lines it rests on (click a citation in the web app to jump to the line); an owner or deadline is kept only if the cited lines say it, otherwise it shows as "unknown". The full LLM exchange, including anything dropped for lack of evidence, is kept in storage next to the summary. If the LLM was down or misconfigured, fix it and run `uv run python -m smriti_worker backfill-summarize`.
+The summary lists summary points, decisions, commitments and action items. Every item cites the transcript lines it rests on (click a citation in the web app to jump to the line); an owner or deadline is kept only if the cited lines say it, otherwise it shows as "unknown". Every LLM call goes through one gateway that records an immutable snapshot (exact prompt, template version, model, token counts, latency, output) in the `llm_snapshots` table; prompts are versioned template files in `backend/src/smriti_backend/llm/prompts/`. What was dropped for lack of evidence is kept in storage next to the summary. If the LLM was down or misconfigured, fix it and run `uv run python -m smriti_worker backfill-summarize`.
 
 To check that the worker picks up jobs, run `uv run python -m smriti_worker enqueue ping '{"hello": "world"}'` and watch the worker log.
 

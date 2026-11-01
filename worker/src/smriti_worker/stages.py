@@ -11,7 +11,7 @@ from typing import Any
 
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
-from smriti_backend.llm import LLMConfigError, get_chat_model
+from smriti_backend.llm import LLMConfigError, PromptError, get_gateway
 from smriti_backend.settings import get_settings
 from smriti_backend.storage import get_storage
 from smriti_worker.asr import UnreadableAudioError, get_transcriber
@@ -79,11 +79,11 @@ def summarize(payload: dict[str, Any]) -> None:
             _conversation_id(payload),
             get_sessionmaker(),
             get_storage(),
-            get_chat_model(),
+            get_gateway(),
             settings.summary_chunk_chars,
             settings.summary_language,
         )
-    except (SummaryInputError, LLMConfigError) as exc:
+    except (SummaryInputError, LLMConfigError, PromptError) as exc:
         # An unknown model is a setup problem: fix LLM_* and run
         # `python -m smriti_worker backfill-summarize`.
         raise PermanentError(str(exc)) from exc

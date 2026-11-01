@@ -1,14 +1,12 @@
 """Summarize-stage logic without a database: numbering, chunking and, above all,
 that nothing the LLM says is kept without evidence in the transcript (rule 3)."""
 
-import json
 import uuid
-from collections.abc import Sequence
 
 import pytest
 
 from smriti_backend.conversations.models import TrackSource, TranscriptSegment
-from smriti_backend.llm import Message
+from smriti_backend.llm.testing import fake_gateway
 from smriti_backend.summaries.models import SummaryItemKind
 from smriti_worker.summarize import (
     Exchange,
@@ -32,18 +30,6 @@ LINES = [
     line("S3", "Main pricing page update kar dunga.", "Speaker 1", 9000),
     line("S4", "Okay, we go with the March launch then.", "Speaker 2", 14000),
 ]
-
-
-class FakeLLM:
-    model_name = "fake-llm:test"
-
-    def __init__(self, replies: Sequence[object]) -> None:
-        self.replies = [r if isinstance(r, str) else json.dumps(r) for r in replies]
-        self.calls: list[list[Message]] = []
-
-    def complete_json(self, messages: list[Message]) -> str:
-        self.calls.append(messages)
-        return self.replies[len(self.calls) - 1]
 
 
 def test_lines_are_numbered_in_time_order() -> None:
@@ -174,13 +160,14 @@ def test_non_list_section_is_an_output_error() -> None:
 
 
 def test_single_part_needs_one_call() -> None:
-    llm = FakeLLM([
+    gateway, llm, store = fake_gateway([
         {"summary": [{"text": "Launch planning", "citations": ["S1", "S4"]}],
          "decisions": [{"text": "Launch in March", "citations": ["S4"]}],
          "commitments": [], "action_items": []},
     ])  # fmt: skip
 
-    items, exchange = summarize_lines(LINES, llm, max_chars=10_000, language="English")
+    conversation_id = uuid.uuid4()
+    items, exchange = summarize_lines(LINES, gateway, 10_000, "English", conversation_id)
 
     assert len(llm.calls) == 1
     assert (
@@ -188,11 +175,21 @@ def test_single_part_needs_one_call() -> None:
         in (llm.calls[0][1]["content"])
     )
     assert "English" in llm.calls[0][0]["content"]
+    assert llm.calls[0][1]["content"].startswith("<meeting_transcript>\n[S1] ")
     assert [(i.kind, i.refs) for i in items] == [
         (SummaryItemKind.POINT, ["S1", "S4"]),
         (SummaryItemKind.DECISION, ["S4"]),
     ]
-    assert exchange.calls[0]["reply"] == llm.replies[0]
+    # The call is recorded as a snapshot: template, the lines it saw, and the reply.
+    (snapshot,) = store.snapshots
+    assert exchange.calls == [{"step": "extract", "part": 1, "snapshot_id": str(snapshot.id)}]
+    assert (snapshot.template_name, snapshot.template_version) == ("summary.extract", 2)
+    assert (snapshot.purpose, snapshot.conversation_id) == ("summarize.extract", conversation_id)
+    assert [(c["source"], c["id"], c["ref"]) for c in snapshot.context] == [
+        ("transcript_segment", str(ln.segment_id), ln.ref) for ln in LINES
+    ]
+    assert snapshot.output == llm.replies[0]
+    assert {i.snapshot_id for i in items} == {snapshot.id}
 
 
 def one_line_per_part() -> int:
@@ -201,7 +198,7 @@ def one_line_per_part() -> int:
 
 
 def test_parts_are_merged_with_citations_carried_through() -> None:
-    llm = FakeLLM([
+    gateway, llm, store = fake_gateway([
         {"summary": [{"text": "Launch talk", "citations": ["S1"]}]},
         {"summary": [{"text": "Deck", "citations": ["S2"]}],
          "action_items": [{"text": "Send the deck", "owner": "Priya", "citations": ["S2"]}]},
@@ -213,9 +210,16 @@ def test_parts_are_merged_with_citations_carried_through() -> None:
                      {"text": "Uncited", "citations": []}]},
     ])  # fmt: skip
 
-    items, exchange = summarize_lines(LINES, llm, one_line_per_part(), language="English")
+    items, exchange = summarize_lines(LINES, gateway, one_line_per_part(), "English")
 
     assert [c["step"] for c in exchange.calls] == ["extract"] * 4 + ["merge"]
+    # The merge's context is the extract snapshots that produced its input points.
+    merge = store.snapshots[-1]
+    assert (merge.template_name, merge.purpose) == ("summary.merge", "summarize.merge")
+    assert [(c["ref"], c["id"]) for c in merge.context] == [
+        (f"P{i}", str(s.id)) for i, s in enumerate(store.snapshots[:4], start=1)
+    ]
+    assert {i.snapshot_id for i in items[:2]} == {merge.id}
     assert "[P2] Deck" in llm.calls[4][1]["content"]
     assert [(i.kind, i.text, i.refs, i.owner) for i in items] == [
         (SummaryItemKind.POINT, "Launch prep", ["S1", "S2"], None),
@@ -227,7 +231,7 @@ def test_parts_are_merged_with_citations_carried_through() -> None:
 
 
 def test_unusable_merge_keeps_the_parts_points() -> None:
-    llm = FakeLLM([
+    gateway, _llm, _store = fake_gateway([
         {"summary": [{"text": "A", "citations": ["S1"]}]},
         {"summary": []},
         {"summary": [{"text": "B", "citations": ["S3"]}]},
@@ -235,13 +239,13 @@ def test_unusable_merge_keeps_the_parts_points() -> None:
         "not json",
     ])  # fmt: skip
 
-    items, exchange = summarize_lines(LINES, llm, one_line_per_part(), language="English")
+    items, exchange = summarize_lines(LINES, gateway, one_line_per_part(), "English")
 
     assert [(i.text, i.refs) for i in items] == [("A", ["S1"]), ("B", ["S3"])]
     assert "unusable merge" in exchange.dropped[-1]["why"]
 
 
 def test_no_lines_no_call() -> None:
-    llm = FakeLLM([])
-    assert summarize_lines([], llm, 1000, "English") == ([], Exchange())
-    assert llm.calls == []
+    gateway, llm, store = fake_gateway()
+    assert summarize_lines([], gateway, 1000, "English") == ([], Exchange())
+    assert llm.calls == store.snapshots == []

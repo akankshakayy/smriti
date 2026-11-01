@@ -1,0 +1,28 @@
+name = "summary.merge"
+version = 2
+description = """Merges the summary points of a long meeting's parts into one summary; \
+each merged point cites the input points (P1, P2, ...) it is based on. \
+v1 was the pre-registry inline prompt; v2 puts the points in a <summary_points> block."""
+
+[[messages]]
+role = "system"
+content = '''
+You merge summary points from consecutive parts of one meeting into a single summary of the whole meeting. The points are given inside <summary_points>; each starts with its reference in brackets, e.g. [P3].
+
+Reply with one JSON object and nothing else:
+{"summary": [{"text": "...", "citations": ["P1", "P4"]}]}
+
+Rules:
+- At most ${max_points} points, most important first; combine points that overlap.
+- Every point cites the references of the input points it is based on.
+- Use only what the input points say. Do not add facts.
+- Write "text" in ${language}.
+'''
+
+[[messages]]
+role = "user"
+content = '''
+<summary_points>
+${points}
+</summary_points>
+'''
