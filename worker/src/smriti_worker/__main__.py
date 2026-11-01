@@ -3,6 +3,7 @@
 python -m smriti_worker run                       # start the worker (make worker)
 python -m smriti_worker enqueue ping '{"x": 1}'   # add a job, e.g. to test
 python -m smriti_worker backfill-diarize          # diarize transcripts made before that stage
+python -m smriti_worker backfill-summarize        # summarize current transcripts that have none
 """
 
 import argparse
@@ -15,7 +16,7 @@ from types import FrameType
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.settings import get_settings
-from smriti_worker.diarize import enqueue_missing
+from smriti_worker import diarize, summarize
 from smriti_worker.runner import run_forever
 from smriti_worker.stages import HANDLERS
 
@@ -40,9 +41,10 @@ def _enqueue(stage: str, payload: str) -> None:
     print(job_id)
 
 
-def _backfill_diarize() -> None:
-    ids = enqueue_missing(get_sessionmaker(), get_job_queue())
-    print(f"enqueued diarize for {len(ids)} conversation(s)")
+def _backfill(stage: str) -> None:
+    module = {"diarize": diarize, "summarize": summarize}[stage]
+    ids = module.enqueue_missing(get_sessionmaker(), get_job_queue())
+    print(f"enqueued {stage} for {len(ids)} conversation(s)")
     for conversation_id in ids:
         print(conversation_id)
 
@@ -57,6 +59,10 @@ def main() -> None:
     commands.add_parser(
         "backfill-diarize", help="enqueue diarize for transcribed, not yet diarized conversations"
     )
+    commands.add_parser(
+        "backfill-summarize",
+        help="enqueue summarize for conversations whose current transcript has no summary",
+    )
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -65,8 +71,8 @@ def main() -> None:
     )
     if args.command == "run":
         _run()
-    elif args.command == "backfill-diarize":
-        _backfill_diarize()
+    elif args.command in ("backfill-diarize", "backfill-summarize"):
+        _backfill(args.command.removeprefix("backfill-"))
     else:
         _enqueue(args.stage, args.payload)
 

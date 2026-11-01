@@ -11,10 +11,13 @@ from typing import Any
 
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
+from smriti_backend.llm import LLMConfigError, get_chat_model
+from smriti_backend.settings import get_settings
 from smriti_backend.storage import get_storage
 from smriti_worker.asr import UnreadableAudioError, get_transcriber
 from smriti_worker.diarization import DiarizationModelMissingError, get_diarizer
 from smriti_worker.diarize import DiarizationInputError, diarize_conversation
+from smriti_worker.summarize import SummaryInputError, summarize_conversation
 from smriti_worker.transcribe import TranscriptionInputError, transcribe_conversation
 
 logger = logging.getLogger(__name__)
@@ -56,7 +59,11 @@ def diarize(payload: dict[str, Any]) -> None:
     """Anonymous speaker labels on top of the raw transcript."""
     try:
         diarize_conversation(
-            _conversation_id(payload), get_sessionmaker(), get_storage(), get_diarizer()
+            _conversation_id(payload),
+            get_sessionmaker(),
+            get_storage(),
+            get_diarizer(),
+            get_job_queue(),
         )
     except (DiarizationInputError, DiarizationModelMissingError, UnreadableAudioError) as exc:
         # A missing model is a setup problem: fail now with the fix in the error,
@@ -64,8 +71,27 @@ def diarize(payload: dict[str, Any]) -> None:
         raise PermanentError(str(exc)) from exc
 
 
+def summarize(payload: dict[str, Any]) -> None:
+    """Summary, decisions, commitments and action items, each citing segments."""
+    settings = get_settings()
+    try:
+        summarize_conversation(
+            _conversation_id(payload),
+            get_sessionmaker(),
+            get_storage(),
+            get_chat_model(),
+            settings.summary_chunk_chars,
+            settings.summary_language,
+        )
+    except (SummaryInputError, LLMConfigError) as exc:
+        # An unknown model is a setup problem: fix LLM_* and run
+        # `python -m smriti_worker backfill-summarize`.
+        raise PermanentError(str(exc)) from exc
+
+
 HANDLERS: dict[str, Handler] = {
     "ping": ping,
     "transcribe": transcribe,
     "diarize": diarize,
+    "summarize": summarize,
 }

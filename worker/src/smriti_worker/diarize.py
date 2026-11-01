@@ -265,9 +265,11 @@ def diarize_conversation(
     sessions: sessionmaker[Session],
     storage: Storage,
     diarizer: Diarizer,
+    queue: JobQueue,
 ) -> uuid.UUID | None:
-    """Create the diarized transcript version. Returns its id, or None if it already
-    existed (a retried job is a no-op)."""
+    """Create the diarized transcript version and enqueue `summarize` in the same
+    transaction. Returns its id, or None if it already existed (a retried job is a
+    no-op)."""
     data = _load_input(sessions, storage, conversation_id)
     if data is None:
         logger.info("conversation %s is already diarized", conversation_id)
@@ -359,6 +361,7 @@ def diarize_conversation(
                     "speaker_count": len(labels),
                 },
             )
+            queue.enqueue("summarize", {"conversation_id": str(conversation_id)}, session=session)
     except BaseException:
         if storage.exists(output_key):
             storage.delete(output_key)

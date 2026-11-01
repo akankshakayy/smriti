@@ -6,6 +6,7 @@ from smriti_backend.auth.models import RefreshToken, User
 from smriti_backend.conversations.models import Conversation, Transcript, TranscriptSegment
 from smriti_backend.jobs.models import Job
 from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
 
 __all__ = [
     "AudioTrack",
@@ -14,6 +15,9 @@ __all__ = [
     "ConversationAccess",
     "Job",
     "RefreshToken",
+    "Summary",
+    "SummaryCitation",
+    "SummaryItem",
     "Transcript",
     "TranscriptSegment",
     "User",

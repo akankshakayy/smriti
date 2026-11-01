@@ -7,6 +7,7 @@ import type { Segment, TrackSource } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { PipelineStepper } from "../components/PipelineStepper";
 import { SharePanel } from "../components/SharePanel";
+import { SummaryPanel } from "../components/SummaryPanel";
 import { TrackPlayer } from "../components/TrackPlayer";
 import { Transcript } from "../components/Transcript";
 import { UploadPanel } from "../components/UploadPanel";
@@ -17,21 +18,35 @@ import { useAsync, useInterval } from "../lib/useAsync";
 
 export function ConversationPage() {
   const { id = "" } = useParams();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const user = useUser();
 
   const conversation = useAsync(() => api.getConversation(id), [id]);
   const tracks = useAsync(() => api.listTracks(id), [id]);
   const segments = useAsync(() => api.listSegments(id), [id]);
+  const summary = useAsync(() => api.getSummary(id), [id]);
 
   const c = conversation.data;
   const status = c ? pipelineStatus(c) : undefined;
 
   const reloadAll = useCallback(async () => {
-    await Promise.all([conversation.reload(), tracks.reload(), segments.reload()]);
-  }, [conversation, tracks, segments]);
+    await Promise.all([conversation.reload(), tracks.reload(), segments.reload(), summary.reload()]);
+  }, [conversation, tracks, segments, summary]);
 
-  // While the worker transcribes or finds speakers, check back until it's done.
+  // A citation: show and flash the cited line (scroll again if it is already focused).
+  const showSegment = useCallback(
+    (segmentId: string) => {
+      setParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.set("seg", segmentId);
+        return next;
+      }, { replace: true });
+      document.getElementById(`seg-${segmentId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    },
+    [setParams],
+  );
+
+  // While the worker transcribes, finds speakers or summarizes, check back until it's done.
   useInterval(() => void reloadAll(), 5000, status !== undefined && inProgress(status));
 
   const player = useTrackAudio(id);
@@ -98,6 +113,18 @@ export function ConversationPage() {
                 laptop CPU it can take about as long as the meeting itself.
               </Empty>
             </div>
+          )}
+
+          {status && hasText(status) && (
+            <>
+              <ErrorAlert error={summary.error} />
+              <SummaryPanel
+                summary={summary.data}
+                segments={segments.data ?? []}
+                pending={status === "summarizing"}
+                onCite={showSegment}
+              />
+            </>
           )}
 
           {status && hasText(status) && (

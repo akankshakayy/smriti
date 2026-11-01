@@ -6,7 +6,7 @@ import type { Conversation } from "../api/types";
 interface Step {
   label: string;
   icon: ReactNode;
-  state: "done" | "current" | "todo" | "later";
+  state: "done" | "current" | "todo";
 }
 
 /** Where the meeting is in the pipeline. Stages not built yet are shown as upcoming,
@@ -30,7 +30,11 @@ export function PipelineStepper({ conversation, trackCount }: { conversation: Co
       icon: <MessagesSquare size={18} />,
       state: conversation.has_speakers ? "done" : conversation.has_transcript ? "current" : "todo",
     },
-    { label: "Summary", icon: <Sparkles size={18} />, state: "later" },
+    {
+      label: "Summary",
+      icon: <Sparkles size={18} />,
+      state: conversation.has_summary ? "done" : conversation.has_speakers ? "current" : "todo",
+    },
   ];
 
   return (
@@ -38,10 +42,7 @@ export function PipelineStepper({ conversation, trackCount }: { conversation: Co
       {steps.map((step) => (
         <li key={step.label} className={`step ${step.state}`}>
           <div className="step-dot">{step.state === "done" ? <Check size={20} strokeWidth={3} /> : step.icon}</div>
-          <span>
-            {step.label}
-            {step.state === "later" && <span className="faint" style={{ display: "block", fontSize: 11 }}>coming soon</span>}
-          </span>
+          <span>{step.label}</span>
         </li>
       ))}
     </ol>

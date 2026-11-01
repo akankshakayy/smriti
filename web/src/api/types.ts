@@ -37,6 +37,8 @@ export interface Conversation {
   has_transcript: boolean;
   /** Diarized: segments carry anonymous speaker labels ("Speaker 1"). */
   has_speakers: boolean;
+  /** The current transcript version has a summary. */
+  has_summary: boolean;
   /** The signed-in user's access; only on GET /conversations/{id}. */
   my_access?: AccessLevel | null;
 }
@@ -79,4 +81,28 @@ export interface CompleteResult {
   conversation_id: string;
   recording_completed_at: string;
   job_id: string;
+}
+
+export type SummaryItemKind = "point" | "decision" | "commitment" | "action_item";
+
+export interface SummaryItem {
+  id: string;
+  kind: SummaryItemKind;
+  text: string;
+  /** null: the transcript doesn't say. Shown as "unknown", never guessed. */
+  owner: string | null;
+  due: string | null;
+  /** Ids of the transcript segments this item rests on; never empty. */
+  citations: string[];
+}
+
+export interface Summary {
+  id: string;
+  conversation_id: string;
+  /** The transcript version summarized: the one listSegments returns. */
+  transcript_id: string;
+  model: string;
+  prompt_version: string;
+  created_at: string;
+  items: SummaryItem[];
 }

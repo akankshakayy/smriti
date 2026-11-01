@@ -8,6 +8,7 @@ import type {
   Role,
   Segment,
   Share,
+  Summary,
   TokenResponse,
   Track,
   TrackSource,
@@ -28,6 +29,9 @@ export const createConversation = (title: string, meeting_type: MeetingType) =>
   request<Conversation>("/conversations", { method: "POST", json: { title, meeting_type } });
 
 export const listSegments = (id: string) => request<Segment[]>(`/conversations/${id}/segments`);
+
+/** The current transcript version's summary; null until the worker has written it. */
+export const getSummary = (id: string) => request<Summary | null>(`/conversations/${id}/summary`);
 
 export const searchSegments = (q: string, signal?: AbortSignal) =>
   request<Segment[]>("/search", { query: { q, limit: 100 }, signal });

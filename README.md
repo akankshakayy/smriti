@@ -75,11 +75,21 @@ make diarization-models
 
 After a recording is completed the worker transcribes it (`transcribe`), then labels speakers (`diarize`): a new transcript version where lines carry anonymous labels such as "Speaker 1". To diarize meetings transcribed before that stage existed, or after installing the models late, run `uv run python -m smriti_worker backfill-diarize`.
 
+### Summaries (LLM)
+
+After speakers are labelled the worker summarizes the meeting (`summarize`) with an on-premises LLM behind an OpenAI-compatible endpoint, set by `LLM_BASE_URL` and `LLM_MODEL` in `.env`. In dev that is [Ollama](https://ollama.com):
+
+```bash
+ollama pull qwen2.5:7b-instruct   # or qwen2.5:3b-instruct on a laptop with little RAM
+```
+
+The summary lists summary points, decisions, commitments and action items. Every item cites the transcript lines it rests on (click a citation in the web app to jump to the line); an owner or deadline is kept only if the cited lines say it, otherwise it shows as "unknown". The full LLM exchange, including anything dropped for lack of evidence, is kept in storage next to the summary. If the LLM was down or misconfigured, fix it and run `uv run python -m smriti_worker backfill-summarize`.
+
 To check that the worker picks up jobs, run `uv run python -m smriti_worker enqueue ping '{"hello": "world"}'` and watch the worker log.
 
 ### Web app
 
-The review app lives in `web/` (React + TypeScript + Vite). `make dev` starts it; on its own it's `make web`, then open http://127.0.0.1:5173 and sign in. It lists meetings, uploads a meeting's audio tracks, shows the transcript (click a line to hear it), searches every transcript you can access, manages sharing, and lets admins manage people.
+The review app lives in `web/` (React + TypeScript + Vite). `make dev` starts it; on its own it's `make web`, then open http://127.0.0.1:5173 and sign in. It lists meetings, uploads a meeting's audio tracks, shows the summary with citations and the transcript (click a line to hear it), searches every transcript you can access, manages sharing, and lets admins manage people.
 
 The dev server proxies `/api` to the backend, so no CORS setup is needed. If your backend isn't on port 8000, copy `web/.env.example` to `web/.env` and set `SMRITI_API_URL`. Fonts and icons are bundled, so the app works fully offline. `make web-test` type-checks and runs its tests; `make web-build` builds it into `web/dist`.
 
