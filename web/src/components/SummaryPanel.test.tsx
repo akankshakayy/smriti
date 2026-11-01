@@ -1,0 +1,64 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+
+import type { Segment, Summary } from "../api/types";
+import { SummaryPanel } from "./SummaryPanel";
+
+const segment = (id: string, start: number, text: string): Segment => ({
+  id, conversation_id: "c1", transcript_id: "t1", source_segment_id: null, source: "mic",
+  speaker_label: "Speaker 1", language: null, start_ms: start, end_ms: start + 1000, text,
+});
+
+const SEGMENTS = [segment("s1", 4_000, "Launch March mein."), segment("s2", 65_000, "Priya will send the deck by Friday.")];
+
+const SUMMARY: Summary = {
+  id: "sum1", conversation_id: "c1", transcript_id: "t1", model: "qwen2.5:7b-instruct",
+  prompt_version: "summary-v1", created_at: "2026-11-01T10:00:00Z",
+  items: [
+    { id: "i1", kind: "point", text: "The team planned the launch.", owner: null, due: null, citations: ["s1", "s2"] },
+    { id: "i2", kind: "decision", text: "Launch in March.", owner: null, due: null, citations: ["s1"] },
+    { id: "i3", kind: "commitment", text: "Send the deck.", owner: "Priya", due: "Friday", citations: ["s2"] },
+    { id: "i4", kind: "action_item", text: "Book a venue.", owner: null, due: null, citations: ["gone"] },
+  ],
+};
+
+describe("SummaryPanel", () => {
+  it("shows every section with citations that jump to the transcript", async () => {
+    const onCite = vi.fn();
+    render(<SummaryPanel summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={onCite} />);
+
+    expect(screen.getByText("The team planned the launch.")).toBeInTheDocument();
+    expect(screen.getByText("Launch in March.")).toBeInTheDocument();
+    expect(screen.getByText(/AI-generated · qwen2.5:7b-instruct/)).toBeInTheDocument();
+
+    await userEvent.click(within(screen.getByText("Send the deck.").closest("li")!).getByRole("button", { name: "Show the line at 1:05" }));
+    expect(onCite).toHaveBeenCalledWith("s2");
+    expect(screen.getAllByRole("button", { name: /Show the line at/ })).toHaveLength(4);
+  });
+
+  it("says unknown instead of guessing owners and deadlines", () => {
+    render(<SummaryPanel summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
+
+    const known = within(screen.getByText("Send the deck.").closest("li")!);
+    expect(known.getByText("Priya")).toBeInTheDocument();
+    expect(known.getByText("Friday")).toBeInTheDocument();
+    const unknown = within(screen.getByText("Book a venue.").closest("li")!);
+    expect(unknown.getAllByText("unknown")).toHaveLength(2);
+    // Its cited line isn't in the transcript shown: no dead link.
+    expect(unknown.getByRole("button", { name: "Cited line not shown" })).toBeDisabled();
+  });
+
+  it("shows empty sections and the waiting state honestly", () => {
+    const { rerender } = render(
+      <SummaryPanel summary={{ ...SUMMARY, items: [SUMMARY.items[0]] }} segments={SEGMENTS} pending={false} onCite={vi.fn()} />,
+    );
+    expect(screen.getByText("No decisions recorded.")).toBeInTheDocument();
+    expect(screen.getByText("No action items recorded.")).toBeInTheDocument();
+
+    rerender(<SummaryPanel summary={null} segments={SEGMENTS} pending onCite={vi.fn()} />);
+    expect(screen.getByText(/Writing the summary/)).toBeInTheDocument();
+
+    rerender(<SummaryPanel summary={{ ...SUMMARY, items: [] }} segments={[]} pending={false} onCite={vi.fn()} />);
+    expect(screen.getByText("Nothing to summarize")).toBeInTheDocument();
+  });
+});

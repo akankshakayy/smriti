@@ -47,10 +47,12 @@ describe("splitMatches", () => {
 describe("pipeline status", () => {
   it("follows the recording through the pipeline", () => {
     const closed = "2026-10-29T10:00:00Z";
-    expect(pipelineStatus({ recording_completed_at: null, has_transcript: false, has_speakers: false })).toBe("awaiting_audio");
-    expect(pipelineStatus({ recording_completed_at: closed, has_transcript: false, has_speakers: false })).toBe("transcribing");
-    expect(pipelineStatus({ recording_completed_at: closed, has_transcript: true, has_speakers: false })).toBe("finding_speakers");
-    expect(pipelineStatus({ recording_completed_at: closed, has_transcript: true, has_speakers: true })).toBe("transcribed");
+    const c = { recording_completed_at: closed, has_transcript: true, has_speakers: true, has_summary: false };
+    expect(pipelineStatus({ ...c, recording_completed_at: null, has_transcript: false, has_speakers: false })).toBe("awaiting_audio");
+    expect(pipelineStatus({ ...c, has_transcript: false, has_speakers: false })).toBe("transcribing");
+    expect(pipelineStatus({ ...c, has_speakers: false })).toBe("finding_speakers");
+    expect(pipelineStatus(c)).toBe("summarizing");
+    expect(pipelineStatus({ ...c, has_summary: true })).toBe("summarized");
   });
   it("knows which tracks each meeting type needs", () => {
     expect(requiredSources("online")).toEqual(["mic", "system"]);

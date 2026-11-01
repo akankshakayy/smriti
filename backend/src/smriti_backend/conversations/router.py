@@ -25,6 +25,7 @@ from smriti_backend.conversations.models import (
     TranscriptSegment,
 )
 from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.summaries.models import Summary
 
 router = APIRouter(tags=["conversations"])
 
@@ -46,6 +47,8 @@ class ConversationOut(BaseModel):
     has_transcript: bool = False
     # A diarized version exists: segments carry anonymous speaker labels.
     has_speakers: bool = False
+    # The current transcript version has been summarized.
+    has_summary: bool = False
     # The caller's own access; filled in only by GET /conversations/{id}.
     my_access: AccessLevel | None = None
 
@@ -102,12 +105,25 @@ def _has_speakers() -> Label[bool]:
     )
 
 
+def _has_summary() -> Label[bool]:
+    """Correlated SQL: is the outer query's current transcript version summarized?"""
+    return (
+        exists()
+        .where(
+            Summary.conversation_id == Conversation.id,
+            Summary.transcript_id.in_(current_transcript_ids()),
+        )
+        .label("has_summary")
+    )
+
+
 def _conversation_out(
-    conversation: Conversation, has_transcript: bool, has_speakers: bool
+    conversation: Conversation, has_transcript: bool, has_speakers: bool, has_summary: bool
 ) -> ConversationOut:
     out = ConversationOut.model_validate(conversation)
     out.has_transcript = has_transcript
     out.has_speakers = has_speakers
+    out.has_summary = has_summary
     return out
 
 
@@ -133,7 +149,7 @@ def create_conversation(
 
 @router.get("/conversations", response_model=list[ConversationOut])
 def list_conversations(user: CurrentUser, db: DbSession, request: Request) -> list[ConversationOut]:
-    stmt = select(Conversation, _has_transcript(), _has_speakers()).order_by(
+    stmt = select(Conversation, _has_transcript(), _has_speakers(), _has_summary()).order_by(
         Conversation.created_at.desc()
     )
     rows = db.execute(restrict_to_accessible(stmt, user, Conversation.id)).all()
@@ -142,11 +158,11 @@ def list_conversations(user: CurrentUser, db: DbSession, request: Request) -> li
         actor_id=user.id,
         action=AuditAction.READ,
         resource_type="conversation",
-        details={"listed": [str(c.id) for c, _, _ in rows]},
+        details={"listed": [str(row[0].id) for row in rows]},
         request=request,
     )
     db.commit()
-    return [_conversation_out(c, has, speakers) for c, has, speakers in rows]
+    return [_conversation_out(*row) for row in rows]
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationOut)
@@ -155,6 +171,8 @@ def get_conversation(
 ) -> ConversationOut:
     stmt = select(Transcript.kind).where(Transcript.conversation_id == conversation.id)
     kinds = set(db.scalars(restrict_to_accessible(stmt, user, Transcript.conversation_id)))
+    summarized = select(_has_summary()).where(Conversation.id == conversation.id)
+    has_summary = bool(db.scalar(restrict_to_accessible(summarized, user, Conversation.id)))
     record(
         db,
         actor_id=user.id,
@@ -164,7 +182,9 @@ def get_conversation(
         request=request,
     )
     db.commit()
-    out = _conversation_out(conversation, bool(kinds), TranscriptKind.DIARIZED in kinds)
+    out = _conversation_out(
+        conversation, bool(kinds), TranscriptKind.DIARIZED in kinds, has_summary
+    )
     out.my_access = access_level(db, user, conversation)
     return out
 

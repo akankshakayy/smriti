@@ -12,8 +12,8 @@ function json(body: unknown, status = 200): Response {
 
 const USER = { id: "u1", username: "akanksha", display_name: "Akanksha Kashyap", role: "member", is_active: true, auth_provider: "local" };
 const CONVERSATIONS = [
-  { id: "c1", title: "Launch sync", owner_id: "u1", meeting_type: "online", created_at: "2026-10-29T10:00:00Z", recording_completed_at: "2026-10-29T11:00:00Z", has_transcript: true, has_speakers: true },
-  { id: "c2", title: "Design review", owner_id: "u2", meeting_type: "in_room", created_at: "2026-10-28T10:00:00Z", recording_completed_at: null, has_transcript: false, has_speakers: false },
+  { id: "c1", title: "Launch sync", owner_id: "u1", meeting_type: "online", created_at: "2026-10-29T10:00:00Z", recording_completed_at: "2026-10-29T11:00:00Z", has_transcript: true, has_speakers: true, has_summary: true },
+  { id: "c2", title: "Design review", owner_id: "u2", meeting_type: "in_room", created_at: "2026-10-28T10:00:00Z", recording_completed_at: null, has_transcript: false, has_speakers: false, has_summary: false },
 ];
 
 describe("App", () => {

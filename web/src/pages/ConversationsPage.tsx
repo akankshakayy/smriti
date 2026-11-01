@@ -10,7 +10,8 @@ import { formatDate, greeting } from "../lib/format";
 import { hasText, inProgress, MEETING_LABEL, pipelineStatus, type PipelineStatus } from "../lib/status";
 import { useAsync, useInterval } from "../lib/useAsync";
 
-type Filter = "all" | MeetingType | PipelineStatus;
+// "transcribed": has text to read; "transcribing": the worker is still on it.
+type Filter = "all" | MeetingType | "transcribed" | "transcribing";
 
 const FILTERS: { key: Filter; label: string }[] = [
   { key: "all", label: "All" },
@@ -24,9 +25,7 @@ function matches(c: Conversation, filter: Filter): boolean {
   if (filter === "all") return true;
   if (filter === "online" || filter === "in_room") return c.meeting_type === filter;
   const status = pipelineStatus(c);
-  if (filter === "transcribed") return hasText(status);
-  if (filter === "transcribing") return inProgress(status);
-  return status === filter;
+  return filter === "transcribed" ? hasText(status) : inProgress(status);
 }
 
 export function ConversationsPage() {

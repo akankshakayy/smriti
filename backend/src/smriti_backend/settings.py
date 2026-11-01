@@ -62,6 +62,20 @@ class Settings(BaseSettings):
     # Cosine-distance cut for merging voices into one speaker: higher means fewer speakers.
     diarization_cluster_threshold: float = Field(default=0.5, gt=0, lt=2)
 
+    # LLM for summaries and answers: any OpenAI-compatible endpoint on premises
+    # (Ollama in dev, vLLM in production). Never a cloud API (CLAUDE.md rule 1).
+    llm_base_url: str = "http://localhost:11434/v1"
+    llm_model: str = "qwen2.5:7b-instruct"
+    # Only if the endpoint wants one (vLLM --api-key); Ollama ignores it.
+    llm_api_key: SecretStr | None = None
+    llm_timeout_seconds: float = Field(default=600.0, gt=0)
+    llm_temperature: float = Field(default=0.0, ge=0, le=2)
+    # Transcript text sent to the LLM per call; longer meetings are summarized in
+    # parts, then merged. Keep it well inside the model's context window.
+    summary_chunk_chars: int = Field(default=12000, ge=1000)
+    # Language the summary is written in (quotes stay as spoken).
+    summary_language: str = "English"
+
     worker_poll_interval_seconds: float = Field(default=3.0, gt=0)
     job_max_attempts: int = Field(default=3, ge=1)
     # Delay before retry n is job_retry_backoff_seconds * 2**(n-1).
@@ -70,6 +84,11 @@ class Settings(BaseSettings):
     @field_validator("asr_language", mode="before")
     @classmethod
     def _empty_means_detect(cls, value: object) -> object:
+        return None if value == "" else value
+
+    @field_validator("llm_api_key", mode="before")
+    @classmethod
+    def _empty_means_no_key(cls, value: object) -> object:
         return None if value == "" else value
 
     @model_validator(mode="after")

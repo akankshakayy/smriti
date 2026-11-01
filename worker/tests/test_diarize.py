@@ -136,13 +136,16 @@ def segments_of(session: Session, transcript_id: uuid.UUID) -> list[TranscriptSe
 
 
 def test_writes_a_labelled_version_and_leaves_raw_untouched(
-    sessions: sessionmaker[Session], storage: LocalFileStorage, transcribed: uuid.UUID
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    queue: PostgresJobQueue,
+    transcribed: uuid.UUID,
 ) -> None:
     with sessions() as session:
         raw = session.scalars(select(Transcript)).one()
         raw_before = [(s.id, s.text, s.speaker_label) for s in segments_of(session, raw.id)]
 
-    transcript_id = diarize_conversation(transcribed, sessions, storage, FakeDiarizer())
+    transcript_id = diarize_conversation(transcribed, sessions, storage, FakeDiarizer(), queue)
 
     assert transcript_id is not None
     with sessions() as session:
@@ -173,6 +176,9 @@ def test_writes_a_labelled_version_and_leaves_raw_untouched(
     ]
     assert audit.actor_user_id is None
     assert audit.details["speaker_count"] == 3
+    with sessions() as session:
+        summarize_jobs = session.scalars(select(Job).where(Job.stage == "summarize")).all()
+    assert [j.payload for j in summarize_jobs] == [{"conversation_id": str(transcribed)}]
 
     output = json.loads(storage.open(version.raw_output_key).read())
     assert output["derived_from"] == str(raw.id)
@@ -181,27 +187,33 @@ def test_writes_a_labelled_version_and_leaves_raw_untouched(
 
 
 def test_rerun_is_a_no_op(
-    sessions: sessionmaker[Session], storage: LocalFileStorage, transcribed: uuid.UUID
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    queue: PostgresJobQueue,
+    transcribed: uuid.UUID,
 ) -> None:
-    diarize_conversation(transcribed, sessions, storage, FakeDiarizer())
+    diarize_conversation(transcribed, sessions, storage, FakeDiarizer(), queue)
     again = FakeDiarizer()
 
-    assert diarize_conversation(transcribed, sessions, storage, again) is None
+    assert diarize_conversation(transcribed, sessions, storage, again, queue) is None
 
     assert again.calls == 0
 
 
-def test_needs_a_raw_transcript(sessions: sessionmaker[Session], storage: LocalFileStorage) -> None:
+def test_needs_a_raw_transcript(
+    sessions: sessionmaker[Session], storage: LocalFileStorage, queue: PostgresJobQueue
+) -> None:
     conversation_id = make_conversation(sessions, storage)
     with pytest.raises(DiarizationInputError):
-        diarize_conversation(conversation_id, sessions, storage, FakeDiarizer())
+        diarize_conversation(conversation_id, sessions, storage, FakeDiarizer(), queue)
     with pytest.raises(DiarizationInputError):
-        diarize_conversation(uuid.uuid4(), sessions, storage, FakeDiarizer())
+        diarize_conversation(uuid.uuid4(), sessions, storage, FakeDiarizer(), queue)
 
 
 def test_database_failure_removes_the_output(
     sessions: sessionmaker[Session],
     storage: LocalFileStorage,
+    queue: PostgresJobQueue,
     transcribed: uuid.UUID,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -211,7 +223,7 @@ def test_database_failure_removes_the_output(
 
     monkeypatch.setattr(diarize_module, "record", fail)
     with pytest.raises(RuntimeError):
-        diarize_conversation(transcribed, sessions, storage, FakeDiarizer())
+        diarize_conversation(transcribed, sessions, storage, FakeDiarizer(), queue)
 
     assert list((tmp_path / "storage").glob("**/diarization.json")) == []
     with sessions() as session:
@@ -231,7 +243,7 @@ def test_backfill_enqueues_only_what_is_missing(
 ) -> None:
     done = make_conversation(sessions, storage)
     transcribe_conversation(done, sessions, storage, FakeTranscriber(), queue)
-    diarize_conversation(done, sessions, storage, FakeDiarizer())
+    diarize_conversation(done, sessions, storage, FakeDiarizer(), queue)
     make_conversation(sessions, storage)  # not transcribed
     with sessions.begin() as session:
         # As if both automatic diarize jobs had already run and failed.
