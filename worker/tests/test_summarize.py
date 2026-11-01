@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
 import smriti_worker.summarize as summarize_module
@@ -22,7 +23,11 @@ from smriti_backend.conversations.models import (
     TranscriptSegment,
 )
 from smriti_backend.jobs import Job, JobStatus, PostgresJobQueue
-from smriti_backend.llm import Message
+from smriti_backend.llm import LLMError
+from smriti_backend.llm.client import ChatResult, Message
+from smriti_backend.llm.gateway import LLMGateway, PostgresSnapshotStore
+from smriti_backend.llm.models import LLMSnapshot, SnapshotStatus
+from smriti_backend.llm.testing import ScriptedChatClient
 from smriti_backend.storage import LocalFileStorage
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem, SummaryItemKind
 from smriti_worker.summarize import (
@@ -53,16 +58,11 @@ REPLY = {
 }
 
 
-class FakeLLM:
-    model_name = "fake-llm:test"
+class FakeLLM(ScriptedChatClient):
+    """Gives the same reply to every call."""
 
     def __init__(self, reply: object = REPLY) -> None:
-        self.reply = json.dumps(reply)
-        self.calls: list[list[Message]] = []
-
-    def complete_json(self, messages: list[Message]) -> str:
-        self.calls.append(messages)
-        return self.reply
+        super().__init__([reply] * 10)
 
 
 @pytest.fixture
@@ -136,7 +136,12 @@ def run(
     llm: FakeLLM | None = None,
 ) -> uuid.UUID | None:
     return summarize_conversation(
-        conversation_id, sessions, storage, llm or FakeLLM(), 10_000, "English"
+        conversation_id,
+        sessions,
+        storage,
+        LLMGateway(llm or FakeLLM(), PostgresSnapshotStore(sessions)),
+        10_000,
+        "English",
     )
 
 
@@ -176,6 +181,7 @@ def test_stores_cited_items_and_drops_the_unsupported(
         audit = session.scalars(
             select(AuditLog).where(AuditLog.resource_id == str(summary_id))
         ).one()
+        (snapshot,) = session.scalars(select(LLMSnapshot)).all()
 
     assert (summary.transcript_id, summary.model, summary.prompt_version) == (
         diarized_id, "fake-llm:test", PROMPT_VERSION,
@@ -192,7 +198,13 @@ def test_stores_cited_items_and_drops_the_unsupported(
     assert audit.details["dropped_count"] == 3
 
     stored = json.loads(storage.open(summary.raw_output_key).read())
-    assert stored["calls"][0]["reply"] == llm.reply
+    assert stored["calls"] == [{"step": "extract", "part": 1, "snapshot_id": str(snapshot.id)}]
+    # The snapshot in the database holds the exact prompt, its sources and the reply.
+    assert snapshot.messages == llm.calls[0]
+    assert (snapshot.conversation_id, snapshot.status) == (conversation_id, SnapshotStatus.OK)
+    assert (snapshot.template_name, snapshot.template_version) == ("summary.extract", 2)
+    assert [c["id"] for c in snapshot.context] == [str(s) for s in segment_ids]
+    assert snapshot.output == llm.replies[0]
     assert stored["refs"]["S2"] == str(segment_ids[1])
     assert {d["why"] for d in stored["dropped"]} == {
         "no valid citation",
@@ -266,7 +278,7 @@ def test_database_failure_removes_the_output(
     with pytest.raises(RuntimeError):
         run(sessions, storage, conversation_id)
 
-    assert list((tmp_path / "storage").glob("**/llm.json")) == []
+    assert list((tmp_path / "storage").glob("**/provenance.json")) == []
     with sessions() as session:
         assert session.scalars(select(Summary)).all() == []
 
@@ -292,3 +304,40 @@ def test_backfill_enqueues_only_what_is_missing(
     assert [(j.payload, j.status) for j in jobs] == [
         ({"conversation_id": str(missing)}, JobStatus.PENDING)
     ]
+
+
+def test_a_failed_llm_call_is_still_recorded(
+    sessions: sessionmaker[Session], storage: LocalFileStorage
+) -> None:
+    conversation_id = make_conversation(sessions)
+    add_version(sessions, conversation_id, TranscriptKind.RAW_ASR)
+
+    class Down(FakeLLM):
+        def complete_json(self, messages: list[Message]) -> ChatResult:
+            raise LLMError("connection refused")
+
+    with pytest.raises(LLMError):
+        run(sessions, storage, conversation_id, Down())
+
+    with sessions() as session:
+        (snapshot,) = session.scalars(select(LLMSnapshot)).all()
+        assert session.scalars(select(Summary)).all() == []
+    assert (snapshot.status, snapshot.error) == (
+        SnapshotStatus.ERROR, "LLMError: connection refused",
+    )  # fmt: skip
+
+
+def test_snapshots_are_immutable_and_go_with_their_conversation(
+    sessions: sessionmaker[Session], storage: LocalFileStorage
+) -> None:
+    conversation_id = make_conversation(sessions)
+    add_version(sessions, conversation_id, TranscriptKind.RAW_ASR)
+    run(sessions, storage, conversation_id)
+
+    with pytest.raises(DBAPIError, match="immutable"), sessions.begin() as session:
+        session.execute(update(LLMSnapshot).values(output="edited"))
+
+    with sessions.begin() as session:
+        session.execute(delete(Conversation).where(Conversation.id == conversation_id))
+    with sessions() as session:
+        assert session.scalars(select(LLMSnapshot)).all() == []

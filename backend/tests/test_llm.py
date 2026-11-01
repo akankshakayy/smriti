@@ -6,7 +6,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from smriti_backend.llm import LLMConfigError, LLMError, OpenAICompatibleChat
+from smriti_backend.llm.client import ChatResult, LLMConfigError, LLMError, OpenAICompatibleChat
 from smriti_backend.settings import Settings
 
 
@@ -22,7 +22,9 @@ def settings(**overrides: object) -> Settings:
     return Settings(_env_file=None, **values)  # type: ignore[arg-type]
 
 
-def reply(content: object, finish_reason: str = "stop") -> dict[str, object]:
+def reply(content: object, finish_reason: str = "stop", usage: object = None) -> dict[str, object]:
+    if usage is not None:
+        return {**reply(content, finish_reason), "usage": usage}
     return {"choices": [{"message": {"role": "assistant", "content": content},
                          "finish_reason": finish_reason}]}  # fmt: skip
 
@@ -39,7 +41,9 @@ def test_posts_a_json_mode_chat_request() -> None:
         return httpx.Response(200, json=reply('{"summary": []}'))
 
     messages = [{"role": "user", "content": "hi"}]
-    assert chat(handler).complete_json(messages) == '{"summary": []}'
+    assert chat(handler).complete_json(messages) == ChatResult(
+        '{"summary": []}', finish_reason="stop"
+    )
 
     (request,) = seen
     assert str(request.url) == "http://llm.local:11434/v1/chat/completions"
@@ -56,7 +60,18 @@ def test_sends_the_api_key_when_configured() -> None:
         assert request.headers["authorization"] == "Bearer k3y"
         return httpx.Response(200, json=reply("{}"))
 
-    assert chat(handler, llm_api_key=SecretStr("k3y")).complete_json([]) == "{}"
+    assert chat(handler, llm_api_key=SecretStr("k3y")).complete_json([]).text == "{}"
+
+
+def test_reports_token_usage() -> None:
+    usage = {"prompt_tokens": 812, "completion_tokens": 95, "total_tokens": 907}
+    client = chat(lambda _request: httpx.Response(200, json=reply("{}", usage=usage)))
+
+    result = client.complete_json([])
+
+    assert (result.prompt_tokens, result.completion_tokens) == (812, 95)
+    assert client.endpoint == "http://llm.local:11434/v1"
+    assert client.params == {"temperature": 0.0, "response_format": {"type": "json_object"}}
 
 
 def test_empty_api_key_means_none() -> None:
