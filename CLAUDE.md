@@ -122,6 +122,7 @@ React 19 + TypeScript + Vite, no UI framework. Claymorphism design: all colours,
 - **Merge to `main` as soon as its checks pass**: `make lint`, `make test-integration` (full Python suite, needs `make up`), `make web-test` and `make web-build`. If any fails, fix it on the branch; never merge red or skip a check.
 - Merge with `git merge --no-ff` so each feature stays one visible merge commit, then delete the branch. Work never sits unmerged across features.
 - Ship database changes with their migration in the same branch; check it goes up and down cleanly.
+- At the end of every task, save its full report as `reports/YYYY-MM-DD-<feature>.md` (merged like any change), then push `main` to GitHub after the successful merge.
 
 ## Conventions
 
