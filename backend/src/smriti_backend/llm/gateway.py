@@ -92,6 +92,8 @@ class LLMGateway:
             snapshot.status = SnapshotStatus.ERROR
             snapshot.error = f"{type(exc).__name__}: {exc}"
             self._store.save(snapshot)
+            # Callers that trace (agent steps) link the failure to its snapshot.
+            exc.snapshot_id = snapshot.id  # type: ignore[attr-defined]
             raise
         snapshot.latency_ms = round((time.monotonic() - started) * 1000)
         snapshot.status = SnapshotStatus.OK

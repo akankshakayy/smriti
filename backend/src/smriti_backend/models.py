@@ -1,6 +1,7 @@
 """Imports every ORM model so Base.metadata is complete (used by Alembic)."""
 
 from smriti_backend.access.models import ConversationAccess
+from smriti_backend.agent.models import AgentRun, AgentStep, ToolApproval, ToolSetting
 from smriti_backend.audit.models import AuditLog
 from smriti_backend.auth.models import RefreshToken, User
 from smriti_backend.conversations.models import Conversation, Transcript, TranscriptSegment
@@ -11,6 +12,8 @@ from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryIte
 from smriti_backend.telemetry.models import TelemetryEvent
 
 __all__ = [
+    "AgentRun",
+    "AgentStep",
     "AudioTrack",
     "AuditLog",
     "Conversation",
@@ -22,6 +25,8 @@ __all__ = [
     "SummaryCitation",
     "SummaryItem",
     "TelemetryEvent",
+    "ToolApproval",
+    "ToolSetting",
     "Transcript",
     "TranscriptSegment",
     "User",

@@ -1,0 +1,20 @@
+"""Agent harness: traced runs and steps, the tool registry with risk levels and
+per-tool kill switches, and human approval of write and external tools
+(CLAUDE.md, "Harness engineering")."""
+
+from smriti_backend.agent import builtin_tools  # noqa: F401  (registers the tools)
+from smriti_backend.agent.harness import AgentSession, ApprovalError, ToolResult, decide
+from smriti_backend.agent.tools import REGISTRY, RiskLevel, Tool, ToolContext, ToolRegistry, tool
+
+__all__ = [
+    "REGISTRY",
+    "AgentSession",
+    "ApprovalError",
+    "RiskLevel",
+    "Tool",
+    "ToolContext",
+    "ToolRegistry",
+    "ToolResult",
+    "decide",
+    "tool",
+]

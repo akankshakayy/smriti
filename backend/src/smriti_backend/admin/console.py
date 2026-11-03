@@ -10,6 +10,19 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
+from smriti_backend.agent.harness import tool_enabled
+from smriti_backend.agent.models import (
+    AgentRun,
+    AgentStep,
+    ApprovalStatus,
+    RunStatus,
+    StepKind,
+    StepStatus,
+    ToolApproval,
+    ToolSetting,
+)
+from smriti_backend.agent.router import ApprovalOut
+from smriti_backend.agent.tools import REGISTRY, RiskLevel
 from smriti_backend.api.deps import DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
@@ -184,3 +197,162 @@ def get_snapshot(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="snapshot not found")
     _audit(db, admin, request, "llm_snapshot", resource_id=snapshot_id)
     return row
+
+
+# --- tools ----------------------------------------------------------------------
+
+
+class ToolOut(BaseModel):
+    name: str
+    description: str
+    risk: RiskLevel
+    # Write and external tools pause for a person's approval.
+    needs_approval: bool
+    enabled: bool
+    # The JSON schema of its arguments.
+    parameters: dict[str, Any]
+
+
+class ToolUpdate(BaseModel):
+    enabled: bool
+
+
+def _tool_out(db: DbSession, name: str) -> ToolOut:
+    tool = REGISTRY.get(name)
+    if tool is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="tool not found")
+    return ToolOut(
+        name=tool.name,
+        description=tool.description,
+        risk=tool.risk,
+        needs_approval=tool.needs_approval,
+        enabled=tool_enabled(db, tool),
+        parameters=tool.schema,
+    )
+
+
+@router.get("/tools", response_model=list[ToolOut])
+def list_tools(admin: AdminUser, db: DbSession) -> list[ToolOut]:
+    return [_tool_out(db, t.name) for t in REGISTRY.all()]
+
+
+@router.patch("/tools/{name}", response_model=ToolOut)
+def set_tool_enabled(
+    name: str, body: ToolUpdate, admin: AdminUser, db: DbSession, request: Request
+) -> ToolOut:
+    """The kill switch: takes effect on the next call, in every process."""
+    _tool_out(db, name)  # 404 for unknown tools
+    setting = db.get(ToolSetting, name, with_for_update=True)
+    if setting is None:
+        setting = ToolSetting(name=name, enabled=body.enabled, updated_by=admin.id)
+        db.add(setting)
+    else:
+        setting.enabled = body.enabled
+        setting.updated_by = admin.id
+    record(
+        db,
+        actor_id=admin.id,
+        action=AuditAction.EDIT,
+        resource_type="tool",
+        resource_id=name,
+        details={"enabled": body.enabled},
+        request=request,
+    )
+    db.commit()
+    return _tool_out(db, name)
+
+
+# --- agent runs -----------------------------------------------------------------
+
+
+class StepOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    position: int
+    created_at: datetime
+    kind: StepKind
+    snapshot_id: uuid.UUID | None
+    tool_name: str | None
+    arguments: dict[str, Any] | None
+    result_size: int | None
+    duration_ms: int
+    status: StepStatus
+    error: str | None
+    approval_id: uuid.UUID | None
+
+
+class RunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    created_at: datetime
+    finished_at: datetime | None
+    user_id: uuid.UUID | None
+    conversation_id: uuid.UUID | None
+    purpose: str
+    goal: str | None
+    status: RunStatus
+    error: str | None
+
+
+class RunDetailOut(RunOut):
+    steps: list[StepOut]
+
+
+@router.get("/agent-runs", response_model=list[RunOut])
+def list_runs(
+    admin: AdminUser,
+    db: DbSession,
+    request: Request,
+    run_status: Annotated[RunStatus | None, Query(alias="status")] = None,
+    user_id: uuid.UUID | None = None,
+    conversation_id: uuid.UUID | None = None,
+    before: datetime | None = None,
+    limit: Limit = 100,
+) -> list[AgentRun]:
+    stmt = select(AgentRun).order_by(AgentRun.created_at.desc()).limit(limit)
+    if run_status is not None:
+        stmt = stmt.where(AgentRun.status == run_status)
+    if user_id is not None:
+        stmt = stmt.where(AgentRun.user_id == user_id)
+    if conversation_id is not None:
+        stmt = stmt.where(AgentRun.conversation_id == conversation_id)
+    if before is not None:
+        stmt = stmt.where(AgentRun.created_at < before)
+    rows = list(db.scalars(stmt))
+    _audit(db, admin, request, "agent_run", count=len(rows))
+    return rows
+
+
+@router.get("/agent-runs/{run_id}", response_model=RunDetailOut)
+def get_run(run_id: uuid.UUID, admin: AdminUser, db: DbSession, request: Request) -> RunDetailOut:
+    """A run with every step, in order; each step's snapshot is at /admin/snapshots/{id}."""
+    run = db.get(AgentRun, run_id)
+    if run is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="agent run not found")
+    steps = db.scalars(
+        select(AgentStep).where(AgentStep.run_id == run_id).order_by(AgentStep.position)
+    ).all()
+    out = RunDetailOut(
+        **RunOut.model_validate(run).model_dump(),
+        steps=[StepOut.model_validate(s) for s in steps],
+    )
+    _audit(db, admin, request, "agent_run", resource_id=run_id)
+    return out
+
+
+@router.get("/approvals", response_model=list[ApprovalOut])
+def list_approvals(
+    admin: AdminUser,
+    db: DbSession,
+    request: Request,
+    approval_status: Annotated[ApprovalStatus | None, Query(alias="status")] = None,
+    limit: Limit = 100,
+) -> list[ToolApproval]:
+    stmt = select(ToolApproval).order_by(ToolApproval.created_at.desc()).limit(limit)
+    if approval_status is not None:
+        stmt = stmt.where(ToolApproval.status == approval_status)
+    rows = list(db.scalars(stmt))
+    _audit(db, admin, request, "tool_approval", count=len(rows))
+    return rows
