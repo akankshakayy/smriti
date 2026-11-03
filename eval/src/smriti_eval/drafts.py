@@ -102,7 +102,14 @@ def write_draft(
             select(AudioTrack).where(AudioTrack.conversation_id == conversation_id)
         ).all()
         title, meeting_type = conversation.title, conversation.meeting_type.value
-        transcript_id, kind, model = transcript.id, transcript.kind.value, transcript.model
+        transcript_id, kind = transcript.id, transcript.kind.value
+        # A diarized version's text comes from the raw ASR version it derives from.
+        source = (
+            session.get(Transcript, transcript.derived_from_id)
+            if transcript.derived_from_id
+            else None
+        )
+        model = f"{source.model} + {transcript.model}" if source else transcript.model
 
     (target / "audio").mkdir(parents=True)
     meta_tracks = []

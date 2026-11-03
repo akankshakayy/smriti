@@ -97,7 +97,9 @@ def test_draft_is_a_loadable_sample_marked_draft(
         (880, 20_000, "Speaker 1"),
         (21_000, 22_000, "Speaker 2"),
     ]
-    assert "DRAFT" in (path / "reference_transcript.txt").read_text(encoding="utf-8")
+    header = (path / "reference_transcript.txt").read_text(encoding="utf-8")
+    assert "DRAFT" in header
+    assert "(asr + diarizer)" in header  # the text's ASR model, not only the diarizer
     with sessions() as session:
         [entry] = session.scalars(
             select(AuditLog).where(AuditLog.resource_id == str(conversation_id))
