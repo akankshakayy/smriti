@@ -4,6 +4,10 @@ Writes one raw ASR transcript version (CLAUDE.md rule 2): the model's full outpu
 as JSON in Storage, plus its segments in the database. Both are written once and
 never modified. Mic and system tracks are transcribed separately; each segment
 records its track, but no speaker identity is invented (rule 3).
+
+To re-transcribe (e.g. after an ASR fix), a job names the raw version it
+`replaces`: a new raw version is written next to it, never over it, and the
+later stages follow the newest one. `python -m smriti_worker retranscribe <id>`.
 """
 
 import json
@@ -43,24 +47,49 @@ class _Track:
     sha256: str
 
 
-def _raw_transcript_exists(session: Session, conversation_id: uuid.UUID) -> bool:
-    stmt = select(Transcript.id).where(
-        Transcript.conversation_id == conversation_id, Transcript.kind == TranscriptKind.RAW_ASR
+def latest_raw_transcript_id(session: Session, conversation_id: uuid.UUID) -> uuid.UUID | None:
+    """The newest raw ASR version of the conversation, if any."""
+    stmt = (
+        select(Transcript.id)
+        .where(
+            Transcript.conversation_id == conversation_id,
+            Transcript.kind == TranscriptKind.RAW_ASR,
+        )
+        .order_by(Transcript.created_at.desc(), Transcript.id)
     )
-    return session.scalars(stmt).first() is not None
+    return session.scalars(stmt).first()
+
+
+def _already_done(session: Session, conversation_id: uuid.UUID, replaces: uuid.UUID | None) -> bool:
+    """A first transcription is done once any raw version exists; a
+    re-transcription once the version it replaces is no longer the newest."""
+    latest = latest_raw_transcript_id(session, conversation_id)
+    if replaces is None:
+        return latest is not None
+    return latest != replaces
 
 
 def _load_tracks(
-    sessions: sessionmaker[Session], conversation_id: uuid.UUID
+    sessions: sessionmaker[Session], conversation_id: uuid.UUID, replaces: uuid.UUID | None
 ) -> list[_Track] | None:
-    """The tracks to transcribe, or None if a raw transcript already exists."""
+    """The tracks to transcribe, or None if the job's version already exists."""
     with sessions() as session:
         conversation = session.get(Conversation, conversation_id)
         if conversation is None:
             raise TranscriptionInputError(f"conversation {conversation_id} not found")
         if conversation.recording_completed_at is None:
             raise TranscriptionInputError(f"recording of {conversation_id} is not complete")
-        if _raw_transcript_exists(session, conversation_id):
+        if replaces is not None:
+            old = session.get(Transcript, replaces)
+            if (
+                old is None
+                or old.conversation_id != conversation_id
+                or (old.kind != TranscriptKind.RAW_ASR)
+            ):
+                raise TranscriptionInputError(
+                    f"{replaces} is not a raw transcript of conversation {conversation_id}"
+                )
+        if _already_done(session, conversation_id, replaces):
             return None
         tracks = session.scalars(
             select(AudioTrack)
@@ -78,13 +107,14 @@ def transcribe_conversation(
     storage: Storage,
     transcriber: Transcriber,
     queue: JobQueue,
+    replaces: uuid.UUID | None = None,
 ) -> uuid.UUID | None:
-    """Create the raw ASR transcript and enqueue the `diarize` stage in the same
-    transaction. Returns its id, or None if it already existed (a retried job is a
-    no-op)."""
-    tracks = _load_tracks(sessions, conversation_id)
+    """Create a raw ASR transcript version and enqueue the `diarize` stage in the
+    same transaction. With `replaces`, a new version next to that one. Returns its
+    id, or None if it already existed (a retried job is a no-op)."""
+    tracks = _load_tracks(sessions, conversation_id, replaces)
     if tracks is None:
-        logger.info("conversation %s already has a raw transcript", conversation_id)
+        logger.info("conversation %s: raw transcript already done", conversation_id)
         return None
 
     # No database transaction is held during recognition, which can take longer
@@ -101,6 +131,7 @@ def transcribe_conversation(
         "transcript_id": str(transcript_id),
         "conversation_id": str(conversation_id),
         "model": transcriber.model_name,
+        "replaces": str(replaces) if replaces else None,
         "tracks": [
             {
                 "track_id": str(track.id),
@@ -115,7 +146,7 @@ def transcribe_conversation(
 
     try:
         with sessions.begin() as session:
-            if _raw_transcript_exists(session, conversation_id):
+            if _already_done(session, conversation_id, replaces):
                 # Lost a race with another run; keep the first one.
                 storage.delete(raw_key)
                 return None
@@ -155,6 +186,7 @@ def transcribe_conversation(
                     "kind": TranscriptKind.RAW_ASR.value,
                     "model": transcriber.model_name,
                     "segment_count": len(segments),
+                    "replaces": str(replaces) if replaces else None,
                 },
             )
     except BaseException:

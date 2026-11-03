@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     # Force one language ("hi", "en"); empty means detect it per segment (Hinglish).
     asr_language: str | None = None
     asr_beam_size: int = Field(default=5, ge=1)
+    # Seconds of audio per Whisper decoding window. The model emits at most 224 tokens per
+    # window and fast Hindi needs ~19 a second, so 30 s windows get cut off. Padded to 30 s.
+    asr_chunk_length_seconds: int = Field(default=10, ge=5, le=30)
+    # Feed the previous window's text to Whisper as a prompt.
+    asr_condition_on_previous_text: bool = False
     # 0 lets CTranslate2 decide.
     asr_cpu_threads: int = Field(default=0, ge=0)
     # Downloaded models are cached here; relative to the working directory.

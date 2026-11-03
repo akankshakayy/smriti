@@ -4,6 +4,7 @@ python -m smriti_worker run                       # start the worker (make worke
 python -m smriti_worker enqueue ping '{"x": 1}'   # add a job, e.g. to test
 python -m smriti_worker backfill-diarize          # diarize transcripts made before that stage
 python -m smriti_worker backfill-summarize        # summarize current transcripts that have none
+python -m smriti_worker retranscribe <conversation>  # new raw version (e.g. after an ASR fix)
 """
 
 import argparse
@@ -11,6 +12,7 @@ import json
 import logging
 import signal
 import threading
+import uuid
 from types import FrameType
 
 from smriti_backend.db import get_sessionmaker
@@ -19,6 +21,7 @@ from smriti_backend.settings import get_settings
 from smriti_worker import diarize, summarize
 from smriti_worker.runner import run_forever
 from smriti_worker.stages import HANDLERS
+from smriti_worker.transcribe import latest_raw_transcript_id
 
 
 def _run() -> None:
@@ -49,6 +52,20 @@ def _backfill(stage: str) -> None:
         print(conversation_id)
 
 
+def _retranscribe(conversation_id: str) -> None:
+    """Queue a new raw ASR version next to the newest one; diarize and summarize
+    follow it. Nothing existing is modified (CLAUDE.md rule 2)."""
+    conversation = uuid.UUID(conversation_id)
+    with get_sessionmaker()() as session:
+        latest = latest_raw_transcript_id(session, conversation)
+    if latest is None:
+        raise SystemExit(
+            f"{conversation} has no raw transcript yet; it is transcribed on completion"
+        )
+    payload = {"conversation_id": str(conversation), "replaces": str(latest)}
+    print(get_job_queue().enqueue("transcribe", payload))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="smriti_worker")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -63,6 +80,10 @@ def main() -> None:
         "backfill-summarize",
         help="enqueue summarize for conversations whose current transcript has no summary",
     )
+    retranscribe = commands.add_parser(
+        "retranscribe", help="queue a new raw transcript version of a conversation"
+    )
+    retranscribe.add_argument("conversation_id")
     args = parser.parse_args()
 
     logging.basicConfig(
@@ -71,6 +92,8 @@ def main() -> None:
     )
     if args.command == "run":
         _run()
+    elif args.command == "retranscribe":
+        _retranscribe(args.conversation_id)
     elif args.command in ("backfill-diarize", "backfill-summarize"):
         _backfill(args.command.removeprefix("backfill-"))
     else:

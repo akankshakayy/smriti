@@ -241,3 +241,80 @@ def test_database_failure_removes_the_raw_output(
     with sessions() as session:
         assert session.scalars(select(Transcript)).all() == []
         assert session.scalars(select(Job)).all() == []
+
+
+def test_retranscription_adds_a_version_and_leaves_the_old_one_untouched(
+    sessions: sessionmaker[Session], storage: LocalFileStorage, queue: PostgresJobQueue
+) -> None:
+    conversation_id = make_conversation(sessions, storage, BOTH_TRACKS)
+    first = transcribe_conversation(conversation_id, sessions, storage, FakeTranscriber(), queue)
+    assert first is not None
+    with sessions() as session:
+        old = session.get(Transcript, first)
+        assert old is not None
+        old_key = old.raw_output_key
+        old_rows = [
+            (s.id, s.text)
+            for s in session.scalars(
+                select(TranscriptSegment).where(TranscriptSegment.transcript_id == first)
+            )
+        ]
+    old_raw = storage.open(old_key).read()
+
+    second = transcribe_conversation(
+        conversation_id, sessions, storage, FakeTranscriber(), queue, replaces=first
+    )
+
+    assert second is not None and second != first
+    with sessions() as session:
+        assert session.get(Transcript, second).kind == TranscriptKind.RAW_ASR  # type: ignore[union-attr]
+        assert [
+            (s.id, s.text)
+            for s in session.scalars(
+                select(TranscriptSegment).where(TranscriptSegment.transcript_id == first)
+            )
+        ] == old_rows
+        jobs = session.scalars(select(Job).order_by(Job.created_at)).all()
+        [entry] = session.scalars(select(AuditLog).where(AuditLog.resource_id == str(second))).all()
+    assert storage.open(old_key).read() == old_raw  # rule 2: the old raw output is unchanged
+    new_raw = json.loads(
+        storage.open(f"conversations/{conversation_id}/transcripts/{second}/raw_asr.json").read()
+    )
+    assert new_raw["replaces"] == str(first)
+    assert entry.details["replaces"] == str(first)
+    # Each version queues diarization of itself.
+    assert [j.stage for j in jobs] == ["diarize", "diarize"]
+
+
+def test_retranscription_rerun_is_a_no_op(
+    sessions: sessionmaker[Session], storage: LocalFileStorage, queue: PostgresJobQueue
+) -> None:
+    conversation_id = make_conversation(sessions, storage, BOTH_TRACKS)
+    first = transcribe_conversation(conversation_id, sessions, storage, FakeTranscriber(), queue)
+    transcribe_conversation(
+        conversation_id, sessions, storage, FakeTranscriber(), queue, replaces=first
+    )
+    again = FakeTranscriber()
+
+    # A retried job names the version it replaced, which is no longer the newest.
+    assert (
+        transcribe_conversation(conversation_id, sessions, storage, again, queue, replaces=first)
+        is None
+    )
+    assert again.calls == 0
+    with sessions() as session:
+        assert len(session.scalars(select(Transcript)).all()) == 2
+
+
+def test_retranscription_must_name_a_raw_version_of_the_conversation(
+    sessions: sessionmaker[Session], storage: LocalFileStorage, queue: PostgresJobQueue
+) -> None:
+    one = make_conversation(sessions, storage, BOTH_TRACKS)
+    other = make_conversation(sessions, storage, BOTH_TRACKS)
+    other_raw = transcribe_conversation(other, sessions, storage, FakeTranscriber(), queue)
+
+    for replaces in (uuid.uuid4(), other_raw):
+        with pytest.raises(TranscriptionInputError):
+            transcribe_conversation(
+                one, sessions, storage, FakeTranscriber(), queue, replaces=replaces
+            )

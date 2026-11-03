@@ -21,6 +21,7 @@ from smriti_backend.conversations.models import (
     TranscriptKind,
     TranscriptSegment,
 )
+from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.jobs import Job, JobStatus, PostgresJobQueue
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.storage import LocalFileStorage
@@ -253,4 +254,45 @@ def test_backfill_enqueues_only_what_is_missing(
 
     assert enqueue_missing(sessions, queue) == [transcribed]
     # A second backfill sees the job that is now waiting.
+    assert enqueue_missing(sessions, queue) == []
+
+
+def test_a_retranscription_is_diarized_and_becomes_current(
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    queue: PostgresJobQueue,
+    transcribed: uuid.UUID,
+) -> None:
+    first_diarized = diarize_conversation(transcribed, sessions, storage, FakeDiarizer(), queue)
+    with sessions() as session:
+        first_raw = session.scalars(
+            select(Transcript.id).where(Transcript.kind == TranscriptKind.RAW_ASR)
+        ).one()
+        old_lines = [(s.id, s.text, s.speaker_label) for s in segments_of(session, first_diarized)]  # type: ignore[arg-type]
+    new_raw = transcribe_conversation(
+        transcribed, sessions, storage, FakeTranscriber(), queue, replaces=first_raw
+    )
+    with sessions.begin() as session:
+        for job in session.scalars(select(Job)):  # as if the queued jobs had all run
+            job.transition(JobStatus.RUNNING)
+            job.transition(JobStatus.SUCCEEDED)
+
+    # The new raw version is not diarized yet: the backfill finds it.
+    assert enqueue_missing(sessions, queue) == [transcribed]
+    second_diarized = diarize_conversation(transcribed, sessions, storage, FakeDiarizer(), queue)
+
+    assert second_diarized is not None and second_diarized != first_diarized
+    with sessions() as session:
+        version = session.get(Transcript, second_diarized)
+        current = session.scalars(
+            select(Transcript.id).where(
+                Transcript.conversation_id == transcribed,
+                Transcript.id.in_(current_transcript_ids()),
+            )
+        ).one()
+        still = [(s.id, s.text, s.speaker_label) for s in segments_of(session, first_diarized)]  # type: ignore[arg-type]
+    assert version is not None and version.derived_from_id == new_raw
+    assert current == second_diarized  # readers now see the new version, once
+    assert still == old_lines  # the old versions are kept unchanged (rule 2)
+    assert diarize_conversation(transcribed, sessions, storage, FakeDiarizer(), queue) is None
     assert enqueue_missing(sessions, queue) == []

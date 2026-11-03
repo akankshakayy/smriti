@@ -41,6 +41,16 @@ def _conversation_id(payload: dict[str, Any]) -> uuid.UUID:
         raise PermanentError(f"invalid payload {payload!r}: needs conversation_id") from exc
 
 
+def _optional_id(payload: dict[str, Any], key: str) -> uuid.UUID | None:
+    value = payload.get(key)
+    if value is None:
+        return None
+    try:
+        return uuid.UUID(value)
+    except (TypeError, ValueError) as exc:
+        raise PermanentError(f"invalid payload {payload!r}: {key} is not an id") from exc
+
+
 def transcribe(payload: dict[str, Any]) -> None:
     """Speech recognition for every track of a completed recording."""
     try:
@@ -50,6 +60,7 @@ def transcribe(payload: dict[str, Any]) -> None:
             get_storage(),
             get_transcriber(),
             get_job_queue(),
+            replaces=_optional_id(payload, "replaces"),
         )
     except (TranscriptionInputError, UnreadableAudioError) as exc:
         raise PermanentError(str(exc)) from exc

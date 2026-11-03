@@ -2,10 +2,21 @@
 touching the pipeline. Today: faster-whisper, configured entirely from settings
 (model, device, compute type; CLAUDE.md rule 7). It runs locally; the model is
 downloaded once into ASR_MODEL_DIR.
+
+Whisper emits at most 224 new tokens per decoding window (WINDOW_TOKEN_LIMIT;
+448 including any prompt). Its byte-level tokens cost about one token per
+Devanagari character, so 30 seconds of fast Hindi speech needs more than that:
+the window's text stops mid-word, the cut can split a multi-byte character
+(decoded as U+FFFD), and the rest of the window's speech is skipped. So windows
+are shorter (ASR_CHUNK_LENGTH_SECONDS, padded to the 30 s the model expects),
+segments of a window that still reached the limit are flagged, and any U+FFFD
+left by a split character is removed and counted instead of stored as text.
 """
 
 import logging
 import threading
+from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, BinaryIO, Protocol
@@ -14,8 +25,16 @@ from smriti_backend.settings import Settings, get_settings
 
 if TYPE_CHECKING:
     from faster_whisper import WhisperModel
+    from faster_whisper.transcribe import Segment
 
 logger = logging.getLogger(__name__)
+
+# What bytes.decode(errors="replace") leaves for an incomplete UTF-8 sequence.
+REPLACEMENT_CHAR = "\ufffd"
+# Most tokens Whisper (CTranslate2) generates for one window; a window whose
+# segments add up to about this many was almost certainly cut off.
+WINDOW_TOKEN_LIMIT = 224
+WINDOW_TOKEN_MARGIN = 4
 
 
 class UnreadableAudioError(ValueError):
@@ -39,6 +58,14 @@ class AsrSegment:
     avg_logprob: float
     no_speech_prob: float
     words: list[AsrWord] = field(default_factory=list)
+    # Tokens the model emitted for it.
+    token_count: int | None = None
+    # Its decoding window used up WINDOW_TOKEN_LIMIT: speech after it in that
+    # window was probably skipped.
+    window_token_limit_reached: bool = False
+    # U+FFFD characters removed from the text: a multi-byte character split by
+    # the decoder (see the module docstring).
+    replacement_chars_removed: int = 0
 
 
 @dataclass(frozen=True)
@@ -63,6 +90,71 @@ class Transcriber(Protocol):
 
 def _ms(seconds: float) -> int:
     return round(seconds * 1000)
+
+
+def repair_decoded(text: str) -> tuple[str, int]:
+    """`text` without U+FFFD, and how many were removed. Whisper decodes its byte
+    tokens with errors="replace", so a character split across a decoding cut
+    becomes U+FFFD; it carries no speech, only the damage."""
+    removed = text.count(REPLACEMENT_CHAR)
+    if not removed:
+        return text, 0
+    return " ".join(text.replace(REPLACEMENT_CHAR, "").split()), removed
+
+
+def to_segments(segments: Iterable["Segment"], language: str | None) -> list[AsrSegment]:
+    """Our records of faster-whisper's segments, flagging every segment of a
+    decoding window (same `seek`) whose tokens reached WINDOW_TOKEN_LIMIT."""
+    raw = list(segments)
+    tokens_per_window: dict[int, int] = defaultdict(int)
+    for seg in raw:
+        tokens_per_window[seg.seek] += len(seg.tokens or [])
+    full = {
+        seek
+        for seek, n in tokens_per_window.items()
+        if n >= WINDOW_TOKEN_LIMIT - WINDOW_TOKEN_MARGIN
+    }
+    for seg in raw:
+        if seg.seek in full:
+            logger.warning(
+                "ASR window at %.1fs reached the %d-token limit: speech may be cut off "
+                "(lower ASR_CHUNK_LENGTH_SECONDS)",
+                seg.start,
+                WINDOW_TOKEN_LIMIT,
+            )
+            break
+    return [to_segment(seg, language, window_full=seg.seek in full) for seg in raw]
+
+
+def to_segment(seg: "Segment", language: str | None, window_full: bool = False) -> AsrSegment:
+    """Our record of one faster-whisper segment."""
+    text, removed = repair_decoded(seg.text.strip())
+    words = []
+    for w in seg.words or []:
+        # Keep the word's own spacing (a leading space marks a word start).
+        word = w.word.replace(REPLACEMENT_CHAR, "")
+        if word.strip():  # a word that was only a split character is dropped
+            words.append(AsrWord(_ms(w.start), _ms(w.end), word, w.probability))
+    if removed:
+        logger.warning(
+            "ASR segment at %.1fs had %d broken character(s) (decoding cut), removed",
+            seg.start,
+            removed,
+        )
+    return AsrSegment(
+        start_ms=_ms(seg.start),
+        end_ms=_ms(seg.end),
+        text=text,
+        # faster-whisper does not report per-segment detections, so the
+        # language is only known when it was fixed in config.
+        language=language,
+        avg_logprob=seg.avg_logprob,
+        no_speech_prob=seg.no_speech_prob,
+        words=words,
+        token_count=len(seg.tokens) if seg.tokens is not None else None,
+        window_token_limit_reached=window_full,
+        replacement_chars_removed=removed,
+    )
 
 
 class FasterWhisperTranscriber:
@@ -112,25 +204,12 @@ class FasterWhisperTranscriber:
                 vad_filter=True,
                 # Word timings let speaker labels be aligned to words later.
                 word_timestamps=True,
+                # Shorter windows keep Devanagari under the token limit (module docstring).
+                chunk_length=self._settings.asr_chunk_length_seconds,
+                condition_on_previous_text=self._settings.asr_condition_on_previous_text,
             )
             # `segments` is lazy: decoding happens while iterating.
-            result = [
-                AsrSegment(
-                    start_ms=_ms(seg.start),
-                    end_ms=_ms(seg.end),
-                    text=seg.text.strip(),
-                    # faster-whisper does not report per-segment detections, so
-                    # the language is only known when it was fixed in config.
-                    language=language,
-                    avg_logprob=seg.avg_logprob,
-                    no_speech_prob=seg.no_speech_prob,
-                    words=[
-                        AsrWord(_ms(w.start), _ms(w.end), w.word, w.probability)
-                        for w in seg.words or []
-                    ],
-                )
-                for seg in segments
-            ]
+            result = to_segments(segments, language)
         except av.error.InvalidDataError as exc:
             raise UnreadableAudioError(str(exc)) from exc
         return AsrResult(

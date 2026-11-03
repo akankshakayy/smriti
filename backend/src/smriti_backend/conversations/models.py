@@ -54,17 +54,11 @@ class Conversation(Base):
 class Transcript(Base):
     __tablename__ = "transcripts"
     __table_args__ = (
-        # One raw ASR version per conversation; it is the source all others derive from.
+        # A conversation may have several raw ASR versions (a re-transcription adds
+        # one, never edits the old); diarization runs once per raw version.
         Index(
-            "uq_transcripts_one_raw_asr",
-            "conversation_id",
-            unique=True,
-            postgresql_where=text("kind = 'raw_asr'"),
-        ),
-        # Diarization runs once per conversation, on the raw version.
-        Index(
-            "uq_transcripts_one_diarized",
-            "conversation_id",
+            "uq_transcripts_one_diarized_per_raw",
+            "derived_from_id",
             unique=True,
             postgresql_where=text("kind = 'diarized'"),
         ),

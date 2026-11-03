@@ -18,8 +18,9 @@ from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
-from sqlalchemy import String, exists, func, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import Select, String, exists, func, select
+from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.orm import Session, aliased, sessionmaker
 
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
@@ -176,11 +177,23 @@ class _Input:
     tracks: list[_Track]
 
 
-def _diarized_exists(session: Session, conversation_id: uuid.UUID) -> bool:
+def _diarized_exists(session: Session, raw_transcript_id: uuid.UUID) -> bool:
+    """A diarized version was already made from this raw version."""
     stmt = select(Transcript.id).where(
-        Transcript.conversation_id == conversation_id, Transcript.kind == TranscriptKind.DIARIZED
+        Transcript.derived_from_id == raw_transcript_id, Transcript.kind == TranscriptKind.DIARIZED
     )
     return session.scalars(stmt).first() is not None
+
+
+def latest_raw_ids() -> Select[tuple[uuid.UUID]]:
+    """SELECT of the newest raw ASR version's id for every conversation (a
+    re-transcription adds a newer one; diarization follows it)."""
+    return (
+        select(Transcript.id)
+        .where(Transcript.kind == TranscriptKind.RAW_ASR)
+        .ext(distinct_on(Transcript.conversation_id))
+        .order_by(Transcript.conversation_id, Transcript.created_at.desc(), Transcript.id)
+    )
 
 
 def _attach_words(db_segments: Sequence[TranscriptSegment], raw_output: dict) -> list[RawSegment]:
@@ -229,20 +242,20 @@ def _attach_words(db_segments: Sequence[TranscriptSegment], raw_output: dict) ->
 def _load_input(
     sessions: sessionmaker[Session], storage: Storage, conversation_id: uuid.UUID
 ) -> _Input | None:
-    """What to diarize, or None if a diarized version already exists."""
+    """What to diarize (the newest raw version), or None if it is already diarized."""
     with sessions() as session:
         if session.get(Conversation, conversation_id) is None:
             raise DiarizationInputError(f"conversation {conversation_id} not found")
-        if _diarized_exists(session, conversation_id):
-            return None
         raw = session.scalars(
             select(Transcript).where(
                 Transcript.conversation_id == conversation_id,
-                Transcript.kind == TranscriptKind.RAW_ASR,
+                Transcript.id.in_(latest_raw_ids()),
             )
         ).first()
         if raw is None or raw.raw_output_key is None:
             raise DiarizationInputError(f"conversation {conversation_id} has no raw transcript")
+        if _diarized_exists(session, raw.id):
+            return None
         db_segments = session.scalars(
             select(TranscriptSegment).where(TranscriptSegment.transcript_id == raw.id)
         ).all()
@@ -315,7 +328,7 @@ def diarize_conversation(
 
     try:
         with sessions.begin() as session:
-            if _diarized_exists(session, conversation_id):
+            if _diarized_exists(session, data.raw_transcript_id):
                 # Lost a race with another run; keep the first one.
                 storage.delete(output_key)
                 return None
@@ -377,10 +390,16 @@ def diarize_conversation(
 
 
 def enqueue_missing(sessions: sessionmaker[Session], queue: JobQueue) -> list[uuid.UUID]:
-    """Enqueue `diarize` for every transcribed conversation that has no diarized
-    version and no diarize job waiting or running. Returns those conversations."""
+    """Enqueue `diarize` for every transcribed conversation whose newest raw version
+    has no diarized version and no diarize job waiting or running. Returns those
+    conversations."""
+    latest_raw = aliased(Transcript)
+    diarized_version = aliased(Transcript)
     diarized = exists().where(
-        Transcript.conversation_id == Conversation.id, Transcript.kind == TranscriptKind.DIARIZED
+        latest_raw.conversation_id == Conversation.id,
+        latest_raw.id.in_(latest_raw_ids()),
+        diarized_version.derived_from_id == latest_raw.id,
+        diarized_version.kind == TranscriptKind.DIARIZED,
     )
     transcribed = exists().where(
         Transcript.conversation_id == Conversation.id, Transcript.kind == TranscriptKind.RAW_ASR
