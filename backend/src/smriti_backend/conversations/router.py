@@ -25,6 +25,7 @@ from smriti_backend.conversations.models import (
     TranscriptSegment,
 )
 from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.pipeline.status import PipelineState, pipeline_states
 from smriti_backend.summaries.models import Summary
 
 router = APIRouter(tags=["conversations"])
@@ -49,6 +50,9 @@ class ConversationOut(BaseModel):
     has_speakers: bool = False
     # The current transcript version has been summarized.
     has_summary: bool = False
+    # From its jobs (GET /conversations/{id}/status has the per-stage detail):
+    # awaiting_audio | running | failed | succeeded | idle.
+    pipeline_state: PipelineState = PipelineState.AWAITING_AUDIO
     # The caller's own access; filled in only by GET /conversations/{id}.
     my_access: AccessLevel | None = None
 
@@ -153,6 +157,7 @@ def list_conversations(user: CurrentUser, db: DbSession, request: Request) -> li
         Conversation.created_at.desc()
     )
     rows = db.execute(restrict_to_accessible(stmt, user, Conversation.id)).all()
+    states = pipeline_states(db, user, [row[0] for row in rows])
     record(
         db,
         actor_id=user.id,
@@ -162,7 +167,10 @@ def list_conversations(user: CurrentUser, db: DbSession, request: Request) -> li
         request=request,
     )
     db.commit()
-    return [_conversation_out(*row) for row in rows]
+    outs = [_conversation_out(*row) for row in rows]
+    for out in outs:
+        out.pipeline_state = states[out.id]
+    return outs
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationOut)
@@ -186,6 +194,7 @@ def get_conversation(
         conversation, bool(kinds), TranscriptKind.DIARIZED in kinds, has_summary
     )
     out.my_access = access_level(db, user, conversation)
+    out.pipeline_state = pipeline_states(db, user, [conversation])[conversation.id]
     return out
 
 

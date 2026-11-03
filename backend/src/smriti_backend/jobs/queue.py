@@ -18,6 +18,15 @@ from smriti_backend.jobs.states import JobStatus
 MAX_ERROR_LENGTH = 4000
 
 
+def conversation_of(payload: dict[str, Any]) -> uuid.UUID | None:
+    """The conversation a job's payload names, if any."""
+    value = payload.get("conversation_id")
+    try:
+        return uuid.UUID(str(value)) if value is not None else None
+    except ValueError:
+        return None  # the handler rejects it as a permanent error
+
+
 @dataclass(frozen=True)
 class ClaimedJob:
     id: uuid.UUID
@@ -80,6 +89,7 @@ class PostgresJobQueue:
             id=uuid.uuid4(),
             stage=stage,
             payload=payload,
+            conversation_id=conversation_of(payload),
             max_attempts=max_attempts or self._default_max_attempts,
         )
         if session is not None:

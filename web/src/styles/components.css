@@ -185,6 +185,11 @@
   background: var(--coral-soft);
   color: #c63650;
 }
+.pill-danger {
+  background: var(--coral-soft);
+  color: #a3203b;
+  box-shadow: inset 0 0 0 2px rgba(198, 54, 80, 0.35);
+}
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) .pill-violet {
@@ -201,6 +206,9 @@
   }
   :root:not([data-theme="light"]) .pill-coral {
     color: #ffa3b0;
+  }
+  :root:not([data-theme="light"]) .pill-danger {
+    color: #ffb3bd;
   }
 }
 
@@ -552,4 +560,17 @@
   .user-chip-meta {
     display: none;
   }
+}
+
+/* Visible to screen readers only. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }

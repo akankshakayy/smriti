@@ -1,10 +1,11 @@
-import { ArrowLeft, AudioLines, Clock3, FileText, Loader2, MonitorSpeaker, Users } from "lucide-react";
+import { ArrowLeft, AudioLines, CircleSlash, Clock3, FileText, Loader2, MonitorSpeaker, Users } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import * as api from "../api/endpoints";
-import type { Segment, TrackSource } from "../api/types";
+import type { Segment, StageName, TrackSource } from "../api/types";
 import { useUser } from "../auth/AuthContext";
+import { PipelineProblems } from "../components/PipelineProblems";
 import { PipelineStepper } from "../components/PipelineStepper";
 import { SharePanel } from "../components/SharePanel";
 import { SummaryPanel } from "../components/SummaryPanel";
@@ -13,7 +14,7 @@ import { Transcript } from "../components/Transcript";
 import { UploadPanel } from "../components/UploadPanel";
 import { Empty, ErrorAlert, Loading, StatusPill } from "../components/ui";
 import { formatDateTime } from "../lib/format";
-import { hasText, inProgress, MEETING_LABEL, pipelineStatus } from "../lib/status";
+import { displayStatus, hasText, MEETING_LABEL, pipelineStatus, shouldPoll, stageOf } from "../lib/status";
 import { useAsync, useInterval } from "../lib/useAsync";
 
 export function ConversationPage() {
@@ -25,13 +26,22 @@ export function ConversationPage() {
   const tracks = useAsync(() => api.listTracks(id), [id]);
   const segments = useAsync(() => api.listSegments(id), [id]);
   const summary = useAsync(() => api.getSummary(id), [id]);
+  const jobs = useAsync(() => api.getStatus(id), [id]);
 
   const c = conversation.data;
   const status = c ? pipelineStatus(c) : undefined;
 
   const reloadAll = useCallback(async () => {
-    await Promise.all([conversation.reload(), tracks.reload(), segments.reload(), summary.reload()]);
-  }, [conversation, tracks, segments, summary]);
+    await Promise.all([conversation.reload(), tracks.reload(), segments.reload(), summary.reload(), jobs.reload()]);
+  }, [conversation, tracks, segments, summary, jobs]);
+
+  const retry = useCallback(
+    async (stage: StageName) => {
+      await api.retryStage(id, stage);
+      await reloadAll();
+    },
+    [id, reloadAll],
+  );
 
   // A citation: show and flash the cited line (scroll again if it is already focused).
   const showSegment = useCallback(
@@ -46,8 +56,11 @@ export function ConversationPage() {
     [setParams],
   );
 
-  // While the worker transcribes, finds speakers or summarizes, check back until it's done.
-  useInterval(() => void reloadAll(), 5000, status !== undefined && inProgress(status));
+  // Check back only while the worker has a stage waiting or running: a finished,
+  // failed or stalled pipeline won't change on its own, so polling stops.
+  const running = shouldPoll(jobs.data);
+  useInterval(() => void reloadAll(), 5000, running);
+  const failed = (stage: StageName) => stageOf(jobs.data, stage)?.state === "failed";
 
   const player = useTrackAudio(id);
   const activeId = useMemo(() => {
@@ -81,7 +94,7 @@ export function ConversationPage() {
           <div style={{ minWidth: 0 }}>
             <h1 className="page-title" style={{ overflowWrap: "anywhere" }}>{c.title}</h1>
             <div className="hero-meta">
-              {status && <StatusPill status={status} />}
+              {status && <StatusPill status={displayStatus(status, jobs.data?.state)} />}
               <span className="pill">{MEETING_LABEL[c.meeting_type]}</span>
               <span className="pill">
                 <Clock3 size={13} /> {formatDateTime(c.created_at)}
@@ -90,11 +103,23 @@ export function ConversationPage() {
             </div>
           </div>
         </div>
-        <PipelineStepper conversation={c} trackCount={trackList.length} />
+        <PipelineStepper conversation={c} trackCount={trackList.length} jobs={jobs.data} />
       </section>
 
       <div className="detail">
         <div className="stack" style={{ gap: 24 }}>
+          <ErrorAlert error={jobs.error} />
+          <PipelineProblems status={jobs.data} canRetry={canEdit} onRetry={retry} />
+
+          {status !== "awaiting_audio" && jobs.data?.state === "idle" && status !== "summarized" && (
+            <div className="clay rise">
+              <Empty icon={<CircleSlash size={30} />} tone="orb-sun" title="Processing isn't running">
+                Nothing is queued for this meeting and nothing failed, so it won't finish on its own. An admin
+                can queue it again from the worker (backfill).
+              </Empty>
+            </div>
+          )}
+
           {status === "awaiting_audio" &&
             (canEdit ? (
               <UploadPanel conversation={c} tracks={trackList} onChange={reloadAll} />
@@ -106,7 +131,7 @@ export function ConversationPage() {
               </div>
             ))}
 
-          {status === "transcribing" && (
+          {status === "transcribing" && running && (
             <div className="clay rise">
               <Empty icon={<Loader2 size={30} className="spin" />} tone="orb-sky" title="Transcribing…">
                 The worker is turning the audio into text. This page updates by itself when it's done; on a
@@ -121,7 +146,8 @@ export function ConversationPage() {
               <SummaryPanel
                 summary={summary.data}
                 segments={segments.data ?? []}
-                pending={status === "summarizing"}
+                pending={status === "summarizing" && running}
+                failed={!summary.data && failed("summarize")}
                 onCite={showSegment}
               />
             </>
@@ -136,7 +162,7 @@ export function ConversationPage() {
                   {segments.data?.length ?? 0} segments · click a line to play it
                 </span>
               </h2>
-              {status === "finding_speakers" && (
+              {status === "finding_speakers" && running && (
                 <p className="faint" style={{ margin: "0 0 12px", fontSize: 13, fontWeight: 700 }}>
                   <Loader2 size={13} className="spin" style={{ verticalAlign: "-2px" }} /> Finding who spoke when.
                   Speaker labels appear here when that's done.
