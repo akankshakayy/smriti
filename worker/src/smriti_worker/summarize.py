@@ -26,7 +26,7 @@ import re
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Protocol
 
 from sqlalchemy import String, exists, func, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -298,28 +298,45 @@ def dedupe(items: Iterable[Item]) -> list[Item]:
 # --- the stage ------------------------------------------------------------------
 
 
+class PromptBuilder(Protocol):
+    """Builds the extraction prompts instead of `extract_prompt` (the context engine,
+    CONTEXT_ENGINE_FOR_SUMMARIES). Without one, prompts are exactly summary.extract@2."""
+
+    prompt_version: str
+
+    def chunks(self, lines: Sequence[Line]) -> list[list[Line]]: ...
+
+    def build(self, chunk: Sequence[Line]) -> tuple[RenderedPrompt, list[ContextItem]]: ...
+
+
 def summarize_lines(
     lines: Sequence[Line],
     gateway: LLMGateway,
     max_chars: int,
     language: str,
     conversation_id: uuid.UUID | None = None,
+    builder: PromptBuilder | None = None,
 ) -> tuple[list[Item], Exchange]:
     """Items for these transcript lines, plus the exchange that produced them."""
     exchange = Exchange()
     if not lines:
         return [], exchange
 
-    chunks = chunk_lines(lines, max_chars)
+    chunks = builder.chunks(lines) if builder else chunk_lines(lines, max_chars)
     parts: list[list[Item]] = []
     for part, chunk in enumerate(chunks, start=1):
+        if builder is None:
+            prompt = extract_prompt(chunk, language)
+            context = [
+                ContextItem("transcript_segment", str(line.segment_id), line.ref) for line in chunk
+            ]
+        else:
+            prompt, context = builder.build(chunk)
         completion = gateway.complete_json(
-            extract_prompt(chunk, language),
+            prompt,
             purpose="summarize.extract",
             conversation_id=conversation_id,
-            context=[
-                ContextItem("transcript_segment", str(line.segment_id), line.ref) for line in chunk
-            ],
+            context=context,
         )
         exchange.calls.append(
             {"step": "extract", "part": part, "snapshot_id": str(completion.snapshot_id)}
@@ -427,9 +444,11 @@ def summarize_conversation(
     gateway: LLMGateway,
     max_chars: int,
     language: str,
+    builder: PromptBuilder | None = None,
 ) -> uuid.UUID | None:
     """Summarize the current transcript version. Returns the summary's id, or None
-    if that version already had one (a retried job is a no-op)."""
+    if that version already had one (a retried job is a no-op). `builder`: the
+    context engine's prompts (CONTEXT_ENGINE_FOR_SUMMARIES); None: summary.extract@2."""
     data = _load_input(sessions, conversation_id)
     if data is None:
         logger.info("conversation %s: current transcript is already summarized", conversation_id)
@@ -438,7 +457,10 @@ def summarize_conversation(
     logger.info(
         "summarizing %s (%d lines) with %s", conversation_id, len(data.lines), gateway.model_name
     )
-    items, exchange = summarize_lines(data.lines, gateway, max_chars, language, conversation_id)
+    items, exchange = summarize_lines(
+        data.lines, gateway, max_chars, language, conversation_id, builder
+    )
+    prompt_version = builder.prompt_version if builder else PROMPT_VERSION
     segment_ids = {line.ref: line.segment_id for line in data.lines}
 
     summary_id = uuid.uuid4()
@@ -448,7 +470,7 @@ def summarize_conversation(
         "conversation_id": str(conversation_id),
         "transcript_id": str(data.transcript_id),
         "model": gateway.model_name,
-        "prompt_version": PROMPT_VERSION,
+        "prompt_version": prompt_version,
         "refs": {ref: str(segment_id) for ref, segment_id in segment_ids.items()},
         "calls": exchange.calls,
         "dropped": exchange.dropped,
@@ -467,7 +489,7 @@ def summarize_conversation(
                     conversation_id=conversation_id,
                     transcript_id=data.transcript_id,
                     model=gateway.model_name,
-                    prompt_version=PROMPT_VERSION,
+                    prompt_version=prompt_version,
                     raw_output_key=output_key,
                 )
             )
@@ -498,7 +520,7 @@ def summarize_conversation(
                     "conversation_id": str(conversation_id),
                     "transcript_id": str(data.transcript_id),
                     "model": gateway.model_name,
-                    "prompt_version": PROMPT_VERSION,
+                    "prompt_version": prompt_version,
                     "item_counts": {
                         kind.value: sum(1 for i in items if i.kind == kind)
                         for kind in KEYS.values()

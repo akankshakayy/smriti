@@ -123,3 +123,45 @@ class PinnedItem(Base):
     pinned_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     note: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SummaryLevel(StrEnum):
+    CHUNK = "chunk"
+    SECTION = "section"
+    MEETING = "meeting"
+
+
+class ContextSummary(Base):
+    """One node of a long meeting's hierarchical summary (chunk -> section ->
+    meeting), cached per transcript version and prompt versions. Immutable: a new
+    transcript version or prompt version gets new rows. Every point lists the
+    transcript segments it rests on."""
+
+    __tablename__ = "context_summaries"
+    __table_args__ = (
+        UniqueConstraint(
+            "transcript_id", "prompt_version", "chunk_tokens", "level", "position",
+            name="uq_context_summaries_node",
+        ),
+    )  # fmt: skip
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    transcript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("transcripts.id", ondelete="CASCADE")
+    )
+    prompt_version: Mapped[str] = mapped_column(String(200))
+    # The chunk size it was built with (CONTEXT_CHUNK_TOKENS).
+    chunk_tokens: Mapped[int]
+    level: Mapped[SummaryLevel] = mapped_column(str_enum(SummaryLevel, "context_summary_level"))
+    position: Mapped[int]
+    # [{"text": ..., "segment_ids": [...]}, ...]
+    points: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
+    # Every segment of the transcript this node summarizes.
+    covers: Mapped[list[str]] = mapped_column(JSONB)
+    snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("llm_snapshots.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

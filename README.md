@@ -130,6 +130,19 @@ The review app lives in `web/` (React + TypeScript + Vite). `make dev` starts it
 
 The dev server proxies `/api` to the backend, so no CORS setup is needed. If your backend isn't on port 8000, copy `web/.env.example` to `web/.env` and set `SMRITI_API_URL`. Fonts and icons are bundled, so the app works fully offline. `make web-test` type-checks and runs its tests; `make web-build` builds it into `web/dist`.
 
+### Context engine
+
+Prompts are built by one context assembler from three layers: global (the glossary and people directory, managed by admins), workspace (a team's pinned notes and meetings) and session (the meeting or question). Only glossary terms and people the meeting actually mentions are included, matched across Devanagari and Roman spellings, and each layer has a token budget (`CONTEXT_*_TOKENS`). Long meetings are condensed once into cached hierarchical summaries that keep citing transcript lines.
+
+Token counts are exact with the model's tokenizer:
+
+```bash
+make llm-tokenizer                                  # Qwen2.5's tokenizer.json (~7 MB, checksummed)
+uv run python -m smriti_backend.cli token-gap       # counters vs real counts stored in llm_snapshots
+```
+
+Summaries do not use the engine yet (`CONTEXT_ENGINE_FOR_SUMMARIES=false`); that waits for the summary golden set.
+
 ### Evaluation
 
 `make eval` scores speech recognition and diarization on the golden set in `eval/golden/asr/`: WER and CER (with Devanagari and Roman spellings of a word treated as the same), seconds of missed speech, diarization error rate and real-time factor. Each run is saved with its timestamp, git commit and ASR settings in `eval/results/asr/`. To add a sample from a recording, `make eval-draft CONVERSATION=<id> SAMPLE=<name>`, then correct the draft by hand. See [`eval/README.md`](eval/README.md).

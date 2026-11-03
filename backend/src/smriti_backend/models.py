@@ -5,6 +5,7 @@ from smriti_backend.agent.models import AgentRun, AgentStep, ToolApproval, ToolS
 from smriti_backend.audit.models import AuditLog
 from smriti_backend.auth.models import RefreshToken, User
 from smriti_backend.context.models import (
+    ContextSummary,
     GlossaryTerm,
     Person,
     PinnedItem,
@@ -24,6 +25,7 @@ __all__ = [
     "AgentStep",
     "AudioTrack",
     "AuditLog",
+    "ContextSummary",
     "Conversation",
     "GlossaryTerm",
     "ConversationAccess",

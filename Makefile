@@ -1,4 +1,4 @@
-.PHONY: up down migrate dev eval eval-draft llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health
+.PHONY: up down migrate dev llm-tokenizer eval eval-draft llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -60,6 +60,11 @@ web-build: web/node_modules
 # Speaker diarization models for the worker (~32 MB, checksummed) into data/models/diarization.
 diarization-models:
 	uv run python scripts/download_diarization_models.py
+
+# The LLM's tokenizer (Qwen2.5, ~7 MB, checksummed) into data/models/tokenizers, so the
+# context engine counts tokens exactly (without it, it uses a conservative estimate).
+llm-tokenizer:
+	uv run python scripts/download_llm_tokenizer.py
 
 # Create an admin user (prompts for username and password): make create-admin
 create-admin: .env

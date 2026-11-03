@@ -1650,6 +1650,7 @@ dependencies = [
     { name = "python-multipart" },
     { name = "rapidfuzz" },
     { name = "sqlalchemy" },
+    { name = "tokenizers" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -1666,6 +1667,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.18" },
     { name = "rapidfuzz", specifier = ">=3.9" },
     { name = "sqlalchemy", specifier = ">=2.0.36" },
+    { name = "tokenizers", specifier = ">=0.20" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32" },
 ]
 
