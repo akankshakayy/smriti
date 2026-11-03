@@ -29,7 +29,10 @@ from typing import Any
 from sqlalchemy.exc import OperationalError
 
 from smriti_backend.jobs import ClaimedJob, JobQueue, JobStatus
+from smriti_backend.jobs.queue import conversation_of
 from smriti_backend.settings import Settings
+from smriti_backend.telemetry import Event, EventType
+from smriti_backend.telemetry.direct import TelemetrySink
 from smriti_worker.stages import Handler, PermanentError
 
 logger = logging.getLogger(__name__)
@@ -191,20 +194,69 @@ def _run_inline(
 # --- the loop ---------------------------------------------------------------------
 
 
+def _error_kind(detail: str) -> str | None:
+    """The exception type from a traceback's last line ("LLMError: ..." -> "LLMError")."""
+    lines = [line for line in detail.strip().splitlines() if line.strip()]
+    if not lines:
+        return None
+    head = lines[-1].split(":", 1)[0].strip()
+    return head.rsplit(".", 1)[-1][:100] if head and " " not in head else None
+
+
+def _record(
+    telemetry: TelemetrySink | None,
+    job: ClaimedJob,
+    outcome: str,
+    started: float,
+    detail: str = "",
+) -> None:
+    """One pipeline_stage_finished event; telemetry never fails a job."""
+    if telemetry is None:
+        return
+    try:
+        telemetry.emit(
+            Event(
+                EventType.PIPELINE_STAGE_FINISHED,
+                None,  # the pipeline, not a user
+                conversation_id=conversation_of(job.payload),
+                resource_type="job",
+                resource_id=str(job.id),
+                properties={
+                    "stage": job.stage,
+                    "outcome": outcome,
+                    "attempt": job.attempts,
+                    "max_attempts": job.max_attempts,
+                    "duration_ms": round((time.monotonic() - started) * 1000),
+                    "error": _error_kind(detail) if detail else None,
+                },
+            )
+        )
+    except Exception:
+        logger.exception("job %s: telemetry failed; ignored", job.id)
+
+
 def run_once(
-    queue: JobQueue, handlers: dict[str, Handler], config: RunnerConfig | None = None
+    queue: JobQueue,
+    handlers: dict[str, Handler],
+    config: RunnerConfig | None = None,
+    telemetry: TelemetrySink | None = None,
 ) -> bool:
-    """Run at most one job. Returns False if there was nothing to do."""
+    """Run at most one job. Returns False if there was nothing to do. With
+    `telemetry`, each finished job is recorded as a pipeline_stage_finished event
+    (outcome: succeeded, retry, failed or lost)."""
     config = config or RunnerConfig()
     job = queue.claim_next()
     if job is None:
         return False
+    started = time.monotonic()
 
     log = f"job {job.id} stage={job.stage} attempt={job.attempts}/{job.max_attempts}"
     handler = handlers.get(job.stage)
     if handler is None:
         logger.error("%s: no handler registered", log)
-        queue.mark_failed(job, f"no handler for stage {job.stage!r}", retryable=False)
+        error = f"no handler for stage {job.stage!r}"
+        queue.mark_failed(job, error, retryable=False)
+        _record(telemetry, job, "failed", started, error)
         return True
 
     logger.info("%s: started", log)
@@ -214,21 +266,32 @@ def run_once(
     if outcome.kind == "ok":
         if queue.mark_succeeded(job):
             logger.info("%s: succeeded", log)
+            _record(telemetry, job, "succeeded", started)
         else:
             logger.warning("%s: finished, but its lease was taken over; result not recorded", log)
+            _record(telemetry, job, "lost", started)
     elif outcome.kind == "lost":
         logger.warning("%s: %s", log, outcome.detail)
+        _record(telemetry, job, "lost", started)
     elif outcome.kind == "permanent":
         logger.error("%s: permanent failure:\n%s", log, outcome.detail)
         queue.mark_failed(job, outcome.detail, retryable=False)
+        _record(telemetry, job, "failed", started, outcome.detail)
     else:  # error, timeout, crashed: worth another attempt
         logger.error("%s: %s:\n%s", log, outcome.kind, outcome.detail)
         status = queue.mark_failed(job, outcome.detail or outcome.kind)
         if status is None:
             logger.warning("%s: lease was taken over; failure not recorded", log)
+            _record(telemetry, job, "lost", started, outcome.detail)
         else:
-            logger.info(
-                "%s: %s", log, "retry scheduled" if status == JobStatus.PENDING else "gave up"
+            retrying = status == JobStatus.PENDING
+            logger.info("%s: %s", log, "retry scheduled" if retrying else "gave up")
+            _record(
+                telemetry,
+                job,
+                "retry" if retrying else "failed",
+                started,
+                outcome.detail or outcome.kind,
             )
     return True
 
@@ -239,6 +302,7 @@ def run_forever(
     poll_interval: float,
     stop: threading.Event,
     config: RunnerConfig | None = None,
+    telemetry: TelemetrySink | None = None,
 ) -> None:
     # Jobs left running by a worker that died are taken back by claim_next once
     # their lease runs out; nothing to do at startup.
@@ -253,7 +317,7 @@ def run_forever(
     )
     while not stop.is_set():
         try:
-            did_work = run_once(queue, handlers, config)
+            did_work = run_once(queue, handlers, config, telemetry)
         except OperationalError as exc:
             logger.error("database unavailable, retrying in %ss: %s", poll_interval, exc.orig)
             did_work = False

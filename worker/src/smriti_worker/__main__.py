@@ -18,6 +18,7 @@ from types import FrameType
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.settings import get_settings
+from smriti_backend.telemetry.direct import DirectTelemetry
 from smriti_worker import diarize, summarize
 from smriti_worker.runner import RunnerConfig, run_forever
 from smriti_worker.stages import HANDLERS
@@ -43,6 +44,7 @@ def _run() -> None:
         settings.worker_poll_interval_seconds,
         stop,
         RunnerConfig.from_settings(settings),
+        DirectTelemetry(get_sessionmaker()),
     )
 
 
