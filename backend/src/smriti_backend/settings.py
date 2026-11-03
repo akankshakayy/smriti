@@ -85,6 +85,14 @@ class Settings(BaseSettings):
     job_max_attempts: int = Field(default=3, ge=1)
     # Delay before retry n is job_retry_backoff_seconds * 2**(n-1).
     job_retry_backoff_seconds: float = Field(default=10.0, ge=0)
+    # A running job's lease: the worker renews it every job_heartbeat_seconds; if it
+    # is not renewed for job_lease_seconds (worker died), the job is claimed again.
+    job_lease_seconds: float = Field(default=120.0, gt=0)
+    job_heartbeat_seconds: float = Field(default=30.0, gt=0)
+    # A job running longer than this is treated as hung: stopped and retried.
+    job_max_runtime_seconds: float = Field(default=6 * 3600.0, gt=0)
+    # Run each job in its own process, so a hung or crashing stage can be stopped.
+    worker_isolate_jobs: bool = True
 
     @field_validator("asr_language", mode="before")
     @classmethod
@@ -95,6 +103,12 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_means_no_key(cls, value: object) -> object:
         return None if value == "" else value
+
+    @model_validator(mode="after")
+    def _heartbeat_inside_lease(self) -> "Settings":
+        if self.job_heartbeat_seconds >= self.job_lease_seconds:
+            raise ValueError("JOB_HEARTBEAT_SECONDS must be shorter than JOB_LEASE_SECONDS")
+        return self
 
     @model_validator(mode="after")
     def _no_placeholder_secrets_in_prod(self) -> "Settings":

@@ -1,7 +1,9 @@
-from datetime import UTC, datetime
+import threading
+import uuid
+from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.jobs import Job, JobStatus, PostgresJobQueue
@@ -75,21 +77,24 @@ def test_skips_jobs_locked_by_another_worker(sessions: sessionmaker[Session]) ->
 def test_mark_succeeded(sessions: sessionmaker[Session]) -> None:
     queue = make_queue(sessions)
     job_id = queue.enqueue("a", {})
-    queue.claim_next()
+    claimed = queue.claim_next()
+    assert claimed is not None
 
-    queue.mark_succeeded(job_id)
+    assert queue.mark_succeeded(claimed) is True
 
     job = load(sessions, job_id)
     assert job.status == JobStatus.SUCCEEDED
     assert job.finished_at is not None
+    assert (job.lease_token, job.lease_expires_at) == (None, None)
 
 
 def test_failure_schedules_retry_with_backoff(sessions: sessionmaker[Session]) -> None:
     queue = make_queue(sessions, backoff=60)
     job_id = queue.enqueue("a", {})
-    queue.claim_next()
+    claimed = queue.claim_next()
+    assert claimed is not None
 
-    status = queue.mark_failed(job_id, "boom")
+    status = queue.mark_failed(claimed, "boom")
 
     job = load(sessions, job_id)
     assert status == JobStatus.PENDING
@@ -101,22 +106,25 @@ def test_failure_schedules_retry_with_backoff(sessions: sessionmaker[Session]) -
 
 def test_retry_is_claimable_again_and_counts_attempts(sessions: sessionmaker[Session]) -> None:
     queue = make_queue(sessions, backoff=0)
-    job_id = queue.enqueue("a", {})
-    queue.claim_next()
-    queue.mark_failed(job_id, "boom")
+    queue.enqueue("a", {})
+    first = queue.claim_next()
+    assert first is not None
+    queue.mark_failed(first, "boom")
 
     claimed = queue.claim_next()
 
     assert claimed is not None
     assert claimed.attempts == 2
+    assert claimed.lease_token != first.lease_token
 
 
 def test_fails_permanently_after_max_attempts(sessions: sessionmaker[Session]) -> None:
     queue = make_queue(sessions)
     job_id = queue.enqueue("a", {}, max_attempts=2)
     for _ in range(2):
-        assert queue.claim_next() is not None
-        status = queue.mark_failed(job_id, "boom")
+        claimed = queue.claim_next()
+        assert claimed is not None
+        status = queue.mark_failed(claimed, "boom")
 
     assert status == JobStatus.FAILED
     job = load(sessions, job_id)
@@ -127,17 +135,98 @@ def test_fails_permanently_after_max_attempts(sessions: sessionmaker[Session]) -
 
 def test_non_retryable_failure_skips_retries(sessions: sessionmaker[Session]) -> None:
     queue = make_queue(sessions)
-    job_id = queue.enqueue("a", {})
-    queue.claim_next()
+    queue.enqueue("a", {})
+    claimed = queue.claim_next()
+    assert claimed is not None
 
-    assert queue.mark_failed(job_id, "bad input", retryable=False) == JobStatus.FAILED
+    assert queue.mark_failed(claimed, "bad input", retryable=False) == JobStatus.FAILED
 
 
-def test_requeue_running(sessions: sessionmaker[Session]) -> None:
+def expire_lease(sessions: sessionmaker[Session], job_id: uuid.UUID) -> None:
+    """As if the lease had run out: no heartbeat came in time."""
+    with sessions.begin() as session:
+        session.execute(
+            update(Job)
+            .where(Job.id == job_id)
+            .values(lease_expires_at=func.now() - timedelta(seconds=1))
+        )
+
+
+def test_a_claim_holds_a_lease_that_heartbeats_extend(sessions: sessionmaker[Session]) -> None:
     queue = make_queue(sessions)
     job_id = queue.enqueue("a", {})
-    queue.claim_next()
+    claimed = queue.claim_next()
+    assert claimed is not None
+    first_expiry = load(sessions, job_id).lease_expires_at
+    assert first_expiry is not None
 
-    assert queue.requeue_running() == 1
-    assert load(sessions, job_id).status == JobStatus.PENDING
-    assert queue.claim_next() is not None
+    assert queue.heartbeat(claimed) is True
+
+    job = load(sessions, job_id)
+    assert job.lease_token == claimed.lease_token
+    assert job.lease_expires_at is not None and job.lease_expires_at >= first_expiry
+
+
+def test_an_expired_lease_is_claimed_again_and_counts_as_an_attempt(
+    sessions: sessionmaker[Session],
+) -> None:
+    queue = make_queue(sessions)
+    job_id = queue.enqueue("a", {"x": 1})
+    dead_worker = queue.claim_next()
+    assert dead_worker is not None
+    assert queue.claim_next() is None  # still leased: nobody else may take it
+
+    expire_lease(sessions, job_id)
+    taken_over = queue.claim_next()
+
+    assert taken_over is not None and taken_over.id == job_id
+    assert (taken_over.attempts, taken_over.payload) == (2, {"x": 1})
+    assert taken_over.lease_token != dead_worker.lease_token
+    assert "lease expired during attempt 1" in (load(sessions, job_id).last_error or "")
+    # The old claim can no longer renew or finish the job: no duplicate results.
+    assert queue.heartbeat(dead_worker) is False
+    assert queue.mark_succeeded(dead_worker) is False
+    assert queue.mark_failed(dead_worker, "late") is None
+    assert load(sessions, job_id).status == JobStatus.RUNNING
+    assert queue.mark_succeeded(taken_over) is True
+    assert load(sessions, job_id).status == JobStatus.SUCCEEDED
+
+
+def test_an_expired_lease_with_no_attempts_left_fails_the_job(
+    sessions: sessionmaker[Session],
+) -> None:
+    queue = make_queue(sessions)
+    job_id = queue.enqueue("a", {}, max_attempts=2)
+    for _ in range(2):
+        assert queue.claim_next() is not None
+        expire_lease(sessions, job_id)
+
+    assert queue.claim_next() is None
+
+    job = load(sessions, job_id)
+    assert job.status == JobStatus.FAILED
+    assert job.attempts == 2
+    assert job.finished_at is not None
+    assert "lease expired during attempt 2" in (job.last_error or "")
+
+
+def test_two_workers_never_take_over_the_same_job(sessions: sessionmaker[Session]) -> None:
+    queue_a, queue_b = make_queue(sessions), make_queue(sessions)
+    job_id = queue_a.enqueue("a", {})
+    assert queue_a.claim_next() is not None
+    expire_lease(sessions, job_id)
+    claims: list[object] = []
+    barrier = threading.Barrier(4)
+
+    def claim(queue: PostgresJobQueue) -> None:
+        barrier.wait()
+        claims.append(queue.claim_next())
+
+    threads = [threading.Thread(target=claim, args=(q,)) for q in (queue_a, queue_b) * 2]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert len([c for c in claims if c is not None]) == 1
+    assert load(sessions, job_id).attempts == 2

@@ -1,19 +1,201 @@
-"""Polling loop: claims one due job at a time from the JobQueue and runs its stage."""
+"""Polling loop: claims one due job at a time from the JobQueue and runs its stage.
+
+A claimed job holds a lease (see smriti_backend.jobs.queue) that this loop
+renews every heartbeat while the stage runs. By default each job runs in its
+own process (`WORKER_ISOLATE_JOBS`), because that is the only way to stop one:
+
+- a job running past `JOB_MAX_RUNTIME_SECONDS` is treated as hung: its process
+  is stopped and the attempt fails (retryable);
+- a job process that dies (crash, out of memory) fails its attempt (retryable);
+- if this worker dies, its job processes exit too and the lease runs out, so
+  the next worker run claims the job again;
+- if the lease is lost anyway (e.g. the database was unreachable for longer
+  than the lease), the job process is stopped and its result is not recorded:
+  the job belongs to whoever claimed it next.
+"""
 
 import logging
+import multiprocessing
+import os
+import signal
 import threading
+import time
 import traceback
+from collections.abc import Callable
+from dataclasses import dataclass
+from multiprocessing.connection import Connection
+from typing import Any
 
 from sqlalchemy.exc import OperationalError
 
-from smriti_backend.jobs import JobQueue, JobStatus
+from smriti_backend.jobs import ClaimedJob, JobQueue, JobStatus
+from smriti_backend.settings import Settings
 from smriti_worker.stages import Handler, PermanentError
 
 logger = logging.getLogger(__name__)
 
+# How often a job process checks that its worker is still alive.
+PARENT_CHECK_SECONDS = 1.0
+# Grace period for a stopped job process before it is killed.
+STOP_GRACE_SECONDS = 5.0
 
-def run_once(queue: JobQueue, handlers: dict[str, Handler]) -> bool:
+
+@dataclass(frozen=True)
+class RunnerConfig:
+    heartbeat_seconds: float = 30.0
+    max_runtime_seconds: float = 6 * 3600.0
+    isolate: bool = True
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "RunnerConfig":
+        return cls(
+            heartbeat_seconds=settings.job_heartbeat_seconds,
+            max_runtime_seconds=settings.job_max_runtime_seconds,
+            isolate=settings.worker_isolate_jobs,
+        )
+
+
+@dataclass(frozen=True)
+class Outcome:
+    # ok | permanent | error | timeout | crashed | lost
+    kind: str
+    detail: str = ""
+
+
+# --- running a job in its own process ---------------------------------------------
+
+
+def _exit_when_orphaned(parent_pid: int) -> None:
+    while True:
+        if os.getppid() != parent_pid:
+            os._exit(70)  # the worker is gone; its lease will run out
+        time.sleep(PARENT_CHECK_SECONDS)
+
+
+def _child_main(
+    handler: Handler, payload: dict[str, Any], conn: Connection, parent_pid: int
+) -> None:
+    # Ctrl+C is for the worker, which lets the current job finish.
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    threading.Thread(target=_exit_when_orphaned, args=(parent_pid,), daemon=True).start()
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    try:
+        handler(payload)
+        conn.send(("ok", ""))
+    except PermanentError:
+        conn.send(("permanent", traceback.format_exc()))
+    except BaseException:
+        conn.send(("error", traceback.format_exc()))
+    finally:
+        conn.close()
+
+
+def _stop(process: multiprocessing.process.BaseProcess) -> None:
+    process.terminate()
+    process.join(STOP_GRACE_SECONDS)
+    if process.is_alive():
+        process.kill()
+        process.join()
+
+
+def _renew(queue: JobQueue, job: ClaimedJob) -> bool:
+    """Heartbeat; a database hiccup is not a lost lease (it may still expire)."""
+    try:
+        return queue.heartbeat(job)
+    except OperationalError as exc:
+        logger.warning("job %s: heartbeat failed, will retry: %s", job.id, exc.orig)
+        return True
+
+
+def _run_isolated(
+    job: ClaimedJob, handler: Handler, queue: JobQueue, config: RunnerConfig
+) -> Outcome:
+    context = multiprocessing.get_context("spawn")
+    receive, send = context.Pipe(duplex=False)
+    process = context.Process(
+        target=_child_main,
+        args=(handler, job.payload, send, os.getpid()),
+        name=f"smriti-job-{job.stage}",
+        daemon=True,
+    )
+    process.start()
+    send.close()
+    started = time.monotonic()
+    deadline = started + config.max_runtime_seconds
+    next_beat = started + config.heartbeat_seconds
+    while True:
+        process.join(max(0.0, min(next_beat, deadline) - time.monotonic()))
+        if not process.is_alive():
+            break
+        now = time.monotonic()
+        if now >= deadline:
+            _stop(process)
+            return Outcome(
+                "timeout", f"timed out after {config.max_runtime_seconds:.0f}s (hung?); stopped"
+            )
+        if now >= next_beat:
+            if not _renew(queue, job):
+                _stop(process)
+                return Outcome("lost", "lease lost; stopped the job process")
+            next_beat = now + config.heartbeat_seconds
+    try:
+        # A process that died closed its end: poll() is true and recv() hits EOF.
+        if receive.poll():
+            kind, detail = receive.recv()
+            return Outcome(kind, detail)
+    except EOFError:
+        pass
+    finally:
+        receive.close()
+    return Outcome("crashed", f"job process exited with code {process.exitcode} without a result")
+
+
+# --- running a job in the worker itself (WORKER_ISOLATE_JOBS=false, tests) ----------
+
+
+def _run_inline(
+    job: ClaimedJob, handler: Handler, queue: JobQueue, config: RunnerConfig
+) -> Outcome:
+    """Renews the lease from a thread. A hang cannot be stopped here: past the
+    maximum runtime the lease is no longer renewed, so another worker run can
+    take the job over (and this one's result will not count)."""
+    done = threading.Event()
+
+    def beat() -> None:
+        deadline = time.monotonic() + config.max_runtime_seconds
+        while not done.wait(config.heartbeat_seconds):
+            if time.monotonic() >= deadline:
+                logger.error(
+                    "job %s: past the maximum runtime; no longer renewing its lease", job.id
+                )
+                return
+            if not _renew(queue, job):
+                return
+
+    beater = threading.Thread(target=beat, name=f"heartbeat-{job.id}", daemon=True)
+    beater.start()
+    try:
+        handler(job.payload)
+        return Outcome("ok")
+    except PermanentError:
+        return Outcome("permanent", traceback.format_exc())
+    except Exception:
+        return Outcome("error", traceback.format_exc())
+    finally:
+        done.set()
+        beater.join()
+
+
+# --- the loop ---------------------------------------------------------------------
+
+
+def run_once(
+    queue: JobQueue, handlers: dict[str, Handler], config: RunnerConfig | None = None
+) -> bool:
     """Run at most one job. Returns False if there was nothing to do."""
+    config = config or RunnerConfig()
     job = queue.claim_next()
     if job is None:
         return False
@@ -22,22 +204,32 @@ def run_once(queue: JobQueue, handlers: dict[str, Handler]) -> bool:
     handler = handlers.get(job.stage)
     if handler is None:
         logger.error("%s: no handler registered", log)
-        queue.mark_failed(job.id, f"no handler for stage {job.stage!r}", retryable=False)
+        queue.mark_failed(job, f"no handler for stage {job.stage!r}", retryable=False)
         return True
 
     logger.info("%s: started", log)
-    try:
-        handler(job.payload)
-    except PermanentError as exc:
-        logger.error("%s: permanent failure: %s", log, exc)
-        queue.mark_failed(job.id, traceback.format_exc(), retryable=False)
-    except Exception:
-        logger.exception("%s: failed", log)
-        status = queue.mark_failed(job.id, traceback.format_exc())
-        logger.info("%s: %s", log, "retry scheduled" if status == JobStatus.PENDING else "gave up")
-    else:
-        queue.mark_succeeded(job.id)
-        logger.info("%s: succeeded", log)
+    run: Callable[..., Outcome] = _run_isolated if config.isolate else _run_inline
+    outcome = run(job, handler, queue, config)
+
+    if outcome.kind == "ok":
+        if queue.mark_succeeded(job):
+            logger.info("%s: succeeded", log)
+        else:
+            logger.warning("%s: finished, but its lease was taken over; result not recorded", log)
+    elif outcome.kind == "lost":
+        logger.warning("%s: %s", log, outcome.detail)
+    elif outcome.kind == "permanent":
+        logger.error("%s: permanent failure:\n%s", log, outcome.detail)
+        queue.mark_failed(job, outcome.detail, retryable=False)
+    else:  # error, timeout, crashed: worth another attempt
+        logger.error("%s: %s:\n%s", log, outcome.kind, outcome.detail)
+        status = queue.mark_failed(job, outcome.detail or outcome.kind)
+        if status is None:
+            logger.warning("%s: lease was taken over; failure not recorded", log)
+        else:
+            logger.info(
+                "%s: %s", log, "retry scheduled" if status == JobStatus.PENDING else "gave up"
+            )
     return True
 
 
@@ -46,16 +238,22 @@ def run_forever(
     handlers: dict[str, Handler],
     poll_interval: float,
     stop: threading.Event,
+    config: RunnerConfig | None = None,
 ) -> None:
-    # v1 runs a single worker, so anything still "running" was interrupted.
-    requeued = queue.requeue_running()
-    if requeued:
-        logger.warning("requeued %d job(s) left running by a previous worker", requeued)
-
-    logger.info("worker started; polling every %ss for stages: %s", poll_interval, sorted(handlers))
+    # Jobs left running by a worker that died are taken back by claim_next once
+    # their lease runs out; nothing to do at startup.
+    config = config or RunnerConfig()
+    logger.info(
+        "worker started; polling every %ss for stages %s (heartbeat %ss, max runtime %ss, %s)",
+        poll_interval,
+        sorted(handlers),
+        config.heartbeat_seconds,
+        config.max_runtime_seconds,
+        "one process per job" if config.isolate else "jobs run in the worker",
+    )
     while not stop.is_set():
         try:
-            did_work = run_once(queue, handlers)
+            did_work = run_once(queue, handlers, config)
         except OperationalError as exc:
             logger.error("database unavailable, retrying in %ss: %s", poll_interval, exc.orig)
             did_work = False
