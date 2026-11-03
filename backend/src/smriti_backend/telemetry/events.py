@@ -1,0 +1,14 @@
+from enum import StrEnum
+
+
+class EventType(StrEnum):
+    TRANSCRIPT_EDITED = "transcript_edited"
+    SUMMARY_ITEM_EDITED = "summary_item_edited"
+    ANSWER_COPIED = "answer_copied"
+    SUMMARY_ACCEPTED = "summary_accepted"
+    QUESTION_ASKED = "question_asked"
+    APPROVAL_DECIDED = "approval_decided"
+
+
+# Events that carry before/after text; their edit distance is computed.
+EDIT_EVENTS = frozenset({EventType.TRANSCRIPT_EDITED, EventType.SUMMARY_ITEM_EDITED})

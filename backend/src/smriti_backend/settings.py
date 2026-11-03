@@ -99,6 +99,11 @@ class Settings(BaseSettings):
     job_max_runtime_seconds: float = Field(default=6 * 3600.0, gt=0)
     # Run each job in its own process, so a hung or crashing stage can be stopped.
     worker_isolate_jobs: bool = True
+    # Telemetry is buffered in memory and written by a background thread.
+    telemetry_flush_seconds: float = Field(default=1.0, gt=0)
+    telemetry_batch_size: int = Field(default=200, ge=1)
+    # Events beyond this while the database is unreachable are dropped, never waited for.
+    telemetry_max_buffer: int = Field(default=10_000, ge=1)
 
     @field_validator("asr_language", mode="before")
     @classmethod

@@ -177,6 +177,9 @@ curl -s http://127.0.0.1:8000/auth/me -H "Authorization: Bearer <access_token>"
 | `POST /conversations/{id}/shares`, `DELETE /conversations/{id}/shares/{user_id}` | owner | share as `viewer` or `editor`, or revoke |
 | `GET /conversations/{id}/status` | viewer+ or admin | each pipeline stage's state (`not_started`, `pending`, `running`, `succeeded`, `failed`), attempts and last error; overall `state` is `running` while anything is queued |
 | `POST /conversations/{id}/stages/{stage}/retry` | editor+ or admin | queue a failed stage again (409 unless its newest job failed) |
+| `POST /telemetry/events` | logged in | record what someone did with the output (`answer_copied`, `summary_accepted`, edits with `before`/`after`, ...); answers 202, written in the background |
+| `GET /admin/events`, `/admin/events/{id}`, `/admin/telemetry/stats` | admin | telemetry events (filter by type, conversation, user) and the writer's counters |
+| `GET /admin/snapshots`, `/admin/snapshots/{id}` | admin | LLM call snapshots: list (filter by purpose, template, conversation, status), then the full prompt and reply |
 
 Roles: `admin` manages users and can view and edit every conversation (but only the owner can share it); `member` sees only conversations they own or that were shared with them. Every read, edit, share, export, deletion and login attempt is written to the `audit_log` table.
 

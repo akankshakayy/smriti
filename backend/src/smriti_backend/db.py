@@ -13,14 +13,14 @@ class Base(DeclarativeBase):
     pass
 
 
-def str_enum(enum: type[StrEnum], name: str) -> Enum:
+def str_enum(enum: type[StrEnum], name: str, length: int = 16) -> Enum:
     """VARCHAR + CHECK constraint storing the enum's values (not names)."""
     return Enum(
         enum,
         name=name,
         native_enum=False,
         create_constraint=True,
-        length=16,
+        length=length,
         values_callable=lambda e: [m.value for m in e],
     )
 
