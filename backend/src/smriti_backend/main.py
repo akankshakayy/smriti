@@ -5,6 +5,7 @@ from fastapi import FastAPI
 
 from smriti_backend.admin.console import router as console_router
 from smriti_backend.admin.router import router as admin_router
+from smriti_backend.agent.router import router as approvals_router
 from smriti_backend.api import health
 from smriti_backend.auth.router import router as auth_router
 from smriti_backend.conversations.router import router as conversations_router
@@ -36,6 +37,7 @@ def create_app() -> FastAPI:
     app.include_router(summaries_router)
     app.include_router(users_router)
     app.include_router(telemetry_router)
+    app.include_router(approvals_router)
     return app
 
 

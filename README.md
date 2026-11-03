@@ -180,6 +180,9 @@ curl -s http://127.0.0.1:8000/auth/me -H "Authorization: Bearer <access_token>"
 | `POST /telemetry/events` | logged in | record what someone did with the output (`answer_copied`, `summary_accepted`, edits with `before`/`after`, ...); answers 202, written in the background |
 | `GET /admin/events`, `/admin/events/{id}`, `/admin/telemetry/stats` | admin | telemetry events (filter by type, conversation, user) and the writer's counters |
 | `GET /admin/snapshots`, `/admin/snapshots/{id}` | admin | LLM call snapshots: list (filter by purpose, template, conversation, status), then the full prompt and reply |
+| `GET /approvals`, `POST /approvals/{id}/decision` | logged in (own) or admin | tool calls an agent wants to make for you: approve, reject, or approve with edited `arguments` |
+| `GET /admin/agent-runs`, `/admin/agent-runs/{id}`, `/admin/approvals` | admin | agent traces (each step with its tool, arguments, result size, duration, error and LLM snapshot) and approvals |
+| `GET /admin/tools`, `PATCH /admin/tools/{name}` | admin | the tool registry (risk level, JSON schema, enabled) and the per-tool kill switch |
 
 Roles: `admin` manages users and can view and edit every conversation (but only the owner can share it); `member` sees only conversations they own or that were shared with them. Every read, edit, share, export, deletion and login attempt is written to the `audit_log` table.
 
