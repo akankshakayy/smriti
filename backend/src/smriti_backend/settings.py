@@ -66,6 +66,12 @@ class Settings(BaseSettings):
     diarization_num_threads: int = Field(default=2, ge=1)
     # Cosine-distance cut for merging voices into one speaker: higher means fewer speakers.
     diarization_cluster_threshold: float = Field(default=0.5, gt=0, lt=2)
+    # Online meetings: drop mic speech that is echo of the system track (speakers, no
+    # headphones) from the diarized version. Threshold: envelope correlation (0-1).
+    echo_removal_enabled: bool = True
+    echo_threshold: float = Field(default=0.8, gt=0, le=1)
+    echo_max_delay_ms: int = Field(default=500, ge=0, le=2000)
+    echo_window_ms: int = Field(default=1000, ge=250, le=5000)
 
     # LLM for summaries and answers: any OpenAI-compatible endpoint on premises
     # (Ollama in dev, vLLM in production). Never a cloud API (CLAUDE.md rule 1).

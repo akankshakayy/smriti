@@ -90,13 +90,19 @@ def queue(sessions: sessionmaker[Session]) -> PostgresJobQueue:
     return PostgresJobQueue(sessions, default_max_attempts=3, retry_backoff_seconds=0)
 
 
-def make_conversation(sessions: sessionmaker[Session], storage: LocalFileStorage) -> uuid.UUID:
+def make_conversation(
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    meeting_type: MeetingType = MeetingType.IN_ROOM,
+) -> uuid.UUID:
+    """In-room by default: every track is diarized the same way (online meetings,
+    where the mic is "Me" and its echo is removed, are tested in test_echo.py)."""
     with sessions.begin() as session:
         owner = create_local_user(session, username=f"u{uuid.uuid4().hex[:8]}", password="x" * 12)
         conversation = Conversation(
             title="Standup",
             owner_id=owner.id,
-            meeting_type=MeetingType.ONLINE,
+            meeting_type=meeting_type,
             recording_completed_at=datetime.now(UTC),
         )
         session.add(conversation)
