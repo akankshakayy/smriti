@@ -1,4 +1,4 @@
-.PHONY: up down migrate dev backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health
+.PHONY: up down migrate dev llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -20,7 +20,18 @@ migrate: .env
 # Everything in one terminal: Postgres, pending migrations, then backend + worker + web
 # with labelled logs. Ctrl+C stops them; Postgres keeps running.
 dev: up migrate web/node_modules
+	@python3 scripts/llm_tunnel.py check
 	uv run python scripts/devrun.py "backend=$(BACKEND_CMD)" "worker=$(WORKER_CMD)" "web=$(WEB_CMD)"
+
+# SSH tunnel: this machine's 127.0.0.1:11434 -> Ollama on the LLM server (LLM_SERVER_* in .env).
+llm-tunnel: .env
+	@python3 scripts/llm_tunnel.py up
+
+llm-tunnel-status: .env
+	@python3 scripts/llm_tunnel.py status
+
+llm-tunnel-down: .env
+	@python3 scripts/llm_tunnel.py down
 
 backend: .env
 	uv run $(BACKEND_CMD)

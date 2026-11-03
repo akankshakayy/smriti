@@ -80,10 +80,47 @@ After a recording is completed the worker transcribes it (`transcribe`), then la
 After speakers are labelled the worker summarizes the meeting (`summarize`) with an on-premises LLM behind an OpenAI-compatible endpoint, set by `LLM_BASE_URL` and `LLM_MODEL` in `.env`. In dev that is [Ollama](https://ollama.com):
 
 ```bash
-ollama pull qwen2.5:7b-instruct   # or qwen2.5:3b-instruct on a laptop with little RAM
+ollama pull qwen2.5:7b   # on the LLM server (see below); qwen2.5:3b-instruct on a small laptop
 ```
 
 The summary lists summary points, decisions, commitments and action items. Every item cites the transcript lines it rests on (click a citation in the web app to jump to the line); an owner or deadline is kept only if the cited lines say it, otherwise it shows as "unknown". Every LLM call goes through one gateway that records an immutable snapshot (exact prompt, template version, model, token counts, latency, output) in the `llm_snapshots` table; prompts are versioned template files in `backend/src/smriti_backend/llm/prompts/`. What was dropped for lack of evidence is kept in storage next to the summary. If the LLM was down or misconfigured, fix it and run `uv run python -m smriti_worker backfill-summarize`.
+
+### The LLM server (Ollama on the rack server)
+
+In dev the model does not run on your laptop: Ollama runs on the rack server, listening **only on the server's `127.0.0.1:11434`** (never `0.0.0.0`, so it is not reachable from the network). Your laptop reaches it through an SSH tunnel, so `LLM_BASE_URL` stays `http://127.0.0.1:11434/v1` and the app does not care that the model is remote.
+
+1. Put the server's SSH login in `.env` (never commit it; `.env` is git-ignored): `LLM_SERVER_HOST`, `LLM_SERVER_PORT`, `LLM_SERVER_USER`. Best is an SSH key: run `ssh-copy-id -p <port> <user>@<host>` once in a normal terminal and leave `LLM_SERVER_PASSWORD` empty. If you must use a password, put it in `LLM_SERVER_PASSWORD`; the tunnel hands it to ssh through `SSH_ASKPASS` (`scripts/llm_askpass.sh`) and never prints it or writes it anywhere else.
+2. Free port 11434 on your laptop. A local Ollama installed as a system service holds it: `sudo systemctl disable --now ollama` (undo with `sudo systemctl enable --now ollama`).
+3. Open the tunnel:
+
+```bash
+make llm-tunnel          # opens it in the background
+make llm-tunnel-status   # is it up, and does Ollama answer through it?
+make llm-tunnel-down     # closes it
+```
+
+`make dev` prints a large warning if the tunnel is not up: either nothing answers on port 11434 (summaries will fail) or a local LLM does (summaries run on your laptop, not the server). The server has no GPU, so one summary call can take minutes: keep `LLM_TIMEOUT_SECONDS` at 600 or more.
+
+**On the server** everything lives in `~/conversational_intelligence`, installed without sudo:
+
+| Path | What |
+|------|------|
+| `ollama/` | Ollama, a pinned release binary (version in `ollama/VERSION`; v0.40.13), checksum-verified |
+| `models/` | the models (`OLLAMA_MODELS`); today `qwen2.5:7b` |
+| `ollama.env` | its settings: `OLLAMA_HOST=127.0.0.1:11434`, `OLLAMA_CONTEXT_LENGTH=16384`, `OLLAMA_KEEP_ALIVE=30m` |
+| `logs/ollama.log` | the server log |
+| `start.sh`, `stop.sh`, `status.sh` | control scripts |
+
+It runs as the systemd **user** service `ollama-ci.service` (`~/.config/systemd/user/`). Linger is enabled for the account, so it keeps running after you log out and starts again when the server reboots. To restart it, or after changing `ollama.env`:
+
+```bash
+ssh -p <port> <user>@<host>
+~/conversational_intelligence/stop.sh && ~/conversational_intelligence/start.sh
+# or: systemctl --user restart ollama-ci.service
+~/conversational_intelligence/status.sh     # service state, address, version, models, last log lines
+```
+
+To upgrade Ollama, download another release's `ollama-linux-amd64.tar.zst` from the official GitHub releases, check it against that release's `sha256sum.txt`, extract it over `ollama/`, update `ollama/VERSION` and restart.
 
 To check that the worker picks up jobs, run `uv run python -m smriti_worker enqueue ping '{"hello": "world"}'` and watch the worker log.
 
