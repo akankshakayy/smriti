@@ -7,10 +7,10 @@ import type { Conversation, MeetingType } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { Empty, ErrorAlert, Loading, Modal, StatusPill } from "../components/ui";
 import { formatDate, greeting } from "../lib/format";
-import { hasText, inProgress, MEETING_LABEL, pipelineStatus, type PipelineStatus } from "../lib/status";
+import { displayStatus, hasText, MEETING_LABEL, pipelineStatus, type PipelineStatus } from "../lib/status";
 import { useAsync, useInterval } from "../lib/useAsync";
 
-// "transcribed": has text to read; "transcribing": the worker is still on it.
+// "transcribed": has text to read; "transcribing": the worker is still on it (its jobs say running).
 type Filter = "all" | MeetingType | "transcribed" | "transcribing";
 
 const FILTERS: { key: Filter; label: string }[] = [
@@ -25,7 +25,7 @@ function matches(c: Conversation, filter: Filter): boolean {
   if (filter === "all") return true;
   if (filter === "online" || filter === "in_room") return c.meeting_type === filter;
   const status = pipelineStatus(c);
-  return filter === "transcribed" ? hasText(status) : inProgress(status);
+  return filter === "transcribed" ? hasText(status) : c.pipeline_state === "running";
 }
 
 export function ConversationsPage() {
@@ -40,13 +40,13 @@ export function ConversationsPage() {
     return {
       total: conversations.length,
       transcribed: conversations.filter((c) => hasText(pipelineStatus(c))).length,
-      transcribing: conversations.filter((c) => inProgress(pipelineStatus(c))).length,
+      transcribing: conversations.filter((c) => c.pipeline_state === "running").length,
       awaiting: by("awaiting_audio"),
     };
   }, [conversations]);
   const shown = conversations.filter((c) => matches(c, filter));
 
-  // Keep in-progress cards live.
+  // Keep in-progress cards live; failed or finished ones don't change on their own.
   useInterval(() => void reload(), 8000, counts.transcribing > 0);
 
   return (
@@ -136,7 +136,7 @@ function MeetingCard({ conversation: c, index, mine }: { conversation: Conversat
           {online ? <MonitorSpeaker size={22} /> : <Users size={22} />}
         </div>
         <div className="spacer" />
-        <StatusPill status={pipelineStatus(c)} />
+        <StatusPill status={displayStatus(pipelineStatus(c), c.pipeline_state)} />
       </div>
       <div className="meeting-card-title">{c.title}</div>
       <div className="meeting-card-foot">

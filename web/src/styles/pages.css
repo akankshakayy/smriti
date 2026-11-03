@@ -342,8 +342,35 @@
     inset -3px -3px 6px rgba(0, 0, 0, 0.15);
 }
 
-.step.current {
+.step.current,
+.step.failed {
   color: var(--text);
+}
+
+.step.failed .step-dot {
+  color: #fff;
+  background: linear-gradient(145deg, #ff9aa8, #d8405a);
+  box-shadow:
+    4px 6px 12px rgba(216, 64, 90, 0.3),
+    inset 2px 2px 5px rgba(255, 255, 255, 0.45),
+    inset -3px -3px 6px rgba(0, 0, 0, 0.15);
+}
+
+.stage-problem {
+  display: grid;
+  gap: 10px;
+}
+
+.stage-error {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  box-shadow: var(--clay-sunken);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .step.current .step-dot {

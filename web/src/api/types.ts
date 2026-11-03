@@ -39,6 +39,8 @@ export interface Conversation {
   has_speakers: boolean;
   /** The current transcript version has a summary. */
   has_summary: boolean;
+  /** From its jobs; "running" means the worker is still on it. */
+  pipeline_state: PipelineState;
   /** The signed-in user's access; only on GET /conversations/{id}. */
   my_access?: AccessLevel | null;
 }
@@ -105,4 +107,28 @@ export interface Summary {
   prompt_version: string;
   created_at: string;
   items: SummaryItem[];
+}
+
+export type StageName = "transcribe" | "diarize" | "summarize";
+export type StageState = "not_started" | "pending" | "running" | "succeeded" | "failed";
+/** running: the worker is on it (poll); anything else: nothing moves on its own. */
+export type PipelineState = "awaiting_audio" | "running" | "failed" | "succeeded" | "idle";
+
+export interface StageStatus {
+  stage: StageName;
+  state: StageState;
+  job_id: string | null;
+  attempts: number;
+  max_attempts: number | null;
+  /** Exception type and message of the last attempt, when it failed or is being retried. */
+  error: string | null;
+  next_attempt_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface ConversationStatus {
+  conversation_id: string;
+  state: PipelineState;
+  stages: StageStatus[];
 }

@@ -4,10 +4,12 @@ import type {
   CompleteResult,
   Conversation,
   DirectoryUser,
+  ConversationStatus,
   MeetingType,
   Role,
   Segment,
   Share,
+  StageName,
   Summary,
   TokenResponse,
   Track,
@@ -54,6 +56,13 @@ export async function trackAudioUrl(id: string, source: TrackSource): Promise<st
   const response = await rawRequest(`/conversations/${id}/tracks/${source}/audio`);
   return URL.createObjectURL(await response.blob());
 }
+
+/** Each pipeline stage's state, attempts and last error. */
+export const getStatus = (id: string) => request<ConversationStatus>(`/conversations/${id}/status`);
+
+/** Queue a failed stage again (editors); returns the new status. */
+export const retryStage = (id: string, stage: StageName) =>
+  request<ConversationStatus>(`/conversations/${id}/stages/${stage}/retry`, { method: "POST" });
 
 export const completeRecording = (id: string) =>
   request<CompleteResult>(`/conversations/${id}/recording/complete`, { method: "POST" });

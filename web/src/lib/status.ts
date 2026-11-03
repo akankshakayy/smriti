@@ -1,11 +1,20 @@
-import type { Conversation, MeetingType, TrackSource } from "../api/types";
+import type {
+  Conversation,
+  ConversationStatus,
+  MeetingType,
+  PipelineState,
+  StageName,
+  StageStatus,
+  TrackSource,
+} from "../api/types";
 
 export type PipelineStatus =
   | "awaiting_audio"
   | "transcribing"
   | "finding_speakers"
   | "summarizing"
-  | "summarized";
+  | "summarized"
+  | "failed";
 
 /** Where a conversation is in the pipeline, from what the API reports. */
 export function pipelineStatus(
@@ -17,7 +26,33 @@ export function pipelineStatus(
   return "awaiting_audio";
 }
 
-/** The worker is still on it: worth polling. */
+/** The pill to show: a failed pipeline wins over how far it got. */
+export function displayStatus(status: PipelineStatus, state: PipelineState | undefined): PipelineStatus {
+  return state === "failed" ? "failed" : status;
+}
+
+/** Poll only while the worker has a stage waiting or running. A failed, finished
+ *  or stalled pipeline does not move on its own, so the page stops asking. */
+export function shouldPoll(jobs: ConversationStatus | undefined): boolean {
+  return jobs?.state === "running";
+}
+
+export function stageOf(jobs: ConversationStatus | undefined, stage: StageName): StageStatus | undefined {
+  return jobs?.stages.find((s) => s.stage === stage);
+}
+
+/** Stages whose newest job failed, or that are waiting to retry after an error. */
+export function troubledStages(jobs: ConversationStatus | undefined): StageStatus[] {
+  return (jobs?.stages ?? []).filter((s) => s.state === "failed" || (s.state === "pending" && s.error));
+}
+
+export const STAGE_LABEL: Record<StageName, string> = {
+  transcribe: "Transcription",
+  diarize: "Speaker labelling",
+  summarize: "Summary",
+};
+
+/** The worker is still on it (from what the conversation already has). */
 export function inProgress(status: PipelineStatus): boolean {
   return status === "transcribing" || status === "finding_speakers" || status === "summarizing";
 }
@@ -33,6 +68,7 @@ export const STATUS_LABEL: Record<PipelineStatus, string> = {
   finding_speakers: "Finding speakers",
   summarizing: "Summarizing",
   summarized: "Summarized",
+  failed: "Failed",
 };
 
 export const STATUS_TONE: Record<PipelineStatus, string> = {
@@ -41,6 +77,7 @@ export const STATUS_TONE: Record<PipelineStatus, string> = {
   finding_speakers: "pill-violet",
   summarizing: "pill-coral",
   summarized: "pill-mint",
+  failed: "pill-danger",
 };
 
 export const MEETING_LABEL: Record<MeetingType, string> = {

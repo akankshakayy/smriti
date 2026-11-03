@@ -11,6 +11,8 @@ interface Props {
   segments: Segment[];
   /** The worker hasn't written it yet. */
   pending: boolean;
+  /** Writing it failed (the error and a Retry button are shown above). */
+  failed?: boolean;
   onCite: (segmentId: string) => void;
 }
 
@@ -22,14 +24,18 @@ const SECTIONS: { kind: SummaryItemKind; title: string; icon: ReactNode; none: s
 
 /** What the meeting covered, decided and promised. Every item links to the transcript
  *  lines it rests on; an owner or deadline the transcript doesn't state shows as "unknown". */
-export function SummaryPanel({ summary, segments, pending, onCite }: Props) {
+export function SummaryPanel({ summary, segments, pending, failed = false, onCite }: Props) {
   if (!summary) {
     return (
       <section className="clay card rise">
         <h2 className="card-title">
           <Sparkles size={20} /> Summary
         </h2>
-        {pending ? (
+        {failed ? (
+          <p className="faint" style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>
+            No summary: writing it failed. The error is shown above.
+          </p>
+        ) : pending ? (
           <p className="faint" style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>
             <Loader2 size={13} className="spin" style={{ verticalAlign: "-2px" }} /> Writing the summary, decisions and
             action items. They appear here when that's done.
