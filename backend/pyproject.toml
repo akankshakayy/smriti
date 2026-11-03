@@ -15,6 +15,7 @@ dependencies = [
     "python-multipart>=0.0.18",
     "rapidfuzz>=3.9",
     "sqlalchemy>=2.0.36",
+    "tokenizers>=0.20",
     "uvicorn[standard]>=0.32",
 ]
 

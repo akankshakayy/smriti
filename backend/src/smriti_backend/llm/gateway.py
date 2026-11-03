@@ -30,6 +30,20 @@ class ContextItem:
     id: str  # its id in Smriti, e.g. a segment UUID
     ref: str | None = None  # how the prompt refers to it, e.g. "S12"
     score: float | None = None  # retrieval score, when it was retrieved
+    # Set by the context assembler (its manifest): the layer (global, workspace,
+    # session), the block's tokens in the prompt, and the segments it rests on.
+    layer: str | None = None
+    tokens: int | None = None
+    cites: tuple[str, ...] | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        """For the snapshot. The manifest fields only when set, so callers that do
+        not use the assembler store exactly what they did before."""
+        data = asdict(self)
+        for extra in ("layer", "tokens", "cites"):
+            if data[extra] is None:
+                del data[extra]
+        return data
 
 
 @dataclass(frozen=True)
@@ -82,7 +96,7 @@ class LLMGateway:
             endpoint=self._client.endpoint,
             params=dict(self._client.params),
             messages=[dict(m) for m in prompt.messages],
-            context=[asdict(item) for item in context],
+            context=[item.to_dict() for item in context],
         )
         started = time.monotonic()
         try:

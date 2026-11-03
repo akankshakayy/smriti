@@ -84,6 +84,19 @@ class Settings(BaseSettings):
     # Transcript text sent to the LLM per call; longer meetings are summarized in
     # parts, then merged. Keep it well inside the model's context window.
     summary_chunk_chars: int = Field(default=12000, ge=1000)
+    # The LLM's tokenizer (Hugging Face tokenizer.json, `make llm-tokenizer`): exact token
+    # counts for context budgets. Missing: a conservative estimate.
+    llm_tokenizer_path: Path | None = Path("data/models/tokenizers/qwen2.5/tokenizer.json")
+    # Context engine: token budget per layer (CLAUDE.md, "Context engineering").
+    context_global_tokens: int = Field(default=600, ge=0)
+    context_workspace_tokens: int = Field(default=1000, ge=0)
+    context_session_tokens: int = Field(default=10000, ge=100)
+    # Hierarchical summaries of long meetings: transcript tokens per chunk, chunks per section.
+    context_chunk_tokens: int = Field(default=1500, ge=100)
+    context_section_chunks: int = Field(default=4, ge=2)
+    # Build summarization prompts through the context assembler (summary.extract@3).
+    # Off until the summary golden set can show it does not make summaries worse.
+    context_engine_for_summaries: bool = False
     # Language the summary is written in (quotes stay as spoken).
     summary_language: str = "English"
 

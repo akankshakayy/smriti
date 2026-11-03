@@ -19,6 +19,7 @@ from smriti_worker.diarization import DiarizationModelMissingError, get_diarizer
 from smriti_worker.diarize import DiarizationInputError, diarize_conversation
 from smriti_worker.echo import EchoConfig
 from smriti_worker.summarize import SummaryInputError, summarize_conversation
+from smriti_worker.summary_context import ContextPromptBuilder
 from smriti_worker.transcribe import TranscriptionInputError, transcribe_conversation
 
 logger = logging.getLogger(__name__)
@@ -87,14 +88,23 @@ def diarize(payload: dict[str, Any]) -> None:
 def summarize(payload: dict[str, Any]) -> None:
     """Summary, decisions, commitments and action items, each citing segments."""
     settings = get_settings()
+    conversation_id = _conversation_id(payload)
+    sessions = get_sessionmaker()
+    # Off by default: summary.extract@2 exactly, until the summary golden set says otherwise.
+    builder = (
+        ContextPromptBuilder.from_settings(sessions, conversation_id, settings)
+        if settings.context_engine_for_summaries
+        else None
+    )
     try:
         summarize_conversation(
-            _conversation_id(payload),
-            get_sessionmaker(),
+            conversation_id,
+            sessions,
             get_storage(),
             get_gateway(),
             settings.summary_chunk_chars,
             settings.summary_language,
+            builder,
         )
     except (SummaryInputError, LLMConfigError, PromptError) as exc:
         # An unknown model is a setup problem: fix LLM_* and run
