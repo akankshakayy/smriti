@@ -17,6 +17,7 @@ from smriti_backend.storage import get_storage
 from smriti_worker.asr import UnreadableAudioError, get_transcriber
 from smriti_worker.diarization import DiarizationModelMissingError, get_diarizer
 from smriti_worker.diarize import DiarizationInputError, diarize_conversation
+from smriti_worker.echo import EchoConfig
 from smriti_worker.summarize import SummaryInputError, summarize_conversation
 from smriti_worker.transcribe import TranscriptionInputError, transcribe_conversation
 
@@ -75,6 +76,7 @@ def diarize(payload: dict[str, Any]) -> None:
             get_storage(),
             get_diarizer(),
             get_job_queue(),
+            EchoConfig.from_settings(get_settings()),
         )
     except (DiarizationInputError, DiarizationModelMissingError, UnreadableAudioError) as exc:
         # A missing model is a setup problem: fail now with the fix in the error,

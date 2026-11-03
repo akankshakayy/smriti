@@ -7,8 +7,16 @@ timings ASR kept; every new segment points back to its raw segment, so a
 citation can always be traced to the original text.
 
 Labels are "Speaker 1", "Speaker 2", ... numbered by first appearance across the
-conversation. Tracks are diarized separately, so a voice heard on both the mic and
-the system track gets two labels; no label is ever turned into a name (rule 3).
+conversation. Tracks are diarized separately; no label is ever turned into a name
+(rule 3).
+
+Online meetings: the mic track is the person recording, labelled "Me" (it is not
+diarized). Without headphones the mic also picks up the remote side from the
+speakers, which would put each remote line in the transcript twice; mic speech
+that is echo of the system track (`smriti_worker.echo`) is left out of the
+diarized version and listed, with its score, in the stored diarization record.
+The raw version keeps all of it. In-room meetings have only the mic, which is
+diarized as before.
 """
 
 import json
@@ -26,6 +34,7 @@ from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.conversations.models import (
     Conversation,
+    MeetingType,
     TrackSource,
     Transcript,
     TranscriptKind,
@@ -35,6 +44,15 @@ from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.storage import Storage
 from smriti_worker.diarization import Diarizer, SpeakerTurn
+from smriti_worker.echo import (
+    FRAME_MS,
+    EchoAnalysis,
+    EchoConfig,
+    EchoRegion,
+    decode,
+    envelope,
+    find_echo,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +64,11 @@ MIN_SPLIT_MS = 500
 
 # (track, speaker number within that track)
 TrackSpeaker = tuple[TrackSource, int]
+
+# Online meetings: the mic track's own speaker, and its echo of the system track.
+MIC_LABEL = "Me"
+ME = 0
+ECHO = -1
 
 
 class DiarizationInputError(Exception):
@@ -173,8 +196,23 @@ class _Track:
 @dataclass(frozen=True)
 class _Input:
     raw_transcript_id: uuid.UUID
+    meeting_type: MeetingType
     segments: list[RawSegment]
     tracks: list[_Track]
+
+
+def mic_turns(duration_ms: int, echo: Sequence[EchoRegion]) -> list[SpeakerTurn]:
+    """The mic track of an online meeting as turns: echo regions and "Me" between them."""
+    turns: list[SpeakerTurn] = []
+    at = 0
+    for region in sorted(echo, key=lambda r: r.start_ms):
+        if region.start_ms > at:
+            turns.append(SpeakerTurn(at, region.start_ms, ME))
+        turns.append(SpeakerTurn(region.start_ms, region.end_ms, ECHO))
+        at = max(at, region.end_ms)
+    if duration_ms > at:
+        turns.append(SpeakerTurn(at, duration_ms, ME))
+    return turns
 
 
 def _diarized_exists(session: Session, raw_transcript_id: uuid.UUID) -> bool:
@@ -244,7 +282,8 @@ def _load_input(
 ) -> _Input | None:
     """What to diarize (the newest raw version), or None if it is already diarized."""
     with sessions() as session:
-        if session.get(Conversation, conversation_id) is None:
+        conversation = session.get(Conversation, conversation_id)
+        if conversation is None:
             raise DiarizationInputError(f"conversation {conversation_id} not found")
         raw = session.scalars(
             select(Transcript).where(
@@ -268,9 +307,27 @@ def _load_input(
             raw_output = json.load(f)
         return _Input(
             raw_transcript_id=raw.id,
+            meeting_type=conversation.meeting_type,
             segments=_attach_words(db_segments, raw_output),
             tracks=[_Track(t.source, t.storage_key) for t in tracks],
         )
+
+
+def _find_echo(
+    data: _Input, storage: Storage, config: EchoConfig
+) -> tuple[EchoAnalysis | None, int]:
+    """Echo of the system track on the mic track, and the mic track's length."""
+    by_source = {t.source: t for t in data.tracks}
+    mic_end = max((s.end_ms for s in data.segments if s.source == TrackSource.MIC), default=0)
+    system = by_source.get(TrackSource.SYSTEM)
+    if not config.enabled or system is None or TrackSource.MIC not in by_source:
+        return None, mic_end
+    with storage.open(by_source[TrackSource.MIC].storage_key) as audio:
+        mic_env = envelope(decode(audio))
+    with storage.open(system.storage_key) as audio:
+        system_env = envelope(decode(audio))
+    analysis = find_echo(mic_env, system_env, config)
+    return analysis, max(mic_end, len(mic_env) * FRAME_MS)
 
 
 def diarize_conversation(
@@ -279,32 +336,57 @@ def diarize_conversation(
     storage: Storage,
     diarizer: Diarizer,
     queue: JobQueue,
+    echo_config: EchoConfig | None = None,
 ) -> uuid.UUID | None:
     """Create the diarized transcript version and enqueue `summarize` in the same
     transaction. Returns its id, or None if it already existed (a retried job is a
     no-op)."""
+    echo_config = echo_config or EchoConfig()
     data = _load_input(sessions, storage, conversation_id)
     if data is None:
         logger.info("conversation %s is already diarized", conversation_id)
         return None
 
     # Only tracks with speech need diarizing; no transaction is held meanwhile.
+    online = data.meeting_type == MeetingType.ONLINE
     sources_with_speech = {s.source for s in data.segments}
     turns: dict[TrackSource, list[SpeakerTurn]] = {}
     for track in data.tracks:
         if track.source not in sources_with_speech:
             continue
+        if online and track.source == TrackSource.MIC:
+            continue  # the person recording: "Me", see below
         logger.info("diarizing %s track of %s", track.source.value, conversation_id)
         with storage.open(track.storage_key) as audio:
             turns[track.source] = diarizer.diarize(audio)
+
+    analysis: EchoAnalysis | None = None
+    if online and TrackSource.MIC in sources_with_speech:
+        analysis, duration_ms = _find_echo(data, storage, echo_config)
+        turns[TrackSource.MIC] = mic_turns(duration_ms, analysis.regions if analysis else [])
 
     pieces = [
         piece
         for segment in data.segments
         for piece in split_by_speaker(segment, turns.get(segment.source, []))
     ]
+    removed = [p for p in pieces if p.source == TrackSource.MIC and p.speaker == ECHO]
+    pieces = [p for p in pieces if not (p.source == TrackSource.MIC and p.speaker == ECHO)]
     pieces.sort(key=lambda p: (p.start_ms, p.source.value))
-    labels = speaker_labels(pieces)
+    if online:
+        labels = speaker_labels([p for p in pieces if p.source != TrackSource.MIC])
+        labels[(TrackSource.MIC, ME)] = MIC_LABEL
+    else:
+        labels = speaker_labels(pieces)
+    removed_ms = sum(p.end_ms - p.start_ms for p in removed)
+    if online:
+        logger.info(
+            "conversation %s: removed %.1f s of mic echo (%d piece(s); echo delay %s ms)",
+            conversation_id,
+            removed_ms / 1000,
+            len(removed),
+            analysis.delay_ms if analysis else "n/a",
+        )
 
     transcript_id = uuid.uuid4()
     output_key = f"conversations/{conversation_id}/transcripts/{transcript_id}/diarization.json"
@@ -317,12 +399,35 @@ def diarize_conversation(
             {
                 "source": source.value,
                 "turns": [
-                    {**turn.to_dict(), "label": labels.get((source, turn.speaker))}
+                    {
+                        **turn.to_dict(),
+                        "label": "echo"
+                        if source == TrackSource.MIC and turn.speaker == ECHO
+                        else labels.get((source, turn.speaker)),
+                    }
                     for turn in source_turns
                 ],
             }
             for source, source_turns in turns.items()
         ],
+        "echo": None
+        if not online
+        else {
+            "enabled": echo_config.enabled,
+            "threshold": echo_config.threshold,
+            "delay_ms": analysis.delay_ms if analysis else None,
+            "regions": [r.to_dict() for r in analysis.regions] if analysis else [],
+            "removed_ms": removed_ms,
+            "removed": [
+                {
+                    "source_segment_id": str(p.source_segment_id),
+                    "start_ms": p.start_ms,
+                    "end_ms": p.end_ms,
+                    "text": p.text,
+                }
+                for p in removed
+            ],
+        },
     }
     storage.save(output_key, json.dumps(output, ensure_ascii=False).encode())
 
@@ -372,6 +477,7 @@ def diarize_conversation(
                     "model": diarizer.model_name,
                     "segment_count": len(pieces),
                     "speaker_count": len(labels),
+                    "echo_removed_ms": removed_ms if online else None,
                 },
             )
             queue.enqueue("summarize", {"conversation_id": str(conversation_id)}, session=session)

@@ -73,7 +73,7 @@ The worker runs two local models. faster-whisper (speech recognition) downloads 
 make diarization-models
 ```
 
-After a recording is completed the worker transcribes it (`transcribe`), then labels speakers (`diarize`): a new transcript version where lines carry anonymous labels such as "Speaker 1". To diarize meetings transcribed before that stage existed, or after installing the models late, run `uv run python -m smriti_worker backfill-diarize`.
+After a recording is completed the worker transcribes it (`transcribe`), then labels speakers (`diarize`): a new transcript version where lines carry anonymous labels such as "Speaker 1". In an online meeting the mic is the person recording, labelled "Me"; when the mic picked up the remote side from the speakers (no headphones), that echo is left out of the labelled version so each remote line appears once (`ECHO_*` in `.env`; the raw transcript keeps everything). To diarize meetings transcribed before that stage existed, or after installing the models late, run `uv run python -m smriti_worker backfill-diarize`.
 
 ### Summaries (LLM)
 
