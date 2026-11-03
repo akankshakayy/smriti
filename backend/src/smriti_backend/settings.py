@@ -64,8 +64,8 @@ class Settings(BaseSettings):
 
     # LLM for summaries and answers: any OpenAI-compatible endpoint on premises
     # (Ollama in dev, vLLM in production). Never a cloud API (CLAUDE.md rule 1).
-    llm_base_url: str = "http://localhost:11434/v1"
-    llm_model: str = "qwen2.5:7b-instruct"
+    llm_base_url: str = "http://127.0.0.1:11434/v1"
+    llm_model: str = "qwen2.5:7b"
     # Only if the endpoint wants one (vLLM --api-key); Ollama ignores it.
     llm_api_key: SecretStr | None = None
     llm_timeout_seconds: float = Field(default=600.0, gt=0)
