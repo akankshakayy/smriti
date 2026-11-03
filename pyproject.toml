@@ -3,7 +3,7 @@ name = "smriti"
 version = "0.1.0"
 description = "Smriti monorepo: conversation intelligence and organizational memory (workspace root)"
 requires-python = ">=3.11"
-dependencies = ["smriti-backend", "smriti-worker"]
+dependencies = ["smriti-backend", "smriti-worker", "smriti-eval"]
 
 [dependency-groups]
 dev = [
@@ -16,16 +16,17 @@ dev = [
 package = false
 
 [tool.uv.workspace]
-members = ["backend", "worker"]
+members = ["backend", "worker", "eval"]
 
 [tool.uv.sources]
 smriti-backend = { workspace = true }
 smriti-worker = { workspace = true }
+smriti-eval = { workspace = true }
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-src = ["backend/src", "worker/src", "scripts"]
+src = ["backend/src", "worker/src", "eval/src", "scripts"]
 
 [tool.ruff.lint]
 select = [
@@ -43,7 +44,7 @@ select = [
 "backend/migrations/**" = ["ANN"]
 
 [tool.pytest.ini_options]
-testpaths = ["backend/tests", "worker/tests", "scripts/tests"]
+testpaths = ["backend/tests", "worker/tests", "eval/tests", "scripts/tests"]
 pythonpath = ["scripts"]
 addopts = "-ra --strict-markers --import-mode=importlib"
 markers = [

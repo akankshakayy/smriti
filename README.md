@@ -130,6 +130,10 @@ The review app lives in `web/` (React + TypeScript + Vite). `make dev` starts it
 
 The dev server proxies `/api` to the backend, so no CORS setup is needed. If your backend isn't on port 8000, copy `web/.env.example` to `web/.env` and set `SMRITI_API_URL`. Fonts and icons are bundled, so the app works fully offline. `make web-test` type-checks and runs its tests; `make web-build` builds it into `web/dist`.
 
+### Evaluation
+
+`make eval` scores speech recognition and diarization on the golden set in `eval/golden/asr/`: WER and CER (with Devanagari and Roman spellings of a word treated as the same), seconds of missed speech, diarization error rate and real-time factor. Each run is saved with its timestamp, git commit and ASR settings in `eval/results/asr/`. To add a sample from a recording, `make eval-draft CONVERSATION=<id> SAMPLE=<name>`, then correct the draft by hand. See [`eval/README.md`](eval/README.md).
+
 Desktop recorder: _to be filled in as it is built._
 
 ### What runs where
