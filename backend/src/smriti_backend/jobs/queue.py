@@ -2,6 +2,14 @@
 
 The worker and API use JobQueue only, so the backing store can be swapped later
 (e.g. for a dedicated broker) without touching callers.
+
+Leases: claiming a job gives it a lease (a fresh token and an expiry, on the
+database clock). The worker renews it with `heartbeat` while the stage runs. A
+lease that runs out means the worker died or stopped renewing (a hang it gave
+up on): the next `claim_next` takes the job back, counting the lost run as an
+attempt, and fails it once `max_attempts` are used up. Only the current lease
+holder can finish a job, so a worker that lost its lease cannot record a
+result over the one that took over.
 """
 
 import uuid
@@ -9,7 +17,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.jobs.models import Job
@@ -34,6 +42,8 @@ class ClaimedJob:
     payload: dict[str, Any]
     attempts: int
     max_attempts: int
+    # Identifies this claim; heartbeats and results must present it.
+    lease_token: uuid.UUID
 
 
 class JobQueue(Protocol):
@@ -51,17 +61,23 @@ class JobQueue(Protocol):
         ...
 
     def claim_next(self) -> ClaimedJob | None:
-        """Atomically move the oldest due pending job to running and return it."""
+        """Take back jobs whose lease expired, then atomically move the oldest due
+        pending job to running under a new lease and return it."""
         ...
 
-    def mark_succeeded(self, job_id: uuid.UUID) -> None: ...
-
-    def mark_failed(self, job_id: uuid.UUID, error: str, *, retryable: bool = True) -> JobStatus:
-        """Record a failure. Returns PENDING if a retry was scheduled, else FAILED."""
+    def heartbeat(self, job: ClaimedJob) -> bool:
+        """Renew the lease. False if this claim no longer holds the job."""
         ...
 
-    def requeue_running(self) -> int:
-        """Return jobs left running by a dead worker to pending. Returns how many."""
+    def mark_succeeded(self, job: ClaimedJob) -> bool:
+        """Record success. False (and nothing changed) if the lease was lost."""
+        ...
+
+    def mark_failed(
+        self, job: ClaimedJob, error: str, *, retryable: bool = True
+    ) -> JobStatus | None:
+        """Record a failure. Returns PENDING if a retry was scheduled, FAILED if not,
+        or None (nothing changed) if the lease was lost."""
         ...
 
 
@@ -72,10 +88,12 @@ class PostgresJobQueue:
         *,
         default_max_attempts: int,
         retry_backoff_seconds: float,
+        lease_seconds: float = 120.0,
     ) -> None:
         self._sessions = sessions
         self._default_max_attempts = default_max_attempts
         self._retry_backoff_seconds = retry_backoff_seconds
+        self._lease = timedelta(seconds=lease_seconds)
 
     def enqueue(
         self,
@@ -100,6 +118,8 @@ class PostgresJobQueue:
         return job.id
 
     def claim_next(self) -> ClaimedJob | None:
+        with self._sessions.begin() as session:
+            self._take_back_expired(session)
         stmt = (
             select(Job)
             .where(Job.status == JobStatus.PENDING, Job.run_after <= func.now())
@@ -114,41 +134,86 @@ class PostgresJobQueue:
             job.transition(JobStatus.RUNNING)
             job.attempts += 1
             job.started_at = datetime.now(UTC)
-            return ClaimedJob(job.id, job.stage, dict(job.payload), job.attempts, job.max_attempts)
+            job.finished_at = None
+            token = job.lease_token = uuid.uuid4()
+            job.lease_expires_at = func.now() + self._lease
+            return ClaimedJob(
+                job.id, job.stage, dict(job.payload), job.attempts, job.max_attempts, token
+            )
 
-    def mark_succeeded(self, job_id: uuid.UUID) -> None:
-        with self._sessions.begin() as session:
-            job = self._get_for_update(session, job_id)
-            job.transition(JobStatus.SUCCEEDED)
-            job.finished_at = datetime.now(UTC)
-            job.last_error = None
-
-    def mark_failed(self, job_id: uuid.UUID, error: str, *, retryable: bool = True) -> JobStatus:
-        with self._sessions.begin() as session:
-            job = self._get_for_update(session, job_id)
-            job.last_error = error[:MAX_ERROR_LENGTH]
-            if retryable and job.attempts < job.max_attempts:
+    def _take_back_expired(self, session: Session) -> None:
+        """Running jobs whose lease ran out: retry them, or fail them if they have no
+        attempts left. Rows another worker is handling right now are skipped."""
+        expired = session.scalars(
+            select(Job)
+            .where(
+                Job.status == JobStatus.RUNNING,
+                or_(Job.lease_expires_at.is_(None), Job.lease_expires_at < func.now()),
+            )
+            .with_for_update(skip_locked=True)
+        ).all()
+        for job in expired:
+            job.last_error = (
+                f"lease expired during attempt {job.attempts}: the worker stopped renewing it "
+                "(it died, or the job hung and was given up on)"
+            )
+            job.lease_token = None
+            job.lease_expires_at = None
+            if job.attempts < job.max_attempts:
                 job.transition(JobStatus.PENDING)
-                delay = self._retry_backoff_seconds * 2 ** (job.attempts - 1)
-                job.run_after = datetime.now(UTC) + timedelta(seconds=delay)
+                job.run_after = func.now()
             else:
                 job.transition(JobStatus.FAILED)
                 job.finished_at = datetime.now(UTC)
-            return job.status
 
-    def requeue_running(self) -> int:
-        # Bulk update bypasses Job.transition; running -> pending is an allowed transition.
+    def heartbeat(self, job: ClaimedJob) -> bool:
         with self._sessions.begin() as session:
             result = session.execute(
                 update(Job)
-                .where(Job.status == JobStatus.RUNNING)
-                .values(status=JobStatus.PENDING, run_after=func.now())
+                .where(
+                    Job.id == job.id,
+                    Job.status == JobStatus.RUNNING,
+                    Job.lease_token == job.lease_token,
+                )
+                .values(lease_expires_at=func.now() + self._lease)
             )
-            return result.rowcount
+            return result.rowcount == 1
+
+    def mark_succeeded(self, job: ClaimedJob) -> bool:
+        with self._sessions.begin() as session:
+            row = self._held(session, job)
+            if row is None:
+                return False
+            row.transition(JobStatus.SUCCEEDED)
+            row.finished_at = datetime.now(UTC)
+            row.last_error = None
+            row.lease_token = row.lease_expires_at = None
+            return True
+
+    def mark_failed(
+        self, job: ClaimedJob, error: str, *, retryable: bool = True
+    ) -> JobStatus | None:
+        with self._sessions.begin() as session:
+            row = self._held(session, job)
+            if row is None:
+                return None
+            row.last_error = error[:MAX_ERROR_LENGTH]
+            row.lease_token = row.lease_expires_at = None
+            if retryable and row.attempts < row.max_attempts:
+                row.transition(JobStatus.PENDING)
+                delay = self._retry_backoff_seconds * 2 ** (row.attempts - 1)
+                row.run_after = datetime.now(UTC) + timedelta(seconds=delay)
+            else:
+                row.transition(JobStatus.FAILED)
+                row.finished_at = datetime.now(UTC)
+            return row.status
 
     @staticmethod
-    def _get_for_update(session: Session, job_id: uuid.UUID) -> Job:
-        job = session.get(Job, job_id, with_for_update=True)
-        if job is None:
-            raise LookupError(f"job {job_id} not found")
-        return job
+    def _held(session: Session, job: ClaimedJob) -> Job | None:
+        """The job's row, locked, if this claim still holds its lease."""
+        row = session.get(Job, job.id, with_for_update=True)
+        if row is None:
+            raise LookupError(f"job {job.id} not found")
+        if row.status != JobStatus.RUNNING or row.lease_token != job.lease_token:
+            return None
+        return row

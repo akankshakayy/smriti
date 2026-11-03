@@ -48,3 +48,14 @@ def test_empty_asr_language_means_detect(monkeypatch: pytest.MonkeyPatch) -> Non
     assert make().asr_language is None
     monkeypatch.setenv("ASR_LANGUAGE", "hi")
     assert make().asr_language == "hi"
+
+
+def test_heartbeat_must_be_shorter_than_the_lease() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    from smriti_backend.settings import Settings
+
+    with pytest.raises(ValidationError, match="JOB_HEARTBEAT_SECONDS"):
+        Settings(job_lease_seconds=30, job_heartbeat_seconds=30)
+    assert Settings(job_lease_seconds=30, job_heartbeat_seconds=10).job_heartbeat_seconds == 10

@@ -1,4 +1,5 @@
 import threading
+import time
 import uuid
 from typing import Any
 
@@ -6,18 +7,19 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from smriti_backend.jobs import ClaimedJob, JobStatus
-from smriti_worker.runner import run_forever, run_once
+from smriti_worker.runner import RunnerConfig, run_forever, run_once
 from smriti_worker.stages import HANDLERS, Handler, PermanentError
 
 
 class FakeQueue:
     """In-memory JobQueue that records what the runner reported."""
 
-    def __init__(self, jobs: list[ClaimedJob] | None = None) -> None:
+    def __init__(self, jobs: list[ClaimedJob] | None = None, *, holds_lease: bool = True) -> None:
         self.jobs = list(jobs or [])
         self.succeeded: list[uuid.UUID] = []
         self.failed: list[tuple[uuid.UUID, bool]] = []
-        self.requeued = False
+        self.heartbeats = 0
+        self.holds_lease = holds_lease
 
     def enqueue(
         self,
@@ -28,26 +30,36 @@ class FakeQueue:
         session: Session | None = None,
     ) -> uuid.UUID:
         job_id = uuid.uuid4()
-        self.jobs.append(ClaimedJob(job_id, stage, payload, 1, max_attempts or 3))
+        self.jobs.append(ClaimedJob(job_id, stage, payload, 1, max_attempts or 3, uuid.uuid4()))
         return job_id
 
     def claim_next(self) -> ClaimedJob | None:
         return self.jobs.pop(0) if self.jobs else None
 
-    def mark_succeeded(self, job_id: uuid.UUID) -> None:
-        self.succeeded.append(job_id)
+    def heartbeat(self, job: ClaimedJob) -> bool:
+        self.heartbeats += 1
+        return self.holds_lease
 
-    def mark_failed(self, job_id: uuid.UUID, error: str, *, retryable: bool = True) -> JobStatus:
-        self.failed.append((job_id, retryable))
+    def mark_succeeded(self, job: ClaimedJob) -> bool:
+        if self.holds_lease:
+            self.succeeded.append(job.id)
+        return self.holds_lease
+
+    def mark_failed(
+        self, job: ClaimedJob, error: str, *, retryable: bool = True
+    ) -> JobStatus | None:
+        if not self.holds_lease:
+            return None
+        self.failed.append((job.id, retryable))
         return JobStatus.PENDING if retryable else JobStatus.FAILED
 
-    def requeue_running(self) -> int:
-        self.requeued = True
-        return 0
+
+# Closures can't be sent to a spawned process: these tests run jobs in the worker.
+INLINE = RunnerConfig(heartbeat_seconds=0.02, max_runtime_seconds=60, isolate=False)
 
 
 def job(stage: str) -> ClaimedJob:
-    return ClaimedJob(uuid.uuid4(), stage, {"meeting_id": 7}, 1, 3)
+    return ClaimedJob(uuid.uuid4(), stage, {"meeting_id": 7}, 1, 3, uuid.uuid4())
 
 
 def handlers_for(stage: str, handler: Handler) -> dict[str, Handler]:
@@ -55,7 +67,7 @@ def handlers_for(stage: str, handler: Handler) -> dict[str, Handler]:
 
 
 def test_returns_false_when_no_jobs() -> None:
-    assert run_once(FakeQueue(), HANDLERS) is False
+    assert run_once(FakeQueue(), HANDLERS, INLINE) is False
 
 
 def test_success_is_recorded_and_payload_passed() -> None:
@@ -63,7 +75,7 @@ def test_success_is_recorded_and_payload_passed() -> None:
     j = job("record")
     queue = FakeQueue([j])
 
-    assert run_once(queue, handlers_for("record", seen.append)) is True
+    assert run_once(queue, handlers_for("record", seen.append), INLINE) is True
 
     assert seen == [{"meeting_id": 7}]
     assert queue.succeeded == [j.id]
@@ -77,7 +89,7 @@ def test_exception_is_retryable_failure() -> None:
     j = job("boom")
     queue = FakeQueue([j])
 
-    run_once(queue, handlers_for("boom", boom))
+    run_once(queue, handlers_for("boom", boom), INLINE)
 
     assert queue.failed == [(j.id, True)]
     assert queue.succeeded == []
@@ -90,7 +102,7 @@ def test_permanent_error_is_not_retried() -> None:
     j = job("bad")
     queue = FakeQueue([j])
 
-    run_once(queue, handlers_for("bad", bad))
+    run_once(queue, handlers_for("bad", bad), INLINE)
 
     assert queue.failed == [(j.id, False)]
 
@@ -99,7 +111,7 @@ def test_unknown_stage_fails_without_retry() -> None:
     j = job("does-not-exist")
     queue = FakeQueue([j])
 
-    run_once(queue, HANDLERS)
+    run_once(queue, HANDLERS, INLINE)
 
     assert queue.failed == [(j.id, False)]
 
@@ -107,12 +119,12 @@ def test_unknown_stage_fails_without_retry() -> None:
 def test_ping_stage_is_registered() -> None:
     queue = FakeQueue([job("ping")])
 
-    run_once(queue, HANDLERS)
+    run_once(queue, HANDLERS, INLINE)
 
     assert len(queue.succeeded) == 1
 
 
-def test_run_forever_requeues_then_drains_and_stops() -> None:
+def test_run_forever_drains_and_stops() -> None:
     stop = threading.Event()
     queue = FakeQueue([job("ping"), job("ping")])
     original_claim = queue.claim_next
@@ -125,9 +137,8 @@ def test_run_forever_requeues_then_drains_and_stops() -> None:
 
     queue.claim_next = claim_then_stop_when_empty  # type: ignore[method-assign]
 
-    run_forever(queue, HANDLERS, poll_interval=0.01, stop=stop)
+    run_forever(queue, HANDLERS, poll_interval=0.01, stop=stop, config=INLINE)
 
-    assert queue.requeued
     assert len(queue.succeeded) == 2
 
 
@@ -146,7 +157,7 @@ def test_run_forever_survives_database_outage() -> None:
 
     queue.claim_next = flaky_claim  # type: ignore[method-assign]
 
-    run_forever(queue, HANDLERS, poll_interval=0.01, stop=stop)
+    run_forever(queue, HANDLERS, poll_interval=0.01, stop=stop, config=INLINE)
 
     assert calls == 2
 
@@ -156,8 +167,25 @@ def test_transcribe_stage_is_registered() -> None:
 
 
 def test_transcribe_rejects_payload_without_conversation_id() -> None:
-    queue = FakeQueue([ClaimedJob(uuid.uuid4(), "transcribe", {"x": 1}, 1, 3)])
+    queue = FakeQueue([ClaimedJob(uuid.uuid4(), "transcribe", {"x": 1}, 1, 3, uuid.uuid4())])
 
-    run_once(queue, HANDLERS)
+    run_once(queue, HANDLERS, INLINE)
 
     assert queue.failed[0][1] is False  # permanent: retrying cannot help
+
+
+def test_the_lease_is_renewed_while_the_stage_runs() -> None:
+    queue = FakeQueue([job("slow")])
+
+    run_once(queue, handlers_for("slow", lambda _p: time.sleep(0.2)), INLINE)
+
+    assert queue.heartbeats >= 3
+    assert len(queue.succeeded) == 1
+
+
+def test_a_result_after_the_lease_was_taken_over_is_not_recorded() -> None:
+    queue = FakeQueue([job("slow")], holds_lease=False)
+
+    assert run_once(queue, handlers_for("slow", lambda _p: time.sleep(0.05)), INLINE) is True
+
+    assert (queue.succeeded, queue.failed) == ([], [])

@@ -1,0 +1,131 @@
+"""Jobs in their own processes, against Postgres: a job that hangs is stopped and
+retried, a job process that crashes is retried, and a worker that dies leaves a
+lease that runs out, after which the next run takes the job over: one success,
+no duplicates."""
+
+import multiprocessing
+import os
+import signal
+import time
+from pathlib import Path
+
+import pytest
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session, sessionmaker
+
+from smriti_backend.jobs import Job, JobStatus, PostgresJobQueue
+from smriti_worker import testing
+from smriti_worker.runner import RunnerConfig, run_once
+
+pytestmark = pytest.mark.integration
+
+LEASE = 2.0
+FAST = RunnerConfig(heartbeat_seconds=0.2, max_runtime_seconds=1.5, isolate=True)
+
+
+def make_queue(sessions: sessionmaker[Session]) -> PostgresJobQueue:
+    return PostgresJobQueue(
+        sessions, default_max_attempts=3, retry_backoff_seconds=0, lease_seconds=LEASE
+    )
+
+
+def load(sessions: sessionmaker[Session], job_id: object) -> Job:
+    with sessions() as session:
+        job = session.get(Job, job_id)
+        assert job is not None
+        return job
+
+
+def wait_for(condition: object, timeout: float = 20.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():  # type: ignore[operator]
+        if time.monotonic() > deadline:
+            raise AssertionError("timed out waiting")
+        time.sleep(0.05)
+
+
+def alive(pid: int) -> bool:
+    status = Path(f"/proc/{pid}/status")
+    try:
+        return "State:\tZ" not in status.read_text()
+    except FileNotFoundError:
+        return False
+
+
+def test_a_hung_job_is_stopped_retried_and_failed_after_max_attempts(
+    sessions: sessionmaker[Session],
+) -> None:
+    queue = make_queue(sessions)
+    job_id = queue.enqueue("hang", {}, max_attempts=2)
+
+    started = time.monotonic()
+    assert run_once(queue, {"hang": testing.hang}, FAST)
+    assert time.monotonic() - started < 15  # stopped, not waited out
+
+    job = load(sessions, job_id)
+    assert (job.status, job.attempts) == (JobStatus.PENDING, 1)
+    assert "timed out after 2s" in (job.last_error or "")
+    assert multiprocessing.active_children() == []  # the hung process is gone
+
+    run_once(queue, {"hang": testing.hang}, FAST)
+
+    job = load(sessions, job_id)
+    assert (job.status, job.attempts) == (JobStatus.FAILED, 2)
+
+
+def test_a_crashed_job_process_is_a_retryable_failure(sessions: sessionmaker[Session]) -> None:
+    queue = make_queue(sessions)
+    job_id = queue.enqueue("crash", {})
+
+    run_once(queue, {"crash": testing.crash}, FAST)
+
+    job = load(sessions, job_id)
+    assert job.status == JobStatus.PENDING
+    assert "exited with code 3" in (job.last_error or "")
+
+
+def test_isolated_job_succeeds_and_reports_errors(
+    sessions: sessionmaker[Session], tmp_path: Path
+) -> None:
+    queue = make_queue(sessions)
+    ok = queue.enqueue("record_run", {"log": str(tmp_path / "ok.log")})
+    bad = queue.enqueue("record_run", {})  # no "log": KeyError in the job process
+
+    run_once(queue, {"record_run": testing.record_run}, FAST)
+    run_once(queue, {"record_run": testing.record_run}, FAST)
+
+    assert load(sessions, ok).status == JobStatus.SUCCEEDED
+    failed = load(sessions, bad)
+    assert failed.status == JobStatus.PENDING
+    assert "KeyError: 'log'" in (failed.last_error or "")
+
+
+def test_a_dead_worker_s_job_is_taken_over_after_its_lease_expires(
+    sessions: sessionmaker[Session], test_engine: Engine, tmp_path: Path
+) -> None:
+    queue = make_queue(sessions)
+    log = tmp_path / "runs.log"
+    job_id = queue.enqueue("record_run", {"log": str(log), "seconds": 600})
+    url = test_engine.url.render_as_string(hide_password=False)
+    worker = multiprocessing.get_context("spawn").Process(
+        target=testing.run_one_job, args=(url, LEASE, 0.2)
+    )
+    worker.start()
+    wait_for(lambda: log.exists() and log.read_text().strip())
+    job_process = int(log.read_text().split()[0])
+    assert load(sessions, job_id).status == JobStatus.RUNNING
+
+    os.kill(worker.pid, signal.SIGKILL)  # type: ignore[arg-type]
+    worker.join()
+
+    # Its job process notices and exits; the lease is still held for now.
+    wait_for(lambda: not alive(job_process), timeout=10)
+    assert run_once(queue, {"record_run": testing.record_run}, FAST) is False
+    # Once the lease runs out, the next run takes the job over and finishes it.
+    time.sleep(LEASE + 0.5)
+    assert run_once(queue, {"record_run": testing.record_run}, FAST) is True
+
+    job = load(sessions, job_id)
+    assert (job.status, job.attempts) == (JobStatus.SUCCEEDED, 2)
+    assert "lease expired during attempt 1" not in (job.last_error or "")  # cleared on success
+    assert len(log.read_text().split()) == 2  # the killed run and the one that finished

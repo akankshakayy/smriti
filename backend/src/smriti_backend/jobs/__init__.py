@@ -21,4 +21,5 @@ def get_job_queue() -> JobQueue:
         get_sessionmaker(),
         default_max_attempts=settings.job_max_attempts,
         retry_backoff_seconds=settings.job_retry_backoff_seconds,
+        lease_seconds=settings.job_lease_seconds,
     )

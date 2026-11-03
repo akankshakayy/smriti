@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from smriti_backend.audit.models import AuditLog
 from smriti_backend.auth.models import Role
 from smriti_backend.conversations.models import Conversation
-from smriti_backend.jobs import Job, JobStatus, PostgresJobQueue, get_job_queue
+from smriti_backend.jobs import ClaimedJob, Job, JobStatus, PostgresJobQueue, get_job_queue
 from smriti_backend.pipeline.status import error_summary
 
 from .conftest import Actor, MakeActor
@@ -62,13 +62,18 @@ def run(queue: PostgresJobQueue, stage: str, cid: uuid.UUID, outcome: str) -> uu
         return job_id
     claimed = queue.claim_next()
     assert claimed is not None and claimed.id == job_id
+    CLAIMS[job_id] = claimed
     if outcome == "succeeded":
-        queue.mark_succeeded(job_id)
+        queue.mark_succeeded(claimed)
     elif outcome == "failed":
-        queue.mark_failed(job_id, TRACEBACK, retryable=False)
+        queue.mark_failed(claimed, TRACEBACK, retryable=False)
     elif outcome == "retrying":
-        queue.mark_failed(job_id, TRACEBACK)
+        queue.mark_failed(claimed, TRACEBACK)
     return job_id
+
+
+# The claims of jobs left running, to finish them later in a test.
+CLAIMS: dict[uuid.UUID, ClaimedJob] = {}
 
 
 def status_of(client: TestClient, actor: Actor, cid: uuid.UUID) -> dict:
@@ -109,7 +114,7 @@ def test_states_attempts_and_errors(
         "started_at": None, "finished_at": None,
     }  # fmt: skip
 
-    queue.mark_succeeded(by_stage(body)["diarize"]["job_id"])
+    queue.mark_succeeded(CLAIMS[uuid.UUID(by_stage(body)["diarize"]["job_id"])])
     run(queue, "summarize", cid, "retrying")
     summarize = by_stage(status_of(client, alice, cid))["summarize"]
     # Waiting for its second attempt: still running, the error says why.
@@ -120,7 +125,7 @@ def test_states_attempts_and_errors(
 
     claimed = queue.claim_next()
     assert claimed is not None
-    queue.mark_failed(claimed.id, TRACEBACK, retryable=False)
+    queue.mark_failed(claimed, TRACEBACK, retryable=False)
     body = status_of(client, alice, cid)
     assert body["state"] == "failed"
     summarize = by_stage(body)["summarize"]

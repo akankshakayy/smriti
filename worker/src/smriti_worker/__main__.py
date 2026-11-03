@@ -19,7 +19,7 @@ from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.settings import get_settings
 from smriti_worker import diarize, summarize
-from smriti_worker.runner import run_forever
+from smriti_worker.runner import RunnerConfig, run_forever
 from smriti_worker.stages import HANDLERS
 from smriti_worker.transcribe import latest_raw_transcript_id
 
@@ -36,7 +36,14 @@ def _run() -> None:
 
     signal.signal(signal.SIGINT, request_stop)
     signal.signal(signal.SIGTERM, request_stop)
-    run_forever(get_job_queue(), HANDLERS, get_settings().worker_poll_interval_seconds, stop)
+    settings = get_settings()
+    run_forever(
+        get_job_queue(),
+        HANDLERS,
+        settings.worker_poll_interval_seconds,
+        stop,
+        RunnerConfig.from_settings(settings),
+    )
 
 
 def _enqueue(stage: str, payload: str) -> None:
