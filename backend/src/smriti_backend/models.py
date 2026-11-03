@@ -4,6 +4,14 @@ from smriti_backend.access.models import ConversationAccess
 from smriti_backend.agent.models import AgentRun, AgentStep, ToolApproval, ToolSetting
 from smriti_backend.audit.models import AuditLog
 from smriti_backend.auth.models import RefreshToken, User
+from smriti_backend.context.models import (
+    GlossaryTerm,
+    Person,
+    PinnedItem,
+    PinnedNote,
+    Workspace,
+    WorkspaceMember,
+)
 from smriti_backend.conversations.models import Conversation, Transcript, TranscriptSegment
 from smriti_backend.jobs.models import Job
 from smriti_backend.llm.models import LLMSnapshot
@@ -17,9 +25,13 @@ __all__ = [
     "AudioTrack",
     "AuditLog",
     "Conversation",
+    "GlossaryTerm",
     "ConversationAccess",
     "Job",
     "LLMSnapshot",
+    "Person",
+    "PinnedItem",
+    "PinnedNote",
     "RefreshToken",
     "Summary",
     "SummaryCitation",
@@ -30,4 +42,6 @@ __all__ = [
     "Transcript",
     "TranscriptSegment",
     "User",
+    "Workspace",
+    "WorkspaceMember",
 ]

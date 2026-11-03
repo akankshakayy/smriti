@@ -183,6 +183,11 @@ curl -s http://127.0.0.1:8000/auth/me -H "Authorization: Bearer <access_token>"
 | `GET /approvals`, `POST /approvals/{id}/decision` | logged in (own) or admin | tool calls an agent wants to make for you: approve, reject, or approve with edited `arguments` |
 | `GET /admin/agent-runs`, `/admin/agent-runs/{id}`, `/admin/approvals` | admin | agent traces (each step with its tool, arguments, result size, duration, error and LLM snapshot) and approvals |
 | `GET /admin/tools`, `PATCH /admin/tools/{name}` | admin | the tool registry (risk level, JSON schema, enabled) and the per-tool kill switch |
+| `GET/POST /admin/glossary`, `PATCH/DELETE /admin/glossary/{id}` | admin | the glossary (term, aliases in any script, expansion); seeded with AEPS, CSP, DMT, RM |
+| `GET/POST /admin/people`, `PATCH/DELETE /admin/people/{id}` | admin | the people directory (name, aliases, role, team) |
+| `GET/POST /admin/workspaces`, `PATCH/DELETE /admin/workspaces/{id}`, `PUT/DELETE /admin/workspaces/{id}/members/{user_id}` | admin | workspaces (teams) and their members |
+| `GET /workspaces`, `GET /workspaces/{id}` | member | your workspaces; a workspace's members, notes and pins (pinned meetings only if you can open them) |
+| `POST/PATCH/DELETE /workspaces/{id}/notes[/{note_id}]`, `POST/DELETE /workspaces/{id}/pins[/{pin_id}]` | member | pinned notes; pin a meeting you can open, or a document id (for the indexer) |
 
 Roles: `admin` manages users and can view and edit every conversation (but only the owner can share it); `member` sees only conversations they own or that were shared with them. Every read, edit, share, export, deletion and login attempt is written to the `audit_log` table.
 
