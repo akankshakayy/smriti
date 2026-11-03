@@ -1,4 +1,4 @@
-.PHONY: up down migrate dev llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health
+.PHONY: up down migrate dev eval eval-draft llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -71,6 +71,16 @@ test: .env
 # Needs Postgres running (make up).
 test-integration: .env
 	uv run pytest --integration
+
+# Transcription golden set (eval/golden/asr): WER, CER, missed speech, DER, RTF.
+# Results go to eval/results/asr/<time>-<commit>.json.
+eval: .env
+	uv run python -m smriti_eval asr
+
+# Draft a golden sample from a stored recording, to correct by hand:
+#   make eval-draft CONVERSATION=<id> SAMPLE=<name>
+eval-draft: .env
+	uv run python -m smriti_eval asr-draft "$(CONVERSATION)" "$(SAMPLE)"
 
 lint:
 	uv run ruff check .

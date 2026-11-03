@@ -9,3 +9,7 @@ build/
 dist/
 node_modules/
 data/
+
+# Eval: meeting audio and run results stay on this machine (they hold meeting content).
+eval/golden/asr/*/audio/
+eval/results/
