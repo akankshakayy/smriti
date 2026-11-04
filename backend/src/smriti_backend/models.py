@@ -13,10 +13,16 @@ from smriti_backend.context.models import (
     Workspace,
     WorkspaceMember,
 )
-from smriti_backend.conversations.models import Conversation, Transcript, TranscriptSegment
+from smriti_backend.conversations.models import (
+    Conversation,
+    SpeakerName,
+    Transcript,
+    TranscriptSegment,
+)
 from smriti_backend.jobs.models import Job
 from smriti_backend.llm.models import LLMSnapshot
 from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.search.models import SearchChunk
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
 from smriti_backend.telemetry.models import TelemetryEvent
 
@@ -35,6 +41,8 @@ __all__ = [
     "PinnedItem",
     "PinnedNote",
     "RefreshToken",
+    "SearchChunk",
+    "SpeakerName",
     "Summary",
     "SummaryCitation",
     "SummaryItem",

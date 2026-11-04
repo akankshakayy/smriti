@@ -19,3 +19,13 @@ export function splitMatches(text: string, query: string): Part[] {
   if (last < text.length) parts.push({ text: text.slice(last), match: false });
   return parts.length ? parts : [{ text, match: false }];
 }
+
+/** Parts of a server highlight: [[matched]] words marked. */
+export function splitMarked(text: string): Part[] {
+  return text
+    .split(/(\[\[[^\]]*\]\])/)
+    .filter(Boolean)
+    .map((part) =>
+      part.startsWith("[[") && part.endsWith("]]") ? { text: part.slice(2, -2), match: true } : { text: part, match: false },
+    );
+}

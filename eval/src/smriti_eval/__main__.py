@@ -4,6 +4,8 @@ python -m smriti_eval asr                         # score the transcription gold
 python -m smriti_eval asr --include-drafts        # also uncorrected drafts (smoke test only)
 python -m smriti_eval asr --sample seo-ai-agents  # just these samples
 python -m smriti_eval asr-draft <conversation id> <sample name>   # draft a sample from Smriti
+python -m smriti_eval qa                          # score search on the question golden set
+python -m smriti_eval all                         # every suite (make eval)
 """
 
 import argparse
@@ -14,7 +16,7 @@ import uuid
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.settings import get_settings
 from smriti_backend.storage import get_storage
-from smriti_eval import asr_eval
+from smriti_eval import asr_eval, qa_eval
 from smriti_eval.drafts import DraftError, write_draft
 from smriti_eval.golden import GoldenError, load_all
 
@@ -35,12 +37,32 @@ def _asr(sample_ids: list[str], include_drafts: bool) -> int:
     if drafts and not include_drafts:
         print(f"skipping {len(drafts)} draft sample(s) not yet corrected: {', '.join(drafts)}")
     if not samples:
-        print("no verified samples to score (correct a draft and set reference_status: verified)")
-        return 1
+        print("asr: no verified samples to score; skipped (correct a draft, then set it verified)")
+        return 0
     if include_drafts and drafts:
         print("WARNING: drafts are the pipeline's own output; their scores mean nothing yet.")
     result, path = asr_eval.run(samples, get_transcriber(), get_diarizer(), get_settings())
     print(asr_eval.format_table(result))
+    print(f"\nresults: {path}")
+    return 0
+
+
+def _qa(include_drafts: bool) -> int:
+    from smriti_backend.db import get_sessionmaker
+    from smriti_backend.llm.embeddings import get_embedding_gateway
+
+    questions = qa_eval.load_all()
+    drafts = [q.id for q in questions if q.status == "draft"]
+    if not include_drafts:
+        questions = [q for q in questions if q.status != "draft"]
+        if drafts:
+            print(f"skipping {len(drafts)} draft question(s) not yet checked: {', '.join(drafts)}")
+    if not questions:
+        print("qa: no verified questions to score; skipped (check a draft, then set it verified)")
+        return 0
+    with get_sessionmaker()() as db:
+        result, path = qa_eval.run(questions, db, get_embedding_gateway(), get_settings())
+    print(qa_eval.format_table(result))
     print(f"\nresults: {path}")
     return 0
 
@@ -51,6 +73,10 @@ def main() -> int:
     asr = commands.add_parser("asr", help="score transcription and diarization on the golden set")
     asr.add_argument("--sample", action="append", default=[], help="only this sample (repeatable)")
     asr.add_argument("--include-drafts", action="store_true", help="also score uncorrected drafts")
+    qa = commands.add_parser("qa", help="score search on the question golden set (recall@k, MRR)")
+    qa.add_argument("--include-drafts", action="store_true", help="also score unchecked drafts")
+    every = commands.add_parser("all", help="every suite (make eval)")
+    every.add_argument("--include-drafts", action="store_true")
     draft = commands.add_parser("asr-draft", help="draft a golden sample from a stored recording")
     draft.add_argument("conversation_id", type=uuid.UUID)
     draft.add_argument("sample_name")
@@ -61,6 +87,10 @@ def main() -> int:
     try:
         if args.command == "asr":
             return _asr(args.sample, args.include_drafts)
+        if args.command == "qa":
+            return _qa(args.include_drafts)
+        if args.command == "all":
+            return _asr([], args.include_drafts) or _qa(args.include_drafts)
         path = write_draft(
             args.conversation_id, args.sample_name, get_sessionmaker(), get_storage()
         )

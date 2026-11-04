@@ -48,7 +48,7 @@ from smriti_backend.llm.testing import ScriptedChatClient
 from smriti_backend.telemetry import EventType, TelemetryWriter, get_telemetry
 from smriti_backend.telemetry.models import TelemetryEvent
 
-from .conftest import Actor, MakeActor
+from .conftest import Actor, MakeActor, fake_embeddings, index
 
 pytestmark = pytest.mark.integration
 
@@ -82,7 +82,9 @@ def meeting(sessions: sessionmaker[Session], owner: Actor, *lines: str) -> uuid.
                     start_ms=i * 1000, end_ms=i * 1000 + 900, text=text,
                 )
             )  # fmt: skip
-        return c.id
+        cid = c.id
+    index(sessions, cid)  # searchable, as the worker's index stage would make it
+    return cid
 
 
 def steps(sessions: sessionmaker[Session], run_id: uuid.UUID) -> list[AgentStep]:
@@ -106,6 +108,14 @@ def title_of(sessions: sessionmaker[Session], cid: uuid.UUID) -> str:
         c = session.get(Conversation, cid)
         assert c is not None
         return c.title
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch: pytest.MonkeyPatch, sessions: sessionmaker[Session]) -> None:
+    """The search tool embeds queries: with deterministic fakes, never the server."""
+    from smriti_backend.agent import builtin_tools
+
+    monkeypatch.setattr(builtin_tools, "_embeddings", lambda: fake_embeddings(sessions))
 
 
 @pytest.fixture

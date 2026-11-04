@@ -8,6 +8,7 @@ import type {
   MeetingType,
   Role,
   Segment,
+  SearchResponse,
   Share,
   StageName,
   Summary,
@@ -35,8 +36,9 @@ export const listSegments = (id: string) => request<Segment[]>(`/conversations/$
 /** The current transcript version's summary; null until the worker has written it. */
 export const getSummary = (id: string) => request<Summary | null>(`/conversations/${id}/summary`);
 
-export const searchSegments = (q: string, signal?: AbortSignal) =>
-  request<Segment[]>("/search", { query: { q, limit: 100 }, signal });
+/** Hybrid search (keyword across scripts + meaning) over meetings you can access. */
+export const searchMeetings = (q: string, signal?: AbortSignal) =>
+  request<SearchResponse>("/search", { query: { q, limit: 50 }, signal });
 
 export const listTracks = (id: string) => request<Track[]>(`/conversations/${id}/tracks`);
 

@@ -2,7 +2,9 @@
 
 Golden datasets and the runners that score the pipeline against them. They are the regression gate: no prompt, model or pipeline change ships if golden scores drop (CLAUDE.md, "Harness engineering").
 
-## Transcription and diarization: `make eval`
+`make eval` runs every suite: transcription (below) and search. A suite with no verified samples is reported as skipped.
+
+## Transcription and diarization
 
 ```bash
 make eval                                             # score every verified sample
@@ -48,3 +50,14 @@ This copies the audio and writes the conversation's current transcript version a
 3. In `meta.json`, set `language` (`hi`, `en`, `hinglish`), add notes, and set `"reference_status": "verified"`.
 
 None of a sample is in git: audio, transcripts and turns are meeting content. The golden data is stored on Eko's server and copied with `make eval-sync` (see `golden/README.md`). `meta.json` pins each audio file by checksum, and its format is in `golden/asr/meta.schema.json`.
+
+## Search: `python -m smriti_eval qa`
+
+Questions in `golden/qa/<id>.json` (format: `golden/qa/question.schema.json`) name the segments that answer them. Each runs through the real search (`GET /search`'s ranking, embeddings and permissions) as its `as_user`. The runner reports, per question and on average:
+
+| Metric | Meaning |
+|---|---|
+| `recall@5`, `recall@10` | share of the expected segments inside the top 5 / 10 results |
+| `MRR` | mean of 1 / rank of the first result holding an expected segment |
+
+Results are saved as `results/qa/<UTC time>-<commit>.json` with the search and embedding settings. Draft questions are skipped unless `--include-drafts`. Segment ids change when a meeting is re-transcribed; each expected entry also keeps its meeting, time and text, so the right lines can be found again.

@@ -30,7 +30,7 @@ from smriti_backend.conversations.models import Conversation
 from smriti_backend.jobs import Job, JobStatus
 
 # In pipeline order.
-STAGES = ("transcribe", "diarize", "summarize")
+STAGES = ("transcribe", "diarize", "summarize", "index")
 MAX_ERROR_CHARS = 500
 
 

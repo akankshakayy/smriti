@@ -17,7 +17,7 @@ from smriti_backend.conversations.models import (
     TranscriptSegment,
 )
 
-from .conftest import MakeActor
+from .conftest import MakeActor, index
 
 pytestmark = pytest.mark.integration
 
@@ -177,12 +177,16 @@ def test_segments_and_search_show_the_current_version_only(
     [raw_segment] = client.get(f"/conversations/{raw_only}/segments", headers=alice.headers).json()
     assert (raw_segment["speaker_label"], raw_segment["source_segment_id"]) == (None, None)
 
-    found = client.get("/search", params={"q": "budget"}, headers=alice.headers).json()
-    assert sorted((s["conversation_id"], s["text"]) for s in found) == sorted(
+    index(sessions, diarized)
+    index(sessions, raw_only)
+    found = client.get("/search", params={"q": "budget"}, headers=alice.headers).json()["results"]
+    # The current version only: diarized lines (one chunk per speaker turn), raw where
+    # there is nothing better; never both versions of the same meeting.
+    assert sorted((r["conversation_id"], r["speakers"], r["text"]) for r in found) == sorted(
         [
-            (diarized, "Budget final hai?"),
-            (diarized, "Haan, budget final."),
-            (raw_only, "Budget final hai? Haan, budget final."),
+            (diarized, ["Speaker 1"], "Budget final hai?"),
+            (diarized, ["Speaker 2"], "Haan, budget final."),
+            (raw_only, [], "Budget final hai? Haan, budget final."),
         ]
     )
 

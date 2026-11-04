@@ -4,6 +4,7 @@ python -m smriti_worker run                       # start the worker (make worke
 python -m smriti_worker enqueue ping '{"x": 1}'   # add a job, e.g. to test
 python -m smriti_worker backfill-diarize          # diarize transcripts made before that stage
 python -m smriti_worker backfill-summarize        # summarize current transcripts that have none
+python -m smriti_worker backfill-index            # build search chunks where they are missing
 python -m smriti_worker retranscribe <conversation>  # new raw version (e.g. after an ASR fix)
 """
 
@@ -19,7 +20,7 @@ from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.settings import get_settings
 from smriti_backend.telemetry.direct import DirectTelemetry
-from smriti_worker import diarize, summarize
+from smriti_worker import diarize, index, summarize
 from smriti_worker.runner import RunnerConfig, run_forever
 from smriti_worker.stages import HANDLERS
 from smriti_worker.transcribe import latest_raw_transcript_id
@@ -54,7 +55,7 @@ def _enqueue(stage: str, payload: str) -> None:
 
 
 def _backfill(stage: str) -> None:
-    module = {"diarize": diarize, "summarize": summarize}[stage]
+    module = {"diarize": diarize, "summarize": summarize, "index": index}[stage]
     ids = module.enqueue_missing(get_sessionmaker(), get_job_queue())
     print(f"enqueued {stage} for {len(ids)} conversation(s)")
     for conversation_id in ids:
@@ -86,6 +87,9 @@ def main() -> None:
         "backfill-diarize", help="enqueue diarize for transcribed, not yet diarized conversations"
     )
     commands.add_parser(
+        "backfill-index", help="enqueue index for meetings whose current transcript has no chunks"
+    )
+    commands.add_parser(
         "backfill-summarize",
         help="enqueue summarize for conversations whose current transcript has no summary",
     )
@@ -103,7 +107,7 @@ def main() -> None:
         _run()
     elif args.command == "retranscribe":
         _retranscribe(args.conversation_id)
-    elif args.command in ("backfill-diarize", "backfill-summarize"):
+    elif args.command in ("backfill-diarize", "backfill-summarize", "backfill-index"):
         _backfill(args.command.removeprefix("backfill-"))
     else:
         _enqueue(args.stage, args.payload)

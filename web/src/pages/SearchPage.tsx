@@ -1,39 +1,37 @@
-import { MessageSquareQuote, Mic, MonitorSpeaker, Search } from "lucide-react";
+import { Info, MessageSquareQuote, Mic, MonitorSpeaker, Search, Users } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import * as api from "../api/endpoints";
-import type { Conversation, Segment } from "../api/types";
+import type { SearchHit, SearchResponse } from "../api/types";
 import { Empty, ErrorAlert, Loading } from "../components/ui";
 import { formatDate, formatTimestamp } from "../lib/format";
-import { splitMatches } from "../lib/highlight";
-import { useAsync } from "../lib/useAsync";
+import { splitMarked, splitMatches } from "../lib/highlight";
 
 const MIN_QUERY = 2;
 
 export function SearchPage() {
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState(params.get("q") ?? "");
-  const [results, setResults] = useState<Segment[]>();
+  const [response, setResponse] = useState<SearchResponse>();
   const [error, setError] = useState<Error>();
   const [searching, setSearching] = useState(false);
-  const conversations = useAsync(api.listConversations, []);
 
   // Debounced search; stale requests are cancelled.
   useEffect(() => {
     const q = query.trim();
     setParams(q ? { q } : {}, { replace: true });
     if (q.length < MIN_QUERY) {
-      setResults(undefined);
+      setResponse(undefined);
       return;
     }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setSearching(true);
       api
-        .searchSegments(q, controller.signal)
+        .searchMeetings(q, controller.signal)
         .then((found) => {
-          setResults(found);
+          setResponse(found);
           setError(undefined);
         })
         .catch((err: Error) => err.name !== "AbortError" && setError(err))
@@ -45,14 +43,12 @@ export function SearchPage() {
     };
   }, [query, setParams]);
 
-  const byId = useMemo(
-    () => new Map((conversations.data ?? []).map((c) => [c.id, c] as const)),
-    [conversations.data],
-  );
+  const results = response?.results;
+  // Grouped by meeting, in the order of each meeting's best hit.
   const groups = useMemo(() => {
-    const map = new Map<string, Segment[]>();
-    (results ?? []).forEach((s) => map.set(s.conversation_id, [...(map.get(s.conversation_id) ?? []), s]));
-    return [...map.entries()];
+    const map = new Map<string, SearchHit[]>();
+    (results ?? []).forEach((h) => map.set(h.conversation_id, [...(map.get(h.conversation_id) ?? []), h]));
+    return [...map.values()];
   }, [results]);
 
   return (
@@ -60,7 +56,9 @@ export function SearchPage() {
       <header className="page-head">
         <div>
           <h1 className="page-title">Search every meeting</h1>
-          <p className="page-sub">Find the exact moment something was said, with a link straight to it.</p>
+          <p className="page-sub">
+            Find the moment something was said, by its words in Hindi or English script, or by what it meant.
+          </p>
         </div>
       </header>
 
@@ -77,6 +75,11 @@ export function SearchPage() {
       </div>
 
       <ErrorAlert error={error} />
+      {response?.note && (
+        <div className="alert alert-info" role="status">
+          <Info size={18} /> Meaning-based search is unavailable right now, so these are keyword matches only.
+        </div>
+      )}
       {searching && !results && <Loading label="Searching" />}
 
       {results === undefined && !searching && (
@@ -96,48 +99,47 @@ export function SearchPage() {
       )}
 
       <div className="stack" style={{ gap: 20 }}>
-        {groups.map(([conversationId, hits], i) => (
-          <ResultGroup key={conversationId} conversation={byId.get(conversationId)} id={conversationId} hits={hits} query={query} index={i} />
+        {groups.map((hits, i) => (
+          <ResultGroup key={hits[0].conversation_id} hits={hits} query={query} index={i} />
         ))}
       </div>
     </>
   );
 }
 
-function ResultGroup({
-  conversation,
-  id,
-  hits,
-  query,
-  index,
-}: {
-  conversation: Conversation | undefined;
-  id: string;
-  hits: Segment[];
-  query: string;
-  index: number;
-}) {
+function ResultGroup({ hits, query, index }: { hits: SearchHit[]; query: string; index: number }) {
+  const { conversation_id: id, conversation_title: title, meeting_date: date } = hits[0];
   return (
     <section className="result-group clay rise" style={{ "--i": index } as React.CSSProperties}>
       <div className="row" style={{ marginBottom: 8 }}>
         <Link to={`/conversations/${id}`} style={{ fontWeight: 850, fontSize: 17, textDecoration: "none" }}>
-          {conversation?.title ?? "Meeting"}
+          {title}
         </Link>
-        {conversation && <span className="faint" style={{ fontWeight: 750, fontSize: 13 }}>{formatDate(conversation.created_at)}</span>}
+        <span className="faint" style={{ fontWeight: 750, fontSize: 13 }}>{formatDate(date)}</span>
         <div className="spacer" />
         <span className="pill pill-violet">
           {hits.length} {hits.length === 1 ? "match" : "matches"}
         </span>
       </div>
       {hits.map((hit) => (
-        <Link key={hit.id} to={`/conversations/${id}?seg=${hit.id}`} className="hit">
+        <Link key={hit.chunk_id} to={`/conversations/${id}?seg=${hit.segment_ids[0]}`} className="hit">
           <div className={`orb ${hit.source === "system" ? "orb-sky" : "orb-coral"}`} style={{ width: 32, height: 32, borderRadius: 11 }}>
             {hit.source === "system" ? <MonitorSpeaker size={15} /> : <Mic size={15} />}
           </div>
           <div style={{ minWidth: 0 }}>
-            <div className="mono faint">{formatTimestamp(hit.start_ms)}</div>
+            <div className="mono faint">
+              {formatTimestamp(hit.start_ms)}
+              {hit.speakers.length > 0 && (
+                <>
+                  {" · "}
+                  <Users size={12} style={{ verticalAlign: "-1px" }} /> {hit.speakers.join(", ")}
+                </>
+              )}
+            </div>
             <div style={{ fontWeight: 650, overflowWrap: "anywhere" }}>
-              {splitMatches(hit.text, query).map((part, i) => (part.match ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>))}
+              {(hit.highlight ? splitMarked(hit.highlight) : splitMatches(hit.text, query)).map((part, i) =>
+                part.match ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>,
+              )}
             </div>
           </div>
         </Link>

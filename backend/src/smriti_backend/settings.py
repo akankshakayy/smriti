@@ -81,6 +81,23 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = None
     llm_timeout_seconds: float = Field(default=600.0, gt=0)
     llm_temperature: float = Field(default=0.0, ge=0, le=2)
+    # Embeddings for search: an OpenAI-compatible /embeddings endpoint on premises (the
+    # server's Ollama through `make llm-tunnel`). Empty base URL: the LLM's.
+    embedding_base_url: str | None = None
+    embedding_model: str = "bge-m3"
+    # Must match the model and the search_chunks.embedding column (bge-m3: 1024).
+    embedding_dimensions: int = Field(default=1024, ge=1)
+    embedding_timeout_seconds: float = Field(default=300.0, gt=0)
+    embedding_batch_size: int = Field(default=16, ge=1)
+    # Search: chunks are speaker turns, cut at about this length.
+    search_chunk_max_seconds: float = Field(default=60.0, gt=0)
+    search_chunk_min_seconds: float = Field(default=30.0, ge=0)
+    # Candidates per path before reciprocal rank fusion, and its constant k.
+    search_candidates: int = Field(default=50, ge=1)
+    search_rrf_k: int = Field(default=60, ge=1)
+    # Vector hits below this cosine similarity are dropped (vector search always has
+    # nearest neighbours, related or not). bge-m3: related ~0.65+, unrelated ~0.35-0.45.
+    search_vector_min_similarity: float = Field(default=0.5, ge=0, le=1)
     # Transcript text sent to the LLM per call; longer meetings are summarized in
     # parts, then merged. Keep it well inside the model's context window.
     summary_chunk_chars: int = Field(default=12000, ge=1000)
@@ -121,6 +138,11 @@ class Settings(BaseSettings):
     @field_validator("asr_language", mode="before")
     @classmethod
     def _empty_means_detect(cls, value: object) -> object:
+        return None if value == "" else value
+
+    @field_validator("embedding_base_url", mode="before")
+    @classmethod
+    def _empty_means_llm_endpoint(cls, value: object) -> object:
         return None if value == "" else value
 
     @field_validator("llm_api_key", mode="before")

@@ -130,6 +130,18 @@ The review app lives in `web/` (React + TypeScript + Vite). `make dev` starts it
 
 The dev server proxies `/api` to the backend, so no CORS setup is needed. If your backend isn't on port 8000, copy `web/.env.example` to `web/.env` and set `SMRITI_API_URL`. Fonts and icons are bundled, so the app works fully offline. `make web-test` type-checks and runs its tests; `make web-build` builds it into `web/dist`.
 
+### Search
+
+After speakers are labelled, the worker indexes the meeting (`index`): its current transcript is cut into speaker turns (about 30-60 seconds), embedded with **bge-m3 on the LLM server** (through the tunnel; nothing heavy runs on your laptop) and stored in pgvector. Search combines Postgres full-text and fuzzy matching, which treats Devanagari and Roman spellings of a word (and every spelling of a glossary term) as the same, with meaning-based search, fused by reciprocal rank fusion. Permissions are part of both queries.
+
+```bash
+# on the LLM server, once:  ollama pull bge-m3
+make llm-tunnel                                      # embeddings and the LLM go to the server
+uv run python -m smriti_worker backfill-index        # index meetings transcribed before search existed
+```
+
+Renaming a speaker or re-transcribing a meeting re-indexes it automatically.
+
 ### Context engine
 
 Prompts are built by one context assembler from three layers: global (the glossary and people directory, managed by admins), workspace (a team's pinned notes and meetings) and session (the meeting or question). Only glossary terms and people the meeting actually mentions are included, matched across Devanagari and Roman spellings, and each layer has a token budget (`CONTEXT_*_TOKENS`). Long meetings are condensed once into cached hierarchical summaries that keep citing transcript lines.
@@ -194,7 +206,8 @@ curl -s http://127.0.0.1:8000/auth/me -H "Authorization: Bearer <access_token>"
 | `GET/POST /admin/users`, `PATCH /admin/users/{id}` | admin | list, create, change role / deactivate / reset password |
 | `POST /conversations`, `GET /conversations` | logged in | create; list only the conversations you can access |
 | `GET /conversations/{id}`, `GET /conversations/{id}/segments` | viewer+ or admin | read |
-| `GET /search?q=...` | logged in | keyword search over transcripts you can access |
+| `GET /search?q=...` | logged in | hybrid search (keyword across Devanagari/Roman spellings + meaning) over meetings you can access; filters `from`, `to`, `speaker`, `person_id`, `workspace_id`, `conversation_id`; `mode=hybrid\|keyword\|vector` |
+| `GET /conversations/{id}/speakers`, `PUT /conversations/{id}/speakers/{label}` | viewer+ / editor+ | names a person gave anonymous speaker labels (re-indexes search) |
 | `POST /conversations/{id}/shares`, `DELETE /conversations/{id}/shares/{user_id}` | owner | share as `viewer` or `editor`, or revoke |
 | `GET /conversations/{id}/status` | viewer+ or admin | each pipeline stage's state (`not_started`, `pending`, `running`, `succeeded`, `failed`), attempts and last error; overall `state` is `running` while anything is queued |
 | `POST /conversations/{id}/stages/{stage}/retry` | editor+ or admin | queue a failed stage again (409 unless its newest job failed) |

@@ -50,6 +50,7 @@ export const STAGE_LABEL: Record<StageName, string> = {
   transcribe: "Transcription",
   diarize: "Speaker labelling",
   summarize: "Summary",
+  index: "Search index",
 };
 
 /** The worker is still on it (from what the conversation already has). */

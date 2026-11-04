@@ -1,11 +1,13 @@
 """Fakes for tests: a scripted chat client and an in-memory snapshot store, so
 code can run through the real gateway without an LLM or a database."""
 
+import hashlib
 import json
+import math
 from collections.abc import Sequence
 from typing import Any
 
-from smriti_backend.llm.client import ChatResult, Message
+from smriti_backend.llm.client import ChatResult, EmbeddingResult, Message
 from smriti_backend.llm.gateway import LLMGateway
 from smriti_backend.llm.models import LLMSnapshot
 
@@ -40,3 +42,29 @@ def fake_gateway(
 ) -> tuple[LLMGateway, ScriptedChatClient, MemorySnapshotStore]:
     client, store = ScriptedChatClient(replies), MemorySnapshotStore()
     return LLMGateway(client, store), client, store
+
+
+class HashingEmbeddingClient:
+    """Deterministic fake embeddings: words (by their cross-script keys) hashed into
+    the vector, so texts sharing words are close. For tests only."""
+
+    model_name = "fake-embedding:test"
+    endpoint = "http://fake-embedding.local/v1"
+
+    def __init__(self, dimensions: int = 1024) -> None:
+        self.dimensions = dimensions
+        self.calls: list[list[str]] = []
+
+    def embed(self, texts: list[str]) -> EmbeddingResult:
+        from smriti_backend.textnorm import romanized
+
+        self.calls.append(texts)
+        vectors = []
+        for text in texts:
+            v = [0.0] * self.dimensions
+            for word in romanized(text).split():
+                h = int(hashlib.sha256(word.encode()).hexdigest(), 16)
+                v[h % self.dimensions] += 1.0
+            norm = math.sqrt(sum(x * x for x in v)) or 1.0
+            vectors.append([x / norm for x in v])
+        return EmbeddingResult(vectors, prompt_tokens=sum(len(t.split()) for t in texts))

@@ -12,12 +12,14 @@ from typing import Any
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.llm import LLMConfigError, PromptError, get_gateway
+from smriti_backend.llm.embeddings import get_embedding_gateway
 from smriti_backend.settings import get_settings
 from smriti_backend.storage import get_storage
 from smriti_worker.asr import UnreadableAudioError, get_transcriber
 from smriti_worker.diarization import DiarizationModelMissingError, get_diarizer
 from smriti_worker.diarize import DiarizationInputError, diarize_conversation
 from smriti_worker.echo import EchoConfig
+from smriti_worker.index import IndexInputError, index_conversation
 from smriti_worker.summarize import SummaryInputError, summarize_conversation
 from smriti_worker.summary_context import ContextPromptBuilder
 from smriti_worker.transcribe import TranscriptionInputError, transcribe_conversation
@@ -112,9 +114,20 @@ def summarize(payload: dict[str, Any]) -> None:
         raise PermanentError(str(exc)) from exc
 
 
+def index(payload: dict[str, Any]) -> None:
+    """The meeting's current transcript version as search chunks (keyword + vectors)."""
+    try:
+        index_conversation(
+            _conversation_id(payload), get_sessionmaker(), get_embedding_gateway(), get_settings()
+        )
+    except (IndexInputError, LLMConfigError) as exc:
+        raise PermanentError(str(exc)) from exc
+
+
 HANDLERS: dict[str, Handler] = {
     "ping": ping,
     "transcribe": transcribe,
     "diarize": diarize,
     "summarize": summarize,
+    "index": index,
 }
