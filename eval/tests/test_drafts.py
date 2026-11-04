@@ -34,7 +34,7 @@ def make_diarized_conversation(
     with sessions.begin() as session:
         owner = create_local_user(session, username=f"u{uuid.uuid4().hex[:8]}", password="x" * 12)
         conversation = Conversation(
-            title="Website SEO",
+            title="Budget review",
             owner_id=owner.id,
             meeting_type=MeetingType.IN_ROOM,
             recording_completed_at=datetime.now(UTC),
@@ -59,8 +59,8 @@ def make_diarized_conversation(
         session.add(diarized)
         session.flush()
         for start, end, who, text in [
-            (880, 13_080, "Speaker 1", "तो मेरा सजेशन"),
-            (13_940, 20_000, "Speaker 1", "गूगल   पे SEO"),
+            (880, 13_080, "Speaker 1", "आज का एजेंडा"),
+            (13_940, 20_000, "Speaker 1", "बजट   पे बात"),
             (21_000, 22_000, "Speaker 2", "पहले"),
         ]:
             session.add(
@@ -88,8 +88,8 @@ def test_draft_is_a_loadable_sample_marked_draft(
     assert sample.status == "draft"
     assert (path / "audio" / "mic.wav").read_bytes() == AUDIO
     assert [(ln.start_ms, ln.text) for ln in sample.lines] == [
-        (880, "तो मेरा सजेशन"),
-        (13_940, "गूगल पे SEO"),
+        (880, "आज का एजेंडा"),
+        (13_940, "बजट पे बात"),
         (21_000, "पहले"),
     ]
     # Consecutive lines of one speaker become one turn.

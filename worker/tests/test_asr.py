@@ -20,8 +20,8 @@ from smriti_worker.asr import (
     to_segments,
 )
 
-# From the "Website SEO" recording: every Devanagari character is 3 bytes of UTF-8.
-HINDI = "गूगल को कंटेंट में दिखाना है अब"
+# Synthetic Hindi: every Devanagari character is 3 bytes of UTF-8.
+HINDI = "हम सोमवार को नया प्लान दिखाएंगे अब"
 
 
 def cut_inside_last_character(text: str) -> str:
@@ -77,7 +77,7 @@ def test_segment_cut_mid_character_is_stored_clean() -> None:
         145.84,
         " " + cut,
         tokens=list(range(221)),
-        words=[word(131.4, 131.9, " गूगल"), word(145.0, 145.5, " अब"), word(145.5, 145.84, " �")],
+        words=[word(131.4, 131.9, " हम"), word(145.0, 145.5, " अब"), word(145.5, 145.84, " �")],
     )
 
     result = to_segment(seg, language=None)  # type: ignore[arg-type]
@@ -88,7 +88,7 @@ def test_segment_cut_mid_character_is_stored_clean() -> None:
     assert result.token_count == 221
     # The word that was only a broken character is gone; real words keep their spacing.
     assert result.words == [
-        AsrWord(131400, 131900, " गूगल", 0.9),
+        AsrWord(131400, 131900, " हम", 0.9),
         AsrWord(145000, 145500, " अब", 0.9),
     ]
     assert (result.start_ms, result.end_ms) == (131420, 145840)

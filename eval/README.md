@@ -28,7 +28,7 @@ Each run is saved as `results/asr/<UTC time>-<commit>.json`: the git commit (and
 
 ```
 meta.json                  id, title, language, meeting_type, reference_status, tracks + sha256
-audio/mic.wav              one file per track (mic, system); git-ignored, checked by sha256
+audio/mic.wav              one file per track (mic, system); checked by sha256
 reference_transcript.txt   [mic 0:13.94-0:43.06] what was said, exactly as spoken
 reference_turns.tsv        track <TAB> start <TAB> end <TAB> speaker   (seconds)
 ```
@@ -47,4 +47,4 @@ This copies the audio and writes the conversation's current transcript version a
 2. Fix `reference_turns.tsv`: real turn boundaries, and one label per real person on each track.
 3. In `meta.json`, set `language` (`hi`, `en`, `hinglish`), add notes, and set `"reference_status": "verified"`.
 
-The audio is not in git (it is meeting content), so a sample only runs on a machine that has its audio; `meta.json` pins the exact file by checksum.
+None of a sample is in git: audio, transcripts and turns are meeting content. The golden data is stored on Eko's server and copied with `make eval-sync` (see `golden/README.md`). `meta.json` pins each audio file by checksum, and its format is in `golden/asr/meta.schema.json`.

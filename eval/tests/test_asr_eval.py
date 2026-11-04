@@ -31,7 +31,7 @@ def make_sample(root: Path, name: str = "seo", status: str = "verified") -> Path
         json.dumps(
             {
                 "id": name,
-                "title": "Website SEO",
+                "title": "Pricing review",
                 "language": "hi",
                 "reference_status": status,
                 "tracks": [
@@ -46,8 +46,8 @@ def make_sample(root: Path, name: str = "seo", status: str = "verified") -> Path
     )
     (path / "reference_transcript.txt").write_text(
         "# comment\n"
-        "[mic 0:00.00-0:04.00] गूगल पे SEO मतलब क्या\n"
-        "[mic 0:05.00-0:10.00] पेज दो स्टेज में लोड होता है\n",
+        "[mic 0:00.00-0:04.00] गूगल पे विज्ञापन कितना है\n"
+        "[mic 0:05.00-0:10.00] रिपोर्ट दो दिन में तैयार होती है\n",
         encoding="utf-8",
     )
     (path / "reference_turns.tsv").write_text(
@@ -68,7 +68,10 @@ class FakeTranscriber:
         # Second line half missed (7-10 s), one word in Roman script, one wrong.
         return AsrResult(
             "hi", 1.0, 10_000,
-            [segment(0, 4_000, "Google पे SEO मतलब क्या"), segment(5_000, 7_000, "पेज दो स्टेज में")],
+            [
+                segment(0, 4_000, "Google पे विज्ञापन कितना है"),
+                segment(5_000, 7_000, "रिपोर्ट दो दिन में"),
+            ],
         )  # fmt: skip
 
 
@@ -134,7 +137,7 @@ def test_run_scores_and_stores_results_with_commit(tmp_path: Path) -> None:
     )
 
     totals = result["totals"]
-    # 12 reference words; "लोड होता है" missing = 3 deletions; Google/गूगल matches.
+    # 12 reference words; "तैयार होती है" missing = 3 deletions; Google/गूगल matches.
     assert totals["reference_words"] == 12
     assert totals["wer"] == pytest.approx(3 / 12, abs=1e-4)
     assert totals["wer_basic"] == pytest.approx(4 / 12, abs=1e-4)  # script counts here

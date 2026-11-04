@@ -13,10 +13,10 @@ from smriti_backend.context.tokens import (
 )
 
 SAMPLES = [
-    "The vendor contract is signed. We decided to delay the launch by one week.",
-    "तो मेरा सजेशन है कि आपकी जो पीवान वसा एक्सकूट करवा रहे हैं सबसको पढ़ भी लो एक बार",
+    "The new pricing page goes live on Monday after the review.",
+    "कल की मीटिंग में हमने तय किया कि रिपोर्ट शुक्रवार तक भेजेंगे और बजट फ़ाइनल होगा",
     "AEPS aur DMT ka volume badh gaya hai, RM ko bolo Friday tak report bheje.",
-    "गूगल का जो SEO है ना वो फिर भी ये सारा कुछ करता है, JavaScript load hone tak wait karta hai",
+    "ग्राहक का KYC पूरा नहीं हुआ है, इसलिए AEPS लेनदेन रुका हुआ है, Monday ko check karna",
     "<meeting_transcript>\n[S1] 00:00:00 Speaker 1, mic: नमस्ते &amp; hello\n</meeting_transcript>",
 ]
 
