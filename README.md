@@ -147,6 +147,14 @@ Summaries do not use the engine yet (`CONTEXT_ENGINE_FOR_SUMMARIES=false`); that
 
 `make eval` scores speech recognition and diarization on the golden set in `eval/golden/asr/`: WER and CER (with Devanagari and Roman spellings of a word treated as the same), seconds of missed speech, diarization error rate and real-time factor. Each run is saved with its timestamp, git commit and ASR settings in `eval/results/asr/`. To add a sample from a recording, `make eval-draft CONVERSATION=<id> SAMPLE=<name>`, then correct the draft by hand. See [`eval/README.md`](eval/README.md).
 
+The golden data (meeting audio, reference transcripts, search questions) is **never in git**: `.gitignore` keeps only READMEs and format schemas under `eval/golden/`. It is stored and backed up on Eko's server, in `~/conversational_intelligence/eval-data` (private), over the same SSH login as the LLM tunnel:
+
+```bash
+make eval-sync        # copy newer files both ways; nothing is ever deleted
+make eval-sync-push   # this machine -> server
+make eval-sync-pull   # server -> this machine (a new laptop)
+```
+
 Desktop recorder: _to be filled in as it is built._
 
 ### What runs where

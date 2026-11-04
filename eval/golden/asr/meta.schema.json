@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Transcription golden sample: meta.json",
+  "description": "eval/golden/asr/<sample>/meta.json. Next to it: audio/<track>.<ext>, reference_transcript.txt ('[mic 0:13.94-0:43.06] text' lines) and reference_turns.tsv (track, start, end, speaker). Only 'verified' samples are scored.",
+  "type": "object",
+  "required": ["id", "reference_status", "tracks"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+    "title": {"type": "string"},
+    "language": {"type": "string", "description": "hi | en | hinglish"},
+    "meeting_type": {"enum": ["online", "in_room"]},
+    "reference_status": {"enum": ["draft", "verified"]},
+    "tracks": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["source", "audio", "sha256"],
+        "properties": {
+          "source": {"enum": ["mic", "system"]},
+          "audio": {"type": "string", "description": "path relative to the sample folder"},
+          "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+        }
+      }
+    },
+    "drafted_from": {
+      "type": "object",
+      "description": "Where make eval-draft took it from (conversation, transcript version, models)."
+    },
+    "notes": {"type": "string"}
+  }
+}

@@ -1,4 +1,4 @@
-.PHONY: up down migrate dev llm-tokenizer eval eval-draft llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health
+.PHONY: up down migrate dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-draft llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -86,6 +86,17 @@ eval: .env
 #   make eval-draft CONVERSATION=<id> SAMPLE=<name>
 eval-draft: .env
 	uv run python -m smriti_eval asr-draft "$(CONVERSATION)" "$(SAMPLE)"
+
+# Golden data (meeting audio, transcripts, questions) lives on Eko's server, never in git:
+# copy newer files both ways with ~/conversational_intelligence/eval-data (nothing is deleted).
+eval-sync: .env
+	python3 scripts/eval_sync.py
+
+eval-sync-push: .env
+	python3 scripts/eval_sync.py push
+
+eval-sync-pull: .env
+	python3 scripts/eval_sync.py pull
 
 lint:
 	uv run ruff check .

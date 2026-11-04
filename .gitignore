@@ -10,6 +10,11 @@ dist/
 node_modules/
 data/
 
-# Eval: meeting audio and run results stay on this machine (they hold meeting content).
-eval/golden/asr/*/audio/
+# Eval: golden data and run results hold meeting content (audio, transcripts, questions).
+# They live on Eko's server (`make eval-sync`), never in git. Only READMEs and the
+# *.schema.json files describing the formats are tracked.
+eval/golden/**
+!eval/golden/**/
+!eval/golden/**/README.md
+!eval/golden/**/*.schema.json
 eval/results/
