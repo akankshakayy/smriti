@@ -64,3 +64,14 @@ def sessions(test_engine: Engine) -> Iterator[sessionmaker[Session]]:
     with test_engine.begin() as conn:
         conn.execute(text(f"TRUNCATE {tables} CASCADE"))
     yield sessionmaker(test_engine, expire_on_commit=False)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_embedding_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests never call the embedding server (it is real when the tunnel is up)."""
+    from smriti_backend.llm.client import OpenAICompatibleEmbeddings
+
+    def refuse(self: object, texts: list[str]) -> object:
+        raise RuntimeError("a test called the real embedding endpoint; use a fake gateway")
+
+    monkeypatch.setattr(OpenAICompatibleEmbeddings, "embed", refuse)

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Search golden question: eval/golden/qa/<id>.json",
+  "description": "A question and the transcript segments that answer it. Runs through the real search as `as_user` (permissions apply). Only 'verified' questions are scored by make eval. Segment ids change when a meeting is re-transcribed: keep conversation_id, start_ms and text so the right lines can be found again.",
+  "type": "object",
+  "required": ["id", "question", "as_user", "reference_status", "expected"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+    "question": {"type": "string", "minLength": 2, "description": "As a person would ask it, in any language or script"},
+    "as_user": {"type": "string", "description": "Username the search runs as"},
+    "reference_status": {"enum": ["draft", "verified"]},
+    "expected": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["segment_id"],
+        "properties": {
+          "segment_id": {"type": "string", "format": "uuid"},
+          "conversation_id": {"type": "string", "format": "uuid"},
+          "start_ms": {"type": "integer"},
+          "text": {"type": "string", "description": "The segment's text, to find it again after a re-transcription"}
+        }
+      }
+    },
+    "filters": {
+      "type": "object",
+      "description": "Optional search filters: date_from, date_to (YYYY-MM-DD), speaker, conversation_id, workspace_id, person_id"
+    },
+    "notes": {"type": "string"}
+  }
+}

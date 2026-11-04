@@ -2,6 +2,7 @@
 permissions in its own query (rule 4) and writes the audit log (rule 5)."""
 
 import uuid
+from datetime import date
 
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -11,8 +12,11 @@ from smriti_backend.access.query import restrict_to_accessible
 from smriti_backend.agent.tools import RiskLevel, ToolContext, tool
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
-from smriti_backend.conversations.models import Conversation, TranscriptSegment
+from smriti_backend.conversations.models import Conversation
 from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.llm.embeddings import EmbeddingGateway, get_embedding_gateway
+from smriti_backend.search.service import Filters, search
+from smriti_backend.settings import get_settings
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
 
 
@@ -21,36 +25,47 @@ class ToolPermissionError(Exception):
     thing exists)."""
 
 
-def _like(q: str) -> str:
-    escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
-
-
 class SearchArgs(BaseModel):
-    query: str = Field(min_length=2, max_length=200, description="Words to look for")
+    query: str = Field(
+        min_length=2, max_length=200, description="What to look for, in any language"
+    )
     limit: int = Field(default=10, ge=1, le=50)
+    date_from: date | None = Field(default=None, description="Meetings on or after (YYYY-MM-DD)")
+    date_to: date | None = Field(default=None, description="Meetings on or before (YYYY-MM-DD)")
+    speaker: str | None = Field(default=None, description="Exact speaker name or label")
+    conversation_id: uuid.UUID | None = None
+    workspace_id: uuid.UUID | None = None
+
+
+# Tests replace this with a fake; in production, the server's bge-m3.
+def _embeddings() -> EmbeddingGateway | None:
+    return get_embedding_gateway()
 
 
 @tool(
     "search_transcripts",
-    "Keyword search over the transcripts of meetings the user can access. Returns "
-    "matching lines with their segment ids (cite them).",
+    "Search the meetings the user can access, by keyword (Devanagari and Roman "
+    "spellings match) and by meaning. Returns passages with their meeting, time, "
+    "speakers and the segment ids to cite.",
     SearchArgs,
     RiskLevel.READ,
 )
 def search_transcripts(ctx: ToolContext, args: SearchArgs) -> list[dict[str, object]]:
-    stmt = (
-        select(TranscriptSegment)
-        .where(
-            TranscriptSegment.text.ilike(_like(args.query), escape="\\"),
-            TranscriptSegment.transcript_id.in_(current_transcript_ids()),
-        )
-        .order_by(TranscriptSegment.conversation_id, TranscriptSegment.start_ms)
-        .limit(args.limit)
+    settings = get_settings()
+    filters = Filters(
+        args.date_from, args.date_to, args.speaker, None, args.workspace_id, args.conversation_id
     )
-    segments = ctx.db.scalars(
-        restrict_to_accessible(stmt, ctx.user, TranscriptSegment.conversation_id)
-    ).all()
+    results = search(
+        ctx.db,
+        ctx.user,
+        args.query,
+        filters=filters,
+        limit=args.limit,
+        candidates=settings.search_candidates,
+        rrf_k=settings.search_rrf_k,
+        min_similarity=settings.search_vector_min_similarity,
+        embeddings=_embeddings(),
+    )
     record(
         ctx.db,
         actor_id=ctx.user.id,
@@ -59,18 +74,21 @@ def search_transcripts(ctx: ToolContext, args: SearchArgs) -> list[dict[str, obj
         details={
             "via": "agent tool",
             "query": args.query,
-            "segment_ids": [str(s.id) for s in segments],
+            "mode": results.mode.value,
+            "chunk_ids": [str(h.chunk.id) for h in results.hits],
         },
     )
     return [
         {
-            "segment_id": str(s.id),
-            "conversation_id": str(s.conversation_id),
-            "start_ms": s.start_ms,
-            "speaker_label": s.speaker_label,
-            "text": s.text,
+            "conversation_id": str(h.chunk.conversation_id),
+            "conversation_title": h.conversation_title,
+            "start_ms": h.chunk.start_ms,
+            "end_ms": h.chunk.end_ms,
+            "speakers": h.chunk.speakers,
+            "segment_ids": h.chunk.segment_ids,
+            "text": h.chunk.text,
         }
-        for s in segments
+        for h in results.hits
     ]
 
 

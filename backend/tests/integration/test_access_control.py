@@ -22,7 +22,7 @@ from smriti_backend.conversations.models import (
     TranscriptSegment,
 )
 
-from .conftest import Actor, MakeActor
+from .conftest import Actor, MakeActor, index
 
 pytestmark = pytest.mark.integration
 
@@ -68,6 +68,7 @@ def world(client: TestClient, sessions: sessionmaker[Session], make_actor: MakeA
         session.add(segment)
         session.flush()
         segment_id = segment.id
+    index(sessions, conversation_id)
     return World(alice, bob, carol, dave, conversation_id, segment_id)
 
 
@@ -93,7 +94,7 @@ def listed_ids(client: TestClient, actor: Actor) -> set[str]:
 def search_hits(client: TestClient, actor: Actor, query: str = SECRET_WORD) -> list[dict]:
     response = client.get("/search", params={"q": query}, headers=actor.headers)
     assert response.status_code == 200
-    return response.json()
+    return response.json()["results"]
 
 
 def share(client: TestClient, world: World, by: Actor, to: Actor, level: str = "viewer") -> int:
@@ -113,7 +114,7 @@ def test_owner_can_read_list_and_search(client: TestClient, world: World) -> Non
     assert can_read_segments(client, world, world.alice)
     assert str(world.conversation_id) in listed_ids(client, world.alice)
     hits = search_hits(client, world.alice)
-    assert [h["id"] for h in hits] == [str(world.segment_id)]
+    assert [h["segment_ids"] for h in hits] == [[str(world.segment_id)]]
 
 
 # --- users without access ----------------------------------------------------
@@ -207,7 +208,7 @@ def test_admin_can_read_list_and_search_everything(client: TestClient, world: Wo
     assert can_read(client, world, world.carol)
     assert can_read_segments(client, world, world.carol)
     assert str(world.conversation_id) in listed_ids(client, world.carol)
-    assert [h["id"] for h in search_hits(client, world.carol)] == [str(world.segment_id)]
+    assert [h["segment_ids"] for h in search_hits(client, world.carol)] == [[str(world.segment_id)]]
 
 
 def test_admin_reads_are_audited(

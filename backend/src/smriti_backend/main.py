@@ -11,8 +11,10 @@ from smriti_backend.auth.router import router as auth_router
 from smriti_backend.context.admin_router import router as context_admin_router
 from smriti_backend.context.router import router as workspaces_router
 from smriti_backend.conversations.router import router as conversations_router
+from smriti_backend.conversations.speakers import router as speakers_router
 from smriti_backend.pipeline.router import router as pipeline_router
 from smriti_backend.recordings.router import router as recordings_router
+from smriti_backend.search.router import router as search_router
 from smriti_backend.summaries.router import router as summaries_router
 from smriti_backend.telemetry.router import router as telemetry_router
 from smriti_backend.telemetry.writer import get_telemetry
@@ -34,6 +36,8 @@ def create_app() -> FastAPI:
     app.include_router(admin_router)
     app.include_router(console_router)
     app.include_router(conversations_router)
+    app.include_router(speakers_router)
+    app.include_router(search_router)
     app.include_router(recordings_router)
     app.include_router(pipeline_router)
     app.include_router(summaries_router)

@@ -77,10 +77,10 @@ test: .env
 test-integration: .env
 	uv run pytest --integration
 
-# Transcription golden set (eval/golden/asr): WER, CER, missed speech, DER, RTF.
-# Results go to eval/results/asr/<time>-<commit>.json.
+# Golden sets: transcription (WER, CER, missed speech, DER, RTF) and search (recall@5,
+# recall@10, MRR). Results go to eval/results/<suite>/<time>-<commit>.json.
 eval: .env
-	uv run python -m smriti_eval asr
+	uv run python -m smriti_eval all
 
 # Draft a golden sample from a stored recording, to correct by hand:
 #   make eval-draft CONVERSATION=<id> SAMPLE=<name>

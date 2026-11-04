@@ -42,6 +42,7 @@ from smriti_backend.conversations.models import (
 )
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.search.reindex import request_reindex
 from smriti_backend.storage import Storage
 from smriti_worker.diarization import Diarizer, SpeakerTurn
 from smriti_worker.echo import (
@@ -481,6 +482,8 @@ def diarize_conversation(
                 },
             )
             queue.enqueue("summarize", {"conversation_id": str(conversation_id)}, session=session)
+            # The current version changed: rebuild the search chunks.
+            request_reindex(session, queue, conversation_id)
     except BaseException:
         if storage.exists(output_key):
             storage.delete(output_key)

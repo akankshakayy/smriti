@@ -1,8 +1,7 @@
 import uuid
 from datetime import datetime
-from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import exists, select
 from sqlalchemy.dialects.postgresql import insert
@@ -223,45 +222,6 @@ def list_segments(
             "transcript_ids": sorted({str(s.transcript_id) for s in segments}),
             "segment_count": len(segments),
         },
-        request=request,
-    )
-    db.commit()
-    return [SegmentOut.model_validate(s) for s in segments]
-
-
-def _like_pattern(text: str) -> str:
-    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
-
-
-@router.get("/search", response_model=list[SegmentOut])
-def search_segments(
-    user: CurrentUser,
-    db: DbSession,
-    request: Request,
-    q: Annotated[str, Query(min_length=2, max_length=200)],
-    limit: Annotated[int, Query(ge=1, le=100)] = 20,
-) -> list[SegmentOut]:
-    """Keyword search over the current transcript version of conversations the user
-    can access."""
-    stmt = (
-        select(TranscriptSegment)
-        .where(
-            TranscriptSegment.text.ilike(_like_pattern(q), escape="\\"),
-            TranscriptSegment.transcript_id.in_(current_transcript_ids()),
-        )
-        .order_by(TranscriptSegment.conversation_id, TranscriptSegment.start_ms)
-        .limit(limit)
-    )
-    segments = db.scalars(
-        restrict_to_accessible(stmt, user, TranscriptSegment.conversation_id)
-    ).all()
-    record(
-        db,
-        actor_id=user.id,
-        action=AuditAction.READ,
-        resource_type="search",
-        details={"query": q, "segment_ids": [str(s.id) for s in segments]},
         request=request,
     )
     db.commit()

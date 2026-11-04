@@ -109,7 +109,7 @@ export interface Summary {
   items: SummaryItem[];
 }
 
-export type StageName = "transcribe" | "diarize" | "summarize";
+export type StageName = "transcribe" | "diarize" | "summarize" | "index";
 export type StageState = "not_started" | "pending" | "running" | "succeeded" | "failed";
 /** running: the worker is on it (poll); anything else: nothing moves on its own. */
 export type PipelineState = "awaiting_audio" | "running" | "failed" | "succeeded" | "idle";
@@ -131,4 +131,32 @@ export interface ConversationStatus {
   conversation_id: string;
   state: PipelineState;
   stages: StageStatus[];
+}
+
+export interface SearchHit {
+  chunk_id: string;
+  conversation_id: string;
+  conversation_title: string;
+  meeting_date: string;
+  source: TrackSource | null;
+  start_ms: number;
+  end_ms: number;
+  /** Display names a person gave, else the anonymous labels ("Speaker 2", "Me"). */
+  speakers: string[];
+  /** The transcript segments it is made of: what a citation points at. */
+  segment_ids: string[];
+  text: string;
+  /** The text with matched words in [[double brackets]] (keyword matches only). */
+  highlight: string | null;
+  score: number;
+  keyword_rank: number | null;
+  vector_rank: number | null;
+}
+
+export interface SearchResponse {
+  query: string;
+  /** What ran: hybrid falls back to keyword when meaning search is unavailable. */
+  mode: "hybrid" | "keyword" | "vector";
+  note: string | null;
+  results: SearchHit[];
 }

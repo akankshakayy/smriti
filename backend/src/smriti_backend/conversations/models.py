@@ -107,3 +107,21 @@ class TranscriptSegment(Base):
     start_ms: Mapped[int]
     end_ms: Mapped[int]
     text: Mapped[str] = mapped_column(Text)
+
+
+class SpeakerName(Base):
+    """A display name a person gave an anonymous speaker label ("Speaker 2" is Priya).
+    Set by an editor, never guessed (rule 3); used where speakers are shown and
+    searched."""
+
+    __tablename__ = "speaker_names"
+
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), primary_key=True
+    )
+    speaker_label: Mapped[str] = mapped_column(String(100), primary_key=True)
+    display_name: Mapped[str] = mapped_column(String(200))
+    set_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
