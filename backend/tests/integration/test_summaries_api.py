@@ -152,6 +152,7 @@ def test_summary_follows_conversation_access(
     )
 
     assert client.get(f"/conversations/{cid}/summary", headers=bob.headers).status_code == 200
-    assert client.get(f"/conversations/{cid}/summary", headers=admin.headers).status_code == 200
+    # Admins only through break-glass (test_break_glass.py).
+    assert client.get(f"/conversations/{cid}/summary", headers=admin.headers).status_code == 404
     assert client.get(f"/conversations/{cid}/summary", headers=stranger.headers).status_code == 404
     assert client.get(f"/conversations/{cid}/summary").status_code == 401

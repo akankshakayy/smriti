@@ -1,6 +1,6 @@
 """Imports every ORM model so Base.metadata is complete (used by Alembic)."""
 
-from smriti_backend.access.models import ConversationAccess
+from smriti_backend.access.models import BreakGlassGrant, ConversationAccess
 from smriti_backend.agent.models import AgentRun, AgentStep, ToolApproval, ToolSetting
 from smriti_backend.audit.models import AuditLog
 from smriti_backend.auth.models import RefreshToken, User
@@ -31,6 +31,7 @@ __all__ = [
     "AgentRun",
     "AgentStep",
     "AudioTrack",
+    "BreakGlassGrant",
     "AuditLog",
     "ContextSummary",
     "Conversation",

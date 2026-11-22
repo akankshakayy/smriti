@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from smriti_backend.access.break_glass_router import router as break_glass_router
 from smriti_backend.admin.console import router as console_router
 from smriti_backend.admin.router import router as admin_router
 from smriti_backend.agent.router import router as approvals_router
@@ -36,6 +37,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(admin_router)
     app.include_router(console_router)
+    app.include_router(break_glass_router)
     app.include_router(conversations_router)
     app.include_router(speakers_router)
     app.include_router(search_router)

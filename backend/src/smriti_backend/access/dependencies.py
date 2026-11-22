@@ -5,12 +5,14 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy import select
 
+from smriti_backend.access.break_glass import audit_reads
 from smriti_backend.access.models import AccessLevel
 from smriti_backend.access.query import restrict_to_accessible
 from smriti_backend.api.deps import DbSession, SessionFactory
 from smriti_backend.audit.logger import record_now
 from smriti_backend.audit.models import AuditAction, AuditOutcome
 from smriti_backend.auth.dependencies import CurrentUser
+from smriti_backend.auth.models import Role
 from smriti_backend.conversations.models import Conversation
 
 
@@ -37,6 +39,12 @@ def require_conversation_access(
 
         conversation = find(level)
         if conversation is not None:
+            if user.role == Role.ADMIN:
+                # Own transaction: the read is on record even if the request fails later.
+                with factory.begin() as session:
+                    audit_reads(
+                        session, user, [conversation.id], via="conversation", request=request
+                    )
             return conversation
 
         visible = level != AccessLevel.VIEWER and find(AccessLevel.VIEWER) is not None

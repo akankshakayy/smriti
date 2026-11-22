@@ -234,12 +234,13 @@ def test_access_to_tracks(
     assert upload(client, stranger, conversation_id, "mic").status_code == 404
     assert upload(client, viewer, conversation_id, "mic").status_code == 403
     assert upload(client, editor, conversation_id, "mic").status_code == 201
-    assert upload(client, admin, conversation_id, "system").status_code == 201
+    assert upload(client, admin, conversation_id, "system").status_code == 404  # no content rights
+    assert upload(client, editor, conversation_id, "system").status_code == 201
     assert complete(client, viewer, conversation_id).status_code == 403
     assert complete(client, stranger, conversation_id).status_code == 404
 
     # Listing and downloading need viewer access.
-    for actor, expected in ((stranger, 404), (viewer, 200), (admin, 200)):
+    for actor, expected in ((stranger, 404), (viewer, 200), (admin, 404)):
         listed = client.get(f"/conversations/{conversation_id}/tracks", headers=actor.headers)
         audio = client.get(
             f"/conversations/{conversation_id}/tracks/mic/audio", headers=actor.headers

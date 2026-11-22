@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 
+from smriti_backend.access.break_glass import audit_reads
 from smriti_backend.api.deps import AppSettings, DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
@@ -119,5 +120,6 @@ def search_chunks(
         },
         request=request,
     )
+    audit_reads(db, user, {r.conversation_id for r in out.results}, via="search", request=request)
     db.commit()
     return out

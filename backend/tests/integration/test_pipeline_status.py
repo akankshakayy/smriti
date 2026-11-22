@@ -162,14 +162,16 @@ def test_status_needs_access_and_is_audited(
     run(queue, "transcribe", cid, "failed")
 
     assert client.get(f"/conversations/{cid}/status", headers=mallory.headers).status_code == 404
-    assert status_of(client, admin, cid)["state"] == "failed"
+    # Admins have no access to meetings by default either.
+    assert client.get(f"/conversations/{cid}/status", headers=admin.headers).status_code == 404
+    assert status_of(client, alice, cid)["state"] == "failed"
     with sessions() as session:
         reads = session.scalars(
             select(AuditLog).where(
                 AuditLog.resource_type == "pipeline_status", AuditLog.resource_id == str(cid)
             )
         ).all()
-    assert [r.actor_user_id for r in reads] == [admin.id]
+    assert [r.actor_user_id for r in reads] == [alice.id]
 
 
 def test_retry_queues_the_failed_stage_once(

@@ -10,29 +10,39 @@ control is applied in SQL before any row is retrieved (CLAUDE.md rule 4).
 Who can access what:
 - owner: everything about their own conversations
 - shared users: what their grant's level allows (viewer or editor)
-- admins: can view and edit every conversation, but cannot share ones they
-  do not own (sharing stays with the owner)
+- admins: nothing more by default (their rights are users, roles, tools,
+  settings and the admin API). With an active break-glass grant
+  (`access.models.BreakGlassGrant`: one conversation, a written reason, a time
+  limit) an admin may view, never edit or share, that conversation. Expiry is
+  checked against the database clock in this query, so it needs no job.
 """
 
 from typing import Any, TypeVar
 
-from sqlalchemy import Select, select, union
+from sqlalchemy import Select, func, select, union
 from sqlalchemy.orm import InstrumentedAttribute, Session
 from sqlalchemy.sql.selectable import CompoundSelect
 
-from smriti_backend.access.models import AccessLevel, ConversationAccess
+from smriti_backend.access.models import AccessLevel, BreakGlassGrant, ConversationAccess
 from smriti_backend.auth.models import Role, User
 from smriti_backend.conversations.models import Conversation
 
 S = TypeVar("S", bound=Select[Any])
 
 
-def accessible_conversation_ids(
+def active_break_glass(user: User) -> Select[Any]:
+    """SQL selecting the conversation ids of `user`'s active break-glass grants."""
+    return select(BreakGlassGrant.conversation_id).where(
+        BreakGlassGrant.admin_id == user.id,
+        BreakGlassGrant.revoked_at.is_(None),
+        BreakGlassGrant.expires_at > func.now(),
+    )
+
+
+def direct_conversation_ids(
     user: User, level: AccessLevel = AccessLevel.VIEWER
 ) -> Select[Any] | CompoundSelect:
-    """SQL selecting the ids of conversations `user` can access at `level` or above."""
-    if user.role == Role.ADMIN and level != AccessLevel.OWNER:
-        return select(Conversation.id)
+    """Owned or shared with `user` at `level` or above (no break-glass)."""
     owned = select(Conversation.id).where(Conversation.owner_id == user.id)
     if level == AccessLevel.OWNER:
         return owned
@@ -41,6 +51,17 @@ def accessible_conversation_ids(
         ConversationAccess.level.in_(level.at_least()),
     )
     return union(owned, shared)
+
+
+def accessible_conversation_ids(
+    user: User, level: AccessLevel = AccessLevel.VIEWER
+) -> Select[Any] | CompoundSelect:
+    """SQL selecting the ids of conversations `user` can access at `level` or above."""
+    direct = direct_conversation_ids(user, level)
+    if user.role == Role.ADMIN and level == AccessLevel.VIEWER:
+        # Break-glass is read-only, and only while the user is still an admin.
+        return union(direct, active_break_glass(user))
+    return direct
 
 
 def restrict_to_accessible(
@@ -68,6 +89,8 @@ def access_level(db: Session, user: User, conversation: Conversation) -> AccessL
             ConversationAccess.user_id == user.id,
         )
     )
-    if user.role == Role.ADMIN and (grant is None or grant.rank < AccessLevel.EDITOR.rank):
-        return AccessLevel.EDITOR
+    if grant is None and user.role == Role.ADMIN:
+        stmt = active_break_glass(user).where(BreakGlassGrant.conversation_id == conversation.id)
+        if db.scalar(stmt) is not None:
+            return AccessLevel.VIEWER
     return grant
