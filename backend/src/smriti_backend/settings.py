@@ -128,6 +128,8 @@ class Settings(BaseSettings):
     context_engine_for_summaries: bool = False
     # Language the summary is written in (quotes stay as spoken).
     summary_language: str = "English"
+    # The organization's time zone: "by Friday", "today" and overdue are judged in it.
+    local_timezone: str = "Asia/Kolkata"
     # Questions about past meetings (smriti_backend.qa): searches the planner may run,
     # passages kept per search, passages given to the answer prompt in all, and claims.
     qa_max_searches: int = Field(default=3, ge=1, le=10)
