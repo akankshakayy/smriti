@@ -26,6 +26,7 @@ from smriti_backend.conversations.models import (
     TranscriptSegment,
 )
 from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.guardrails.service import flagged_segments
 from smriti_backend.pii.detect import PiiKind
 from smriti_backend.pii.service import can_see_raw, redacted_texts
 from smriti_backend.pipeline.status import PipelineState, pipeline_states
@@ -77,6 +78,8 @@ class SegmentOut(BaseModel):
     text: str
     # PII kinds hidden in this segment (empty in the raw view).
     redacted: list[str] = []
+    # Detector patterns if the line looks like an instruction to an AI (plan 6.3).
+    instruction_flags: list[str] = []
 
 
 class ShareRequest(BaseModel):
@@ -254,12 +257,17 @@ def list_segments(
         request=request,
     )
     db.commit()
+    flags = flagged_segments(db, [s.id for s in segments])
     if view == "raw":
-        return [SegmentOut.model_validate(s) for s in segments]
+        raw = [SegmentOut.model_validate(s) for s in segments]
+        for out in raw:
+            out.instruction_flags = flags.get(out.id, [])
+        return raw
     texts = redacted_texts(db, segments)
     outs = []
     for s in segments:
         out = SegmentOut.model_validate(s)
+        out.instruction_flags = flags.get(s.id, [])
         out.text = texts[s.id]
         out.redacted = [k.value for k in PiiKind if f"[{k.value.upper()}]" in out.text]
         outs.append(out)

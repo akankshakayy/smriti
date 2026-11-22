@@ -2,7 +2,7 @@
 
 Off (the default): the prompt sent is byte-identical to summary.extract@2, the
 published template is untouched, and the stage builds no context. On: each
-part's prompt is summary.extract@3 with the lines verbatim plus the relevant
+part's prompt is summary.extract@5 with the lines verbatim plus the relevant
 glossary terms, and the manifest is stored with the snapshot."""
 
 import hashlib
@@ -11,6 +11,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape
 
 import pytest
 from sqlalchemy import select
@@ -52,18 +53,23 @@ LINES = [
 ]
 
 
-def test_with_the_engine_off_the_prompt_is_byte_identical_to_summary_extract_v2() -> None:
+def test_with_the_engine_off_the_prompt_is_exactly_summary_extract_v4() -> None:
     gateway, client, _ = fake_gateway([REPLY])
 
     summarize_lines(LINES, gateway, 12_000, "English")  # no builder: the default
 
-    expected = get_prompt("summary.extract", 2).render(
-        max_points="8", language="English", transcript="\n".join(line.render() for line in LINES)
+    expected = get_prompt("summary.extract", 4).render(
+        max_points="8",
+        language="English",
+        transcript="\n".join(escape(line.render()) for line in LINES),
     )
     assert client.calls == [expected.messages]
     sent = json.dumps(client.calls[0], ensure_ascii=False).encode()
     assert sent == json.dumps(expected.messages, ensure_ascii=False).encode()
-    assert "&amp;" not in client.calls[0][1]["content"]  # v2 sends lines as they are
+    # v4 escapes the lines (plan 6.3): what was said cannot close the data block.
+    assert (
+        "&amp;" in client.calls[0][1]["content"] and "<done>" not in client.calls[0][1]["content"]
+    )
 
 
 def test_the_published_v2_template_is_untouched() -> None:
@@ -130,8 +136,8 @@ def test_with_the_engine_on_prompts_carry_relevant_context(
     )
 
     [messages] = client.calls
-    v3 = get_prompt("summary.extract", 3).render(max_points="8", language="English", context="")
-    assert messages[0] == v3.messages[0]  # the v3 system prompt
+    v5 = get_prompt("summary.extract", 5).render(max_points="8", language="English", context="")
+    assert messages[0] == v5.messages[0]  # the v5 system prompt (v3 + the security rule)
     user = messages[1]["content"]
     assert "<glossary>" in user and "Aadhaar Enabled Payment System" in user
     assert "Customer Service Point" not in user  # not mentioned: not included
@@ -141,7 +147,7 @@ def test_with_the_engine_on_prompts_carry_relevant_context(
     with sessions() as db:
         summary = db.get(Summary, summary_id)
         snapshot = db.scalars(select(LLMSnapshot)).one()
-    assert summary is not None and summary.prompt_version == "summary.extract@3;summary.merge@2"
-    assert snapshot.template_name == "summary.extract" and snapshot.template_version == 3
+    assert summary is not None and summary.prompt_version == "summary.extract@5;summary.merge@3"
+    assert snapshot.template_name == "summary.extract" and snapshot.template_version == 5
     assert {c["layer"] for c in snapshot.context} == {"global", "session"}
     assert all(c["tokens"] for c in snapshot.context)

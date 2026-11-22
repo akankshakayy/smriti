@@ -94,7 +94,7 @@ def test_run_writes_scores_and_skips_nothing(
         "unanswerable": 1,
     }
     assert result["config"]["model"] == "fake-llm:test"
-    assert result["config"]["prompts"] == "qa.plan@1;qa.answer@1;qa.verify@1"
+    assert result["config"]["prompts"] == "qa.plan@2;qa.answer@2;qa.verify@2"
     assert path.name.startswith("20261122T000000Z-")
     assert json.loads(path.read_text())["suite"] == "answers"
     assert "TOTAL" in answer_eval.format_table(result)

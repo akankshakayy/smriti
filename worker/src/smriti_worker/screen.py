@@ -1,6 +1,6 @@
-"""The `screen` stage (plan 6.2): PII spans of the meeting's current transcript
-version, after diarization and before summarization and indexing, so neither
-the LLM nor the search index ever sees unredacted PII.
+"""The `screen` stage (plan 6.2, 6.3): PII spans and instruction flags of the
+meeting's current transcript version, after diarization and before summarization
+and indexing, so neither the LLM nor the search index ever sees unredacted PII.
 
     diarize -> screen -> summarize
                       -> index
@@ -20,6 +20,7 @@ from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.conversations.models import Conversation, Transcript
 from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.guardrails.service import flag_transcript
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.pii.detect import DETECTOR_VERSION
 from smriti_backend.pii.models import PiiScreening
@@ -49,6 +50,8 @@ def screen_conversation(
         if transcript_id is None:
             raise ScreenInputError(f"conversation {conversation_id} has no transcript")
         count = screen_transcript(session, conversation_id, transcript_id)
+        # Lines that look like instructions to an AI (plan 6.3): flagged, never changed.
+        flags = flag_transcript(session, conversation_id, transcript_id)
         record(
             session,
             actor_id=None,  # the pipeline, not a user
@@ -59,6 +62,7 @@ def screen_conversation(
                 "conversation_id": str(conversation_id),
                 "detector_version": DETECTOR_VERSION,
                 "span_count": count,
+                "instruction_flags": flags,
             },
         )
         queue.enqueue("summarize", {"conversation_id": str(conversation_id)}, session=session)
