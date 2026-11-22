@@ -49,6 +49,9 @@ class ConversationOut(BaseModel):
     meeting_type: MeetingType
     created_at: datetime
     recording_completed_at: datetime | None
+    # When the recorder confirmed participants were told (web/desktop recorder).
+    recording_consent_at: datetime | None = None
+    recording_notice_version: str | None = None
     has_transcript: bool = False
     # A diarized version exists: segments carry anonymous speaker labels.
     has_speakers: bool = False

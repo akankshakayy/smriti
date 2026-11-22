@@ -117,6 +117,7 @@ export interface RequestOptions {
   method?: string;
   json?: unknown;
   body?: BodyInit;
+  headers?: Record<string, string>;
   query?: Record<string, string | number | undefined>;
   signal?: AbortSignal;
 }
@@ -133,7 +134,7 @@ function buildUrl(path: string, query?: RequestOptions["query"]): string {
 /** fetch with auth; refreshes once on 401. Throws ApiError on failure. */
 export async function rawRequest(path: string, options: RequestOptions = {}): Promise<Response> {
   const send = () => {
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...(options.headers ?? {}) };
     if (tokens.accessToken) headers.Authorization = `Bearer ${tokens.accessToken}`;
     if (options.json !== undefined) headers["Content-Type"] = "application/json";
     return fetch(buildUrl(path, options.query), {
