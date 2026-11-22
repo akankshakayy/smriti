@@ -21,7 +21,7 @@ import signal
 import threading
 import time
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from multiprocessing.connection import Connection
 from typing import Any
@@ -240,12 +240,13 @@ def run_once(
     handlers: dict[str, Handler],
     config: RunnerConfig | None = None,
     telemetry: TelemetrySink | None = None,
+    skip_stages: Collection[str] = (),
 ) -> bool:
-    """Run at most one job. Returns False if there was nothing to do. With
-    `telemetry`, each finished job is recorded as a pipeline_stage_finished event
-    (outcome: succeeded, retry, failed or lost)."""
+    """Run at most one job, not of `skip_stages`. Returns False if there was nothing
+    to do. With `telemetry`, each finished job is recorded as a
+    pipeline_stage_finished event (outcome: succeeded, retry, failed or lost)."""
     config = config or RunnerConfig()
-    job = queue.claim_next()
+    job = queue.claim_next(skip_stages)
     if job is None:
         return False
     started = time.monotonic()
@@ -303,6 +304,7 @@ def run_forever(
     stop: threading.Event,
     config: RunnerConfig | None = None,
     telemetry: TelemetrySink | None = None,
+    paused_stages: Callable[[], Collection[str]] = lambda: (),
 ) -> None:
     # Jobs left running by a worker that died are taken back by claim_next once
     # their lease runs out; nothing to do at startup.
@@ -317,7 +319,8 @@ def run_forever(
     )
     while not stop.is_set():
         try:
-            did_work = run_once(queue, handlers, config, telemetry)
+            # E.g. the AI stages while an admin has switched AI off: left waiting.
+            did_work = run_once(queue, handlers, config, telemetry, paused_stages())
         except OperationalError as exc:
             logger.error("database unavailable, retrying in %ss: %s", poll_interval, exc.orig)
             did_work = False

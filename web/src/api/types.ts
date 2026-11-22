@@ -164,7 +164,7 @@ export interface SearchResponse {
 /** Context sources a person may switch off for a question. */
 export type SwitchableSource = "glossary" | "people" | "workspace_notes" | "pinned_meetings";
 
-export type QuestionStatus = "pending" | "running" | "answered" | "unknown" | "failed";
+export type QuestionStatus = "pending" | "running" | "answered" | "unknown" | "failed" | "stopped";
 
 export interface Citation {
   segment_id: string;

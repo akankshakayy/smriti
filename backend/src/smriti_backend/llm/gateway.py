@@ -19,6 +19,7 @@ from smriti_backend.db import get_sessionmaker
 from smriti_backend.llm.client import ChatClient, ChatResult, OpenAICompatibleChat
 from smriti_backend.llm.models import LLMSnapshot, SnapshotStatus
 from smriti_backend.llm.prompts import RenderedPrompt
+from smriti_backend.llm.switch import AISwitch, DatabaseAISwitch
 from smriti_backend.settings import get_settings
 
 
@@ -69,9 +70,13 @@ class PostgresSnapshotStore:
 
 
 class LLMGateway:
-    def __init__(self, client: ChatClient, store: SnapshotStore) -> None:
+    def __init__(
+        self, client: ChatClient, store: SnapshotStore, switch: AISwitch | None = None
+    ) -> None:
         self._client = client
         self._store = store
+        # The global AI kill switch, checked before every call (None: always on).
+        self._switch = switch
 
     @property
     def model_name(self) -> str:
@@ -85,7 +90,10 @@ class LLMGateway:
         conversation_id: uuid.UUID | None = None,
         context: Sequence[ContextItem] = (),
     ) -> Completion:
-        """The LLM's JSON reply to `prompt`; the call is recorded as a snapshot."""
+        """The LLM's JSON reply to `prompt`; the call is recorded as a snapshot.
+        AIDisabledError (nothing is sent) while AI is switched off."""
+        if self._switch is not None:
+            self._switch.check()
         snapshot = LLMSnapshot(
             id=uuid.uuid4(),
             purpose=purpose,
@@ -121,6 +129,9 @@ class LLMGateway:
 
 @lru_cache
 def get_gateway() -> LLMGateway:
+    sessions = get_sessionmaker()
     return LLMGateway(
-        OpenAICompatibleChat(get_settings()), PostgresSnapshotStore(get_sessionmaker())
+        OpenAICompatibleChat(get_settings()),
+        PostgresSnapshotStore(sessions),
+        DatabaseAISwitch(sessions),
     )

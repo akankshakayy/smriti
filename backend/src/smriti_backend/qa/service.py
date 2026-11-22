@@ -13,10 +13,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.access.query import restrict_to_accessible
+from smriti_backend.agent.harness import STOP_MESSAGES, AgentStopped
+from smriti_backend.agent.models import StopReason
 from smriti_backend.auth.models import User
 from smriti_backend.context.assembler import Source, Switches
 from smriti_backend.conversations.models import Conversation, SpeakerName, TranscriptSegment
 from smriti_backend.jobs import Job, JobQueue, JobStatus
+from smriti_backend.llm import AIDisabledError
 from smriti_backend.qa.agent import QAAgent
 from smriti_backend.qa.models import DONE, Question, QuestionSource, QuestionStatus
 
@@ -87,7 +90,20 @@ def run_question(question_id: uuid.UUID, sessions: sessionmaker[Session], agent:
         row.status = QuestionStatus.RUNNING
         user_id, text = row.user_id, row.question
         conversation_id, switches = row.conversation_id, switches_of(row.switches)
-    result = agent.answer(user_id, text, conversation_id=conversation_id, switches=switches)
+    try:
+        result = agent.answer(user_id, text, conversation_id=conversation_id, switches=switches)
+    except (AgentStopped, AIDisabledError) as exc:
+        with sessions.begin() as db:
+            row = db.get(Question, question_id, with_for_update=True)
+            if row is not None:
+                row.status = QuestionStatus.STOPPED
+                row.error = (
+                    str(exc)
+                    if isinstance(exc, AgentStopped)
+                    else STOP_MESSAGES[StopReason.AI_DISABLED]
+                )
+                row.finished_at = datetime.now(UTC)
+        return
     with sessions.begin() as db:
         row = db.get(Question, question_id, with_for_update=True)
         if row is None:

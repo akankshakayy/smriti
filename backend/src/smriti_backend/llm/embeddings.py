@@ -16,6 +16,7 @@ from smriti_backend.db import get_sessionmaker
 from smriti_backend.llm.client import EmbeddingClient, OpenAICompatibleEmbeddings
 from smriti_backend.llm.gateway import ContextItem, PostgresSnapshotStore, SnapshotStore
 from smriti_backend.llm.models import LLMSnapshot, SnapshotStatus
+from smriti_backend.llm.switch import AISwitch, DatabaseAISwitch
 from smriti_backend.settings import get_settings
 
 TEMPLATE = "(embedding)"
@@ -28,10 +29,18 @@ class Embeddings:
 
 
 class EmbeddingGateway:
-    def __init__(self, client: EmbeddingClient, store: SnapshotStore, batch_size: int = 16) -> None:
+    def __init__(
+        self,
+        client: EmbeddingClient,
+        store: SnapshotStore,
+        batch_size: int = 16,
+        switch: AISwitch | None = None,
+    ) -> None:
         self._client = client
         self._store = store
         self._batch_size = batch_size
+        # The global AI kill switch, checked before every call (None: always on).
+        self._switch = switch
 
     @property
     def model_name(self) -> str:
@@ -49,7 +58,10 @@ class EmbeddingGateway:
         conversation_id: uuid.UUID | None = None,
         context: Sequence[ContextItem] = (),
     ) -> list[list[float]]:
-        """Vectors for `texts`, in order; one snapshot per batch."""
+        """Vectors for `texts`, in order; one snapshot per batch. AIDisabledError
+        (nothing is sent) while AI is switched off."""
+        if self._switch is not None:
+            self._switch.check()
         vectors: list[list[float]] = []
         items = list(context)
         for start in range(0, len(texts), self._batch_size):
@@ -97,8 +109,10 @@ class EmbeddingGateway:
 @lru_cache
 def get_embedding_gateway() -> EmbeddingGateway:
     s = get_settings()
+    sessions = get_sessionmaker()
     return EmbeddingGateway(
         OpenAICompatibleEmbeddings(s),
-        PostgresSnapshotStore(get_sessionmaker()),
+        PostgresSnapshotStore(sessions),
         s.embedding_batch_size,
+        DatabaseAISwitch(sessions),
     )

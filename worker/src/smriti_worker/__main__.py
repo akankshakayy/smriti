@@ -18,6 +18,7 @@ from types import FrameType
 
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
+from smriti_backend.killswitch.service import AI_STAGES, ai_enabled
 from smriti_backend.settings import get_settings
 from smriti_backend.telemetry.direct import DirectTelemetry
 from smriti_worker import diarize, index, summarize
@@ -39,13 +40,21 @@ def _run() -> None:
     signal.signal(signal.SIGINT, request_stop)
     signal.signal(signal.SIGTERM, request_stop)
     settings = get_settings()
+    sessions = get_sessionmaker()
+
+    def paused_stages() -> frozenset[str]:
+        # The global AI kill switch: AI stages wait (not fail) while it is off.
+        with sessions() as db:
+            return frozenset() if ai_enabled(db) else AI_STAGES
+
     run_forever(
         get_job_queue(),
         HANDLERS,
         settings.worker_poll_interval_seconds,
         stop,
         RunnerConfig.from_settings(settings),
-        DirectTelemetry(get_sessionmaker()),
+        DirectTelemetry(sessions),
+        paused_stages,
     )
 
 

@@ -1,6 +1,7 @@
 import threading
 import time
 import uuid
+from collections.abc import Collection
 from typing import Any
 
 from sqlalchemy.exc import OperationalError
@@ -33,8 +34,11 @@ class FakeQueue:
         self.jobs.append(ClaimedJob(job_id, stage, payload, 1, max_attempts or 3, uuid.uuid4()))
         return job_id
 
-    def claim_next(self) -> ClaimedJob | None:
-        return self.jobs.pop(0) if self.jobs else None
+    def claim_next(self, skip_stages: Collection[str] = ()) -> ClaimedJob | None:
+        for i, job in enumerate(self.jobs):
+            if job.stage not in skip_stages:
+                return self.jobs.pop(i)
+        return None
 
     def heartbeat(self, job: ClaimedJob) -> bool:
         self.heartbeats += 1
@@ -129,7 +133,7 @@ def test_run_forever_drains_and_stops() -> None:
     queue = FakeQueue([job("ping"), job("ping")])
     original_claim = queue.claim_next
 
-    def claim_then_stop_when_empty() -> ClaimedJob | None:
+    def claim_then_stop_when_empty(skip: Collection[str] = ()) -> ClaimedJob | None:
         claimed = original_claim()
         if claimed is None:
             stop.set()
@@ -147,7 +151,7 @@ def test_run_forever_survives_database_outage() -> None:
     queue = FakeQueue()
     calls = 0
 
-    def flaky_claim() -> ClaimedJob | None:
+    def flaky_claim(skip: Collection[str] = ()) -> ClaimedJob | None:
         nonlocal calls
         calls += 1
         if calls == 1:
@@ -189,3 +193,16 @@ def test_a_result_after_the_lease_was_taken_over_is_not_recorded() -> None:
     assert run_once(queue, handlers_for("slow", lambda _p: time.sleep(0.05)), INLINE) is True
 
     assert (queue.succeeded, queue.failed) == ([], [])
+
+
+def test_paused_stages_are_left_waiting() -> None:
+    queue = FakeQueue()
+    queue.enqueue("summarize", {})
+    seen: list[dict[str, Any]] = []
+    assert (
+        run_once(queue, handlers_for("summarize", seen.append), INLINE, None, {"summarize"})
+        is False
+    )
+    assert seen == [] and len(queue.jobs) == 1  # still waiting, not failed
+    assert run_once(queue, handlers_for("summarize", seen.append), INLINE) is True
+    assert len(seen) == 1

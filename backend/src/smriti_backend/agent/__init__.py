@@ -3,12 +3,19 @@ per-tool kill switches, and human approval of write and external tools
 (CLAUDE.md, "Harness engineering")."""
 
 from smriti_backend.agent import builtin_tools  # noqa: F401  (registers the tools)
-from smriti_backend.agent.harness import AgentSession, ApprovalError, ToolResult, decide
+from smriti_backend.agent.harness import (
+    AgentSession,
+    AgentStopped,
+    ApprovalError,
+    ToolResult,
+    decide,
+)
 from smriti_backend.agent.tools import REGISTRY, RiskLevel, Tool, ToolContext, ToolRegistry, tool
 
 __all__ = [
     "REGISTRY",
     "AgentSession",
+    "AgentStopped",
     "ApprovalError",
     "RiskLevel",
     "Tool",

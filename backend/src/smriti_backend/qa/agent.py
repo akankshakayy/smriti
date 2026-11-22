@@ -37,7 +37,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.access.query import restrict_to_accessible
-from smriti_backend.agent import REGISTRY, AgentSession, ToolRegistry
+from smriti_backend.agent import REGISTRY, AgentSession, AgentStopped, ToolRegistry
 from smriti_backend.agent.models import StepStatus
 from smriti_backend.auth.models import User
 from smriti_backend.context.assembler import (
@@ -164,6 +164,8 @@ class QAAgent:
         )
         try:
             result = self._run(session, user_id, question, conversation_id, switches or Switches())
+        except AgentStopped:
+            raise  # the run is already marked stopped, with its reason
         except Exception as exc:
             session.finish(error=f"{type(exc).__name__}: {exc}"[:2000])
             raise

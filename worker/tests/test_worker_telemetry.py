@@ -2,7 +2,7 @@
 own transaction; telemetry never fails a job."""
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import UTC, datetime
 from typing import Any
 
@@ -31,7 +31,7 @@ class Queue:
         self.holds_lease = holds_lease
         self.results: list[str] = []
 
-    def claim_next(self) -> ClaimedJob | None:
+    def claim_next(self, skip_stages: Collection[str] = ()) -> ClaimedJob | None:
         job, self.job = self.job, None  # type: ignore[assignment]
         return job
 

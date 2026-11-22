@@ -31,9 +31,13 @@ class QuestionStatus(StrEnum):
     # Nothing in what the user can access supports an answer (rule 3).
     UNKNOWN = "unknown"
     FAILED = "failed"
+    # A guardrail ended the run (AI switched off, a limit hit): `error` says which.
+    STOPPED = "stopped"
 
 
-DONE = frozenset({QuestionStatus.ANSWERED, QuestionStatus.UNKNOWN, QuestionStatus.FAILED})
+DONE = frozenset(
+    {QuestionStatus.ANSWERED, QuestionStatus.UNKNOWN, QuestionStatus.FAILED, QuestionStatus.STOPPED}
+)
 
 
 class Question(Base):
