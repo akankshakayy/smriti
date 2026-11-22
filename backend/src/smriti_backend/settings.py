@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     access_token_ttl_minutes: int = Field(default=15, gt=0)
     # Break-glass: how long an admin's read access to one conversation lasts.
     break_glass_minutes: int = Field(default=120, ge=1, le=24 * 60)
+    # Maker-checker for break-glass: a second admin must approve before access starts.
+    # Off until a second approver is named (plan 0.6).
+    break_glass_requires_approval: bool = False
     refresh_token_ttl_days: int = Field(default=7, gt=0)
 
     # Relative paths resolve against the working directory (the repo root via make).

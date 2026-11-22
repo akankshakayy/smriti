@@ -19,8 +19,10 @@ from smriti_backend.conversations.models import (
     Transcript,
     TranscriptSegment,
 )
+from smriti_backend.governance.models import ApprovalRequest
 from smriti_backend.jobs.models import Job
 from smriti_backend.llm.models import LLMSnapshot
+from smriti_backend.notifications.models import Notification
 from smriti_backend.qa.models import Question, QuestionSource
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.search.models import SearchChunk
@@ -30,6 +32,7 @@ from smriti_backend.telemetry.models import TelemetryEvent
 __all__ = [
     "AgentRun",
     "AgentStep",
+    "ApprovalRequest",
     "AudioTrack",
     "BreakGlassGrant",
     "AuditLog",
@@ -39,6 +42,7 @@ __all__ = [
     "ConversationAccess",
     "Job",
     "LLMSnapshot",
+    "Notification",
     "Person",
     "PinnedItem",
     "PinnedNote",

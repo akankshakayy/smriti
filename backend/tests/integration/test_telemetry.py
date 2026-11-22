@@ -234,7 +234,8 @@ def test_admin_console_lists_events_and_snapshots(
     only = client_with.get(
         "/admin/events", params={"event_type": "question_asked"}, headers=admin.headers
     )
-    assert [e["properties"] for e in only.json()] == [{"q": "what was decided?"}]
+    # Free text in properties is meeting content: redacted in the admin API.
+    assert [e["properties"] for e in only.json()] == [{"q": "[redacted]"}]
     one = client_with.get(f"/admin/events/{events[0]['id']}", headers=admin.headers)
     assert one.status_code == 200
     stats = client_with.get("/admin/telemetry/stats", headers=admin.headers).json()
@@ -244,7 +245,10 @@ def test_admin_console_lists_events_and_snapshots(
     assert [s["id"] for s in listed] == [str(snapshot_id)]
     assert "messages" not in listed[0]  # the list stays light
     detail = client_with.get(f"/admin/snapshots/{snapshot_id}", headers=admin.headers).json()
-    assert detail["messages"] == [{"role": "user", "content": "hi"}]
+    # No conversation, so no break-glass grant can open it: metadata only.
+    assert detail["messages"] == "[redacted]" and detail["output"] == "[redacted]"
+    assert (detail["messages_chars"], detail["output_chars"], detail["redacted"]) == (2, 2, True)
+    assert (detail["model"], detail["template_version"]) == ("qwen2.5:7b", 2)
     assert (
         client_with.get(f"/admin/snapshots/{uuid.uuid4()}", headers=admin.headers).status_code
         == 404
