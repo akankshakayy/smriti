@@ -197,6 +197,11 @@ def set_assignee_status(
     )
     if assignee.user_id != user.id and not editor:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="only the assignee or an editor")
+    if not assignee.confirmed:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="unconfirmed speaker: confirm the speaker's name before this assignment moves",
+        )
     before = assignee.status
     assignee.status = body.status
     refresh_status(db, point)
