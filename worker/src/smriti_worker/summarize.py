@@ -36,6 +36,12 @@ from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.conversations.models import Conversation, Transcript, TranscriptSegment
 from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.guardrails.output import (
+    OutputSchemaError,
+    SummaryReply,
+    check_schema,
+    scrub_text,
+)
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.llm import ContextItem, LLMGateway, RenderedPrompt, get_prompt
 from smriti_backend.pii.service import redacted_texts
@@ -187,7 +193,23 @@ def parse_reply(reply: str) -> dict[str, Any]:
         raise SummaryOutputError(f"LLM reply is not JSON: {reply[:300]!r}") from exc
     if not isinstance(data, dict):
         raise SummaryOutputError(f"LLM reply is not a JSON object: {reply[:300]!r}")
+    try:
+        check_schema(SummaryReply, data)  # plan 6.4: the shape the prompt asks for
+    except OutputSchemaError as exc:
+        raise SummaryOutputError(str(exc)) from exc
     return data
+
+
+def _scrubbed(
+    value: str | None, exchange: Exchange, where: dict[str, Any]
+) -> tuple[str | None, bool]:
+    """`value` without PII (plan 6.4), noting in the exchange what was redacted."""
+    if value is None:
+        return None, False
+    clean, kinds = scrub_text(value)
+    if kinds:
+        exchange.dropped.append({**where, "why": "PII redacted from the output", "kinds": kinds})
+    return clean, bool(kinds)
 
 
 def _clean(value: object) -> str | None:
@@ -261,10 +283,19 @@ def check_items(
                     {"part": part, "kind": kind, "entry": entry, "why": "no valid citation"}
                 )
                 continue
-            item = Item(kind, text, refs)
+            text, _ = _scrubbed(text, exchange, {"part": part, "kind": kind, "field": "text"})
+            item = Item(kind, text or "", refs)
             if kind in HAS_OWNER:
                 cited = [by_ref[r] for r in refs]
                 owner = _clean(entry.get("owner"))
+                if (
+                    owner is not None
+                    and _scrubbed(owner, exchange, {"part": part, "field": "owner"})[1]
+                ):
+                    owner = None  # a number is never an owner
+                due = _clean(entry.get("due"))
+                if due is not None and _scrubbed(due, exchange, {"part": part, "field": "due"})[1]:
+                    due = None  # a number is never a deadline
                 if owner is not None:
                     if len(owner) <= MAX_FIELD_CHARS and supported_owner(owner, cited):
                         item.owner = owner
@@ -273,7 +304,6 @@ def check_items(
                             {"part": part, "kind": kind, "text": text, "owner": owner,
                              "why": "owner not in the cited lines"}
                         )  # fmt: skip
-                due = _clean(entry.get("due"))
                 if due is not None:
                     if len(due) <= MAX_FIELD_CHARS and supported_due(due, cited):
                         item.due = due
@@ -401,6 +431,8 @@ def merge_points(
         if text is None or not refs:
             exchange.dropped.append({"step": "merge", "entry": entry, "why": "no text or citation"})
             continue
+        text, _ = _scrubbed(text, exchange, {"step": "merge", "field": "text"})
+        text = text or ""
         segment_refs: list[str] = []
         for ref in refs:
             segment_refs.extend(r for r in by_ref[ref].refs if r not in segment_refs)

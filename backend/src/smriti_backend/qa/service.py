@@ -18,6 +18,7 @@ from smriti_backend.agent.models import StopReason
 from smriti_backend.auth.models import User
 from smriti_backend.context.assembler import Source, Switches
 from smriti_backend.conversations.models import Conversation, SpeakerName, TranscriptSegment
+from smriti_backend.guardrails.output import scrub_text
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.llm import AIDisabledError
 from smriti_backend.pii.service import redacted_texts
@@ -208,5 +209,7 @@ def view(db: Session, user: User, row: Question) -> QuestionView:
                     "text": texts[seg.id],
                 }
             )
-        claims.append({"text": claim["text"], "citations": citations})
+        if not citations:
+            continue  # a claim is shown only with evidence the reader can open (6.4)
+        claims.append({"text": scrub_text(claim["text"])[0], "citations": citations})
     return QuestionView(row, status, False, claims, row.sources or [], error)

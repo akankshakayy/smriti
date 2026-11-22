@@ -28,6 +28,7 @@ from smriti_backend.auth.models import Role, User
 from smriti_backend.conversations.models import Conversation
 from smriti_backend.governance.models import ApprovalRequest
 from smriti_backend.governance.workflow import DecisionError, register
+from smriti_backend.guardrails.output import for_channel
 from smriti_backend.notifications.models import Notification
 
 AUDIT_TYPE = "break_glass_read"
@@ -107,14 +108,18 @@ def grant(
             user_id=conversation.owner_id,
             kind="break_glass_started",
             conversation_id=conversation_id,
-            payload={
-                "grant_id": str(row.id),
-                "admin_id": str(admin.id),
-                "admin_username": admin.username,
-                "reason": reason,
-                "expires_at": row.expires_at.isoformat(),
-                "approved_by": str(approved_by.id) if approved_by else None,
-            },
+            # Everything that leaves the app goes through the channel guard (6.4).
+            payload=for_channel(
+                {
+                    "kind": "break_glass_started",
+                    "grant_id": str(row.id),
+                    "admin_id": str(admin.id),
+                    "admin_username": admin.username,
+                    "reason": reason,
+                    "expires_at": row.expires_at.isoformat(),
+                    "approved_by": str(approved_by.id) if approved_by else None,
+                }
+            ),
         )
     )
     return row
