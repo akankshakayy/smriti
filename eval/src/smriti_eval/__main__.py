@@ -5,6 +5,7 @@ python -m smriti_eval asr --include-drafts        # also uncorrected drafts (smo
 python -m smriti_eval asr --sample seo-ai-agents  # just these samples
 python -m smriti_eval asr-draft <conversation id> <sample name>   # draft a sample from Smriti
 python -m smriti_eval qa                          # score search on the question golden set
+python -m smriti_eval answers                     # score the Q&A agent's cited answers (real LLM)
 python -m smriti_eval all                         # every suite (make eval)
 """
 
@@ -16,7 +17,7 @@ import uuid
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.settings import get_settings
 from smriti_backend.storage import get_storage
-from smriti_eval import asr_eval, qa_eval
+from smriti_eval import answer_eval, asr_eval, qa_eval
 from smriti_eval.drafts import DraftError, write_draft
 from smriti_eval.golden import GoldenError, load_all
 
@@ -67,6 +68,33 @@ def _qa(include_drafts: bool) -> int:
     return 0
 
 
+def _answers(include_drafts: bool) -> int:
+    from smriti_backend.db import get_sessionmaker
+    from smriti_backend.llm import get_gateway
+    from smriti_backend.qa.agent import QAAgent
+
+    questions = qa_eval.load_all()
+    drafts = [q.id for q in questions if q.status == "draft"]
+    if not include_drafts:
+        questions = [q for q in questions if q.status != "draft"]
+        if drafts:
+            print(f"skipping {len(drafts)} draft question(s) not yet checked: {', '.join(drafts)}")
+    if not questions:
+        print("answers: no verified questions to score; skipped")
+        return 0
+    settings, sessions, gateway = get_settings(), get_sessionmaker(), get_gateway()
+    result, path = answer_eval.run(
+        questions,
+        sessions,
+        QAAgent.from_settings(sessions, gateway, settings),
+        settings,
+        model=gateway.model_name,
+    )
+    print(answer_eval.format_table(result))
+    print(f"\nresults: {path}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="smriti_eval")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -75,6 +103,8 @@ def main() -> int:
     asr.add_argument("--include-drafts", action="store_true", help="also score uncorrected drafts")
     qa = commands.add_parser("qa", help="score search on the question golden set (recall@k, MRR)")
     qa.add_argument("--include-drafts", action="store_true", help="also score unchecked drafts")
+    answers = commands.add_parser("answers", help="score the Q&A agent's cited answers")
+    answers.add_argument("--include-drafts", action="store_true", help="also score drafts")
     every = commands.add_parser("all", help="every suite (make eval)")
     every.add_argument("--include-drafts", action="store_true")
     draft = commands.add_parser("asr-draft", help="draft a golden sample from a stored recording")
@@ -89,8 +119,14 @@ def main() -> int:
             return _asr(args.sample, args.include_drafts)
         if args.command == "qa":
             return _qa(args.include_drafts)
+        if args.command == "answers":
+            return _answers(args.include_drafts)
         if args.command == "all":
-            return _asr([], args.include_drafts) or _qa(args.include_drafts)
+            return (
+                _asr([], args.include_drafts)
+                or _qa(args.include_drafts)
+                or _answers(args.include_drafts)
+            )
         path = write_draft(
             args.conversation_id, args.sample_name, get_sessionmaker(), get_storage()
         )

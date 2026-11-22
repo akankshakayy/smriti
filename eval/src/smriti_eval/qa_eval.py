@@ -45,6 +45,8 @@ class Question:
     status: str
     expected: list[dict[str, Any]]
     filters: dict[str, Any]
+    # False: nothing in the meetings answers it; the agent must say "unknown".
+    answerable: bool = True
 
     @property
     def expected_ids(self) -> set[str]:
@@ -61,8 +63,17 @@ def load_question(path: Path) -> Question:
             raise GoldenError(f"{path.name}: missing {key!r}")
     if data["reference_status"] not in ("draft", "verified"):
         raise GoldenError(f"{path.name}: reference_status must be draft or verified")
-    if not data["expected"] or any("segment_id" not in e for e in data["expected"]):
+    answerable = data.get("answerable", True)
+    if not isinstance(answerable, bool):
+        raise GoldenError(f"{path.name}: answerable must be true or false")
+    if not isinstance(data["expected"], list) or any(
+        not isinstance(e, dict) or "segment_id" not in e for e in data["expected"]
+    ):
+        raise GoldenError(f"{path.name}: expected must be a list of {{segment_id: ...}}")
+    if answerable and not data["expected"]:
         raise GoldenError(f"{path.name}: expected needs at least one segment_id")
+    if not answerable and data["expected"]:
+        raise GoldenError(f"{path.name}: an unanswerable question expects no segments")
     return Question(
         id=data.get("id", path.stem),
         question=data["question"],
@@ -70,6 +81,7 @@ def load_question(path: Path) -> Question:
         status=data["reference_status"],
         expected=data["expected"],
         filters=data.get("filters", {}),
+        answerable=answerable,
     )
 
 
@@ -81,7 +93,7 @@ def load_all(root: Path = QA_DIR) -> list[Question]:
     ]
 
 
-def _filters(raw: dict[str, Any]) -> Filters:
+def filters_of(raw: dict[str, Any]) -> Filters:
     def day(value: object) -> date | None:
         return date.fromisoformat(str(value)) if value else None
 
@@ -126,6 +138,8 @@ def run(
     started = now()
     per_question = []
     for q in questions:
+        if not q.answerable:
+            continue  # nothing to find: scored by the answers suite only
         user = db.scalars(select(User).where(User.username == q.as_user)).first()
         if user is None:
             raise GoldenError(f"{q.id}: no user {q.as_user!r} in this database")
@@ -133,7 +147,7 @@ def run(
             db,
             user,
             q.question,
-            filters=_filters(q.filters),
+            filters=filters_of(q.filters),
             limit=max(DEPTHS),
             candidates=settings.search_candidates,
             rrf_k=settings.search_rrf_k,

@@ -21,6 +21,7 @@ from smriti_backend.conversations.models import (
 )
 from smriti_backend.jobs.models import Job
 from smriti_backend.llm.models import LLMSnapshot
+from smriti_backend.qa.models import Question, QuestionSource
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.search.models import SearchChunk
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
@@ -40,6 +41,8 @@ __all__ = [
     "Person",
     "PinnedItem",
     "PinnedNote",
+    "Question",
+    "QuestionSource",
     "RefreshToken",
     "SearchChunk",
     "SpeakerName",

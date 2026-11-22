@@ -1,4 +1,4 @@
-import { LayoutGrid, LogOut, Search, ShieldCheck } from "lucide-react";
+import { LayoutGrid, LogOut, MessageCircleQuestion, Search, ShieldCheck } from "lucide-react";
 import { Link, NavLink, Outlet } from "react-router-dom";
 
 import { useAuth, useUser } from "../auth/AuthContext";
@@ -26,6 +26,9 @@ export function Layout() {
           </NavLink>
           <NavLink to="/search">
             <Search size={19} /> Search
+          </NavLink>
+          <NavLink to="/ask">
+            <MessageCircleQuestion size={19} /> Ask
           </NavLink>
           {user.role === "admin" && (
             <NavLink to="/admin/users">

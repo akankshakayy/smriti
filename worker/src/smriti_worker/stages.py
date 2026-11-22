@@ -13,6 +13,8 @@ from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.llm import LLMConfigError, PromptError, get_gateway
 from smriti_backend.llm.embeddings import get_embedding_gateway
+from smriti_backend.qa.agent import QAAgent
+from smriti_backend.qa.service import run_question
 from smriti_backend.settings import get_settings
 from smriti_backend.storage import get_storage
 from smriti_worker.asr import UnreadableAudioError, get_transcriber
@@ -124,10 +126,25 @@ def index(payload: dict[str, Any]) -> None:
         raise PermanentError(str(exc)) from exc
 
 
+def answer_question(payload: dict[str, Any]) -> None:
+    """A question about past meetings: plan, search, answer with citations, verify."""
+    question_id = _optional_id(payload, "question_id")
+    if question_id is None:
+        raise PermanentError(f"invalid payload {payload!r}: needs question_id")
+    sessions = get_sessionmaker()
+    try:
+        run_question(
+            question_id, sessions, QAAgent.from_settings(sessions, get_gateway(), get_settings())
+        )
+    except (LLMConfigError, PromptError) as exc:
+        raise PermanentError(str(exc)) from exc
+
+
 HANDLERS: dict[str, Handler] = {
     "ping": ping,
     "transcribe": transcribe,
     "diarize": diarize,
     "summarize": summarize,
     "index": index,
+    "answer_question": answer_question,
 }

@@ -80,8 +80,10 @@ def search_transcripts(ctx: ToolContext, args: SearchArgs) -> list[dict[str, obj
     )
     return [
         {
+            "chunk_id": str(h.chunk.id),
             "conversation_id": str(h.chunk.conversation_id),
             "conversation_title": h.conversation_title,
+            "meeting_date": h.chunk.meeting_date.date().isoformat(),
             "start_ms": h.chunk.start_ms,
             "end_ms": h.chunk.end_ms,
             "speakers": h.chunk.speakers,
