@@ -154,3 +154,37 @@ def test_search_prompts_and_citations_never_carry_pii(
         segs = db.scalars(select(TranscriptSegment)).all()
         lines = number_lines(segs, redacted_texts(db, segs))
     assert all(AADHAAR[:4] not in line.render() for line in lines)
+
+
+def test_chunks_indexed_before_the_pii_stage_are_redacted_when_read(
+    client: TestClient, world: dict, sessions: sessionmaker[Session]
+) -> None:
+    from sqlalchemy import update
+
+    from smriti_backend.context.assembler import Assembler, Budgets, Retrieved, SessionInput
+    from smriti_backend.context.tokens import EstimatingCounter
+    from smriti_backend.search.models import SearchChunk
+
+    # As if indexed before 6.2: the chunk holds the raw line.
+    with sessions.begin() as db:
+        chunk = db.scalars(select(SearchChunk)).first()
+        assert chunk is not None
+        chunk_id = chunk.id
+        db.execute(
+            update(SearchChunk)
+            .where(SearchChunk.id == chunk_id)
+            .values(text=f"KYC aadhaar {AADHAAR} and phone 9876543210", search_text="kyc aadhaar")
+        )
+    hits = client.get(
+        "/search", params={"q": "kyc aadhaar", "mode": "keyword"}, headers=world["alice"].headers
+    ).json()["results"]
+    assert hits and all(AADHAAR not in str(h) and "9876543210" not in str(h) for h in hits)
+    assert any("[AADHAAR]" in h["text"] and "[PHONE]" in h["text"] for h in hits)
+    with sessions() as db:
+        alice = db.get(User, world["alice"].id)
+        context = Assembler(EstimatingCounter(), Budgets(600, 1000, 10000)).assemble(
+            db,
+            alice,
+            SessionInput(question="KYC?", retrieved=[Retrieved("search_chunk", str(chunk_id))]),
+        )
+    assert AADHAAR not in context.text and "[AADHAAR]" in context.text
