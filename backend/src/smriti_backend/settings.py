@@ -130,6 +130,10 @@ class Settings(BaseSettings):
     summary_language: str = "English"
     # The organization's time zone: "by Friday", "today" and overdue are judged in it.
     local_timezone: str = "Asia/Kolkata"
+    # Plan 10.5: when a meeting states no deadline, Smriti sets one this many days after
+    # the meeting, labelled "set by Smriti" and pending until the assignee accepts it.
+    # [decide] with the requester (docs/agent-scope.md).
+    default_deadline_days: int = Field(default=7, ge=1, le=365)
     # Questions about past meetings (smriti_backend.qa): searches the planner may run,
     # passages kept per search, passages given to the answer prompt in all, and claims.
     qa_max_searches: int = Field(default=3, ge=1, le=10)

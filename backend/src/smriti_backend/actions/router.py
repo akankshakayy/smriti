@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from smriti_backend.actions import deadlines as deadline_rules
 from smriti_backend.actions.access import restrict_action_points, restrict_editable
 from smriti_backend.actions.models import (
     Acceptance,
@@ -231,5 +232,65 @@ def close_action_point(
     point.status = ActionStatus(body.status)
     point.closed_by, point.closed_at, point.close_reason = user.id, datetime.now(UTC), body.reason
     _audit(db, user, request, AuditAction.EDIT, point.id, closed=body.status, reason=body.reason)
+    db.commit()
+    return to_out(load(db, point))
+
+
+def _assignee_of(db: DbSession, point: ActionPoint, user: CurrentUser) -> bool:
+    return (
+        db.scalars(
+            select(ActionPointAssignee.id).where(
+                ActionPointAssignee.action_point_id == point.id,
+                ActionPointAssignee.user_id == user.id,
+                ActionPointAssignee.confirmed.is_(True),
+            )
+        ).first()
+        is not None
+    )
+
+
+@router.post("/{point_id}/deadline/accept", response_model=ActionPointOut)
+def accept_deadline(
+    point_id: uuid.UUID, user: CurrentUser, db: DbSession, request: Request
+) -> ActionPointOut:
+    """An assignee accepts the deadline Smriti set; from then on it is binding."""
+    point = visible(db, user, point_id)
+    if not _assignee_of(db, point, user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="only an assignee can accept")
+    try:
+        row = deadline_rules.accept(db, point, user)
+    except deadline_rules.DeadlineError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    refresh_status(db, point)
+    _audit(db, user, request, AuditAction.EDIT, point.id, deadline_id=str(row.id),
+           deadline="accepted", due_date=str(row.due_date))  # fmt: skip
+    db.commit()
+    return to_out(load(db, point))
+
+
+class DeadlineIn(BaseModel):
+    due_date: date
+    reason: str | None = Field(default=None, max_length=2000)
+
+
+@router.put("/{point_id}/deadline", response_model=ActionPointOut)
+def change_deadline(
+    point_id: uuid.UUID, body: DeadlineIn, user: CurrentUser, db: DbSession, request: Request
+) -> ActionPointOut:
+    """An assignee sets another deadline. The old one stays in the history as
+    `changed`; the new one is theirs (manual, accepted)."""
+    point = visible(db, user, point_id)
+    if not _assignee_of(db, point, user):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="only an assignee can change it")
+    before = deadline_rules.active_deadline(db, point)
+    row = deadline_rules.change(db, point, user, body.due_date, body.reason)
+    refresh_status(db, point)
+    _audit(
+        db, user, request, AuditAction.EDIT, point.id,
+        deadline="changed",
+        due_date={"from": str(before.due_date) if before else None, "to": str(row.due_date)},
+        source={"from": before.source.value if before else None, "to": row.source.value},
+        reason=body.reason,
+    )  # fmt: skip
     db.commit()
     return to_out(load(db, point))

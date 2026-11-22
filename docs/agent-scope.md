@@ -81,3 +81,4 @@ Per agent run, from config:
 3. **Q&A history:** should the agent be allowed to see a person's earlier questions? Today it can't. **[decide]**
 4. **Limits for the pilot:** see section 5. **[decide]**
 5. **Who may switch AI off and on:** any admin, or only named people? **[decide]**
+6. **Default deadline:** when a meeting states no deadline, Smriti sets one `DEFAULT_DEADLINE_DAYS` after the meeting. Today that's **7 days**, labelled "set by Smriti", with a reason, and pending until the assignee accepts or changes it. Should it be 7 days, or depend on the type of task (task 10.5 assumes defaults per task type can be agreed)? **[decide]**
