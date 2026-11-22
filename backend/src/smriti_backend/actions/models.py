@@ -214,3 +214,25 @@ class ActionPointMention(Base):
     kind: Mapped[str] = mapped_column(String(16))
     segment_ids: Mapped[list[str]] = mapped_column(JSONB, default=list)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ActionExtraction(Base):
+    """One extraction per transcript version (plan 10.3): the LLM calls made and
+    what was dropped and why (no citation, unsupported by the verifier, a name
+    not said, a deadline not said, ...)."""
+
+    __tablename__ = "action_extractions"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    transcript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("transcripts.id", ondelete="CASCADE"), unique=True
+    )
+    prompt_version: Mapped[str] = mapped_column(String(100))
+    model: Mapped[str] = mapped_column(String(200))
+    calls: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
+    dropped: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
+    created_count: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

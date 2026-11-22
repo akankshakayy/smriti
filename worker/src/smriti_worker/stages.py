@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+from smriti_backend.actions.extraction import ActionsInputError
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.llm import LLMConfigError, PromptError, get_gateway
@@ -17,6 +18,7 @@ from smriti_backend.qa.agent import QAAgent
 from smriti_backend.qa.service import run_question
 from smriti_backend.settings import get_settings
 from smriti_backend.storage import get_storage
+from smriti_worker.actions import run_extraction
 from smriti_worker.asr import UnreadableAudioError, get_transcriber
 from smriti_worker.diarization import DiarizationModelMissingError, get_diarizer
 from smriti_worker.diarize import DiarizationInputError, diarize_conversation
@@ -110,6 +112,7 @@ def summarize(payload: dict[str, Any]) -> None:
             settings.summary_chunk_chars,
             settings.summary_language,
             builder,
+            get_job_queue(),
         )
     except (SummaryInputError, LLMConfigError, PromptError) as exc:
         # An unknown model is a setup problem: fix LLM_* and run
@@ -149,6 +152,14 @@ def screen(payload: dict[str, Any]) -> None:
         raise PermanentError(str(exc)) from exc
 
 
+def extract_actions(payload: dict[str, Any]) -> None:
+    """Action points with assignees, stated deadlines and dependencies, verified."""
+    try:
+        run_extraction(_conversation_id(payload), get_sessionmaker(), get_gateway(), get_settings())
+    except (ActionsInputError, LLMConfigError, PromptError) as exc:
+        raise PermanentError(str(exc)) from exc
+
+
 HANDLERS: dict[str, Handler] = {
     "ping": ping,
     "transcribe": transcribe,
@@ -156,5 +167,6 @@ HANDLERS: dict[str, Handler] = {
     "screen": screen,
     "summarize": summarize,
     "index": index,
+    "extract_actions": extract_actions,
     "answer_question": answer_question,
 }

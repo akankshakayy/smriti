@@ -6,6 +6,7 @@ python -m smriti_worker backfill-diarize          # diarize transcripts made bef
 python -m smriti_worker backfill-summarize        # summarize current transcripts that have none
 python -m smriti_worker backfill-index            # build search chunks where they are missing
 python -m smriti_worker backfill-screen           # PII-screen current transcripts not yet screened
+python -m smriti_worker backfill-actions          # extract action points where not yet extracted
 python -m smriti_worker retranscribe <conversation>  # new raw version (e.g. after an ASR fix)
 """
 
@@ -22,7 +23,7 @@ from smriti_backend.jobs import get_job_queue
 from smriti_backend.killswitch.service import AI_STAGES, ai_enabled
 from smriti_backend.settings import get_settings
 from smriti_backend.telemetry.direct import DirectTelemetry
-from smriti_worker import diarize, index, screen, summarize
+from smriti_worker import actions, diarize, index, screen, summarize
 from smriti_worker.runner import RunnerConfig, run_forever
 from smriti_worker.stages import HANDLERS
 from smriti_worker.transcribe import latest_raw_transcript_id
@@ -65,7 +66,13 @@ def _enqueue(stage: str, payload: str) -> None:
 
 
 def _backfill(stage: str) -> None:
-    module = {"diarize": diarize, "screen": screen, "summarize": summarize, "index": index}[stage]
+    module = {
+        "diarize": diarize,
+        "screen": screen,
+        "summarize": summarize,
+        "index": index,
+        "actions": actions,
+    }[stage]
     ids = module.enqueue_missing(get_sessionmaker(), get_job_queue())
     print(f"enqueued {stage} for {len(ids)} conversation(s)")
     for conversation_id in ids:
@@ -100,6 +107,9 @@ def main() -> None:
         "backfill-index", help="enqueue index for meetings whose current transcript has no chunks"
     )
     commands.add_parser(
+        "backfill-actions", help="enqueue extract_actions where the current version has none"
+    )
+    commands.add_parser(
         "backfill-screen", help="enqueue screen for current transcripts not yet PII-screened"
     )
     commands.add_parser(
@@ -125,6 +135,7 @@ def main() -> None:
         "backfill-screen",
         "backfill-summarize",
         "backfill-index",
+        "backfill-actions",
     ):
         _backfill(args.command.removeprefix("backfill-"))
     else:

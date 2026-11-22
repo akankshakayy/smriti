@@ -1,0 +1,48 @@
+"""The `extract_actions` stage (plan 10.3): action points of the meeting's current
+transcript version, after `summarize` (smriti_backend.actions.extraction)."""
+
+import uuid
+
+from sqlalchemy import String, exists, func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from smriti_backend.actions.extraction import extract_actions
+from smriti_backend.actions.models import ActionExtraction
+from smriti_backend.conversations.models import Transcript
+from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.jobs import Job, JobQueue, JobStatus
+from smriti_backend.llm import LLMGateway
+from smriti_backend.settings import Settings
+
+STAGE = "extract_actions"
+
+
+def run_extraction(
+    conversation_id: uuid.UUID,
+    sessions: sessionmaker[Session],
+    gateway: LLMGateway,
+    settings: Settings,
+) -> int | None:
+    return extract_actions(conversation_id, sessions, gateway, settings)
+
+
+def enqueue_missing(sessions: sessionmaker[Session], queue: JobQueue) -> list[uuid.UUID]:
+    """Queue `extract_actions` for every meeting whose current version has no
+    extraction and no such job waiting or running."""
+    done = exists().where(ActionExtraction.transcript_id == Transcript.id)
+    queued = exists().where(
+        Job.stage == STAGE,
+        Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
+        Job.payload["conversation_id"].astext == func.cast(Transcript.conversation_id, String),
+    )
+    with sessions.begin() as session:
+        ids = list(
+            session.scalars(
+                select(Transcript.conversation_id)
+                .where(Transcript.id.in_(current_transcript_ids()), ~done, ~queued)
+                .distinct()
+            )
+        )
+        for conversation_id in ids:
+            queue.enqueue(STAGE, {"conversation_id": str(conversation_id)}, session=session)
+    return ids

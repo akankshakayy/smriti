@@ -114,7 +114,7 @@ export interface Summary {
   items: SummaryItem[];
 }
 
-export type StageName = "transcribe" | "diarize" | "screen" | "summarize" | "index";
+export type StageName = "transcribe" | "diarize" | "screen" | "summarize" | "extract_actions" | "index";
 export type StageState = "not_started" | "pending" | "running" | "succeeded" | "failed";
 /** running: the worker is on it (poll); anything else: nothing moves on its own. */
 export type PipelineState = "awaiting_audio" | "running" | "failed" | "succeeded" | "idle";

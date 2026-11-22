@@ -486,6 +486,7 @@ def summarize_conversation(
     max_chars: int,
     language: str,
     builder: PromptBuilder | None = None,
+    queue: JobQueue | None = None,
 ) -> uuid.UUID | None:
     """Summarize the current transcript version. Returns the summary's id, or None
     if that version already had one (a retried job is a no-op). `builder`: the
@@ -569,6 +570,11 @@ def summarize_conversation(
                     "dropped_count": len(exchange.dropped),
                 },
             )
+            if queue is not None:
+                # Next: action points (plan 10.3), in the same transaction.
+                queue.enqueue(
+                    "extract_actions", {"conversation_id": str(conversation_id)}, session=session
+                )
     except BaseException:
         if storage.exists(output_key):
             storage.delete(output_key)
