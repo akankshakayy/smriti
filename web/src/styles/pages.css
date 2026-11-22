@@ -790,3 +790,99 @@ mark {
     color: #cbbcff;
   }
 }
+
+/* ---------- Ask ---------- */
+
+.ask-form {
+  padding: 22px;
+  margin-bottom: 24px;
+}
+
+.ask-input {
+  min-height: 96px;
+  resize: vertical;
+  font-size: 17px;
+  line-height: 1.5;
+}
+
+.answer {
+  padding: 24px;
+}
+
+.answer-unknown {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--sun-soft);
+}
+
+.claims {
+  margin: 14px 0 0;
+  padding-left: 22px;
+  display: grid;
+  gap: 16px;
+}
+
+.claim-text {
+  font-weight: 750;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+
+.cite {
+  display: inline-grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  margin-left: 2px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 850;
+  text-decoration: none;
+  color: var(--violet-deep);
+  background: var(--violet-soft);
+  vertical-align: 2px;
+}
+
+.claim-quotes {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.quote {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  text-decoration: none;
+}
+
+.quote-text {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sources {
+  margin-top: 16px;
+  font-size: 14px;
+}
+
+.sources summary {
+  cursor: pointer;
+  font-weight: 800;
+  color: var(--text-muted);
+}
+
+.sources ul,
+.recent-questions {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}

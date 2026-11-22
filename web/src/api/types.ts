@@ -160,3 +160,62 @@ export interface SearchResponse {
   note: string | null;
   results: SearchHit[];
 }
+
+/** Context sources a person may switch off for a question. */
+export type SwitchableSource = "glossary" | "people" | "workspace_notes" | "pinned_meetings";
+
+export type QuestionStatus = "pending" | "running" | "answered" | "unknown" | "failed";
+
+export interface Citation {
+  segment_id: string;
+  conversation_id: string;
+  conversation_title: string;
+  start_ms: number;
+  end_ms: number;
+  /** A display name an editor set, else the anonymous label. */
+  speaker: string | null;
+  source: TrackSource | null;
+  text: string;
+}
+
+export interface Claim {
+  text: string;
+  citations: Citation[];
+}
+
+/** One block the answer was built from (the context manifest). */
+export interface AnswerSource {
+  ref: string;
+  layer: "global" | "workspace" | "session";
+  source: string;
+  kind: string;
+  source_id: string;
+  tokens: number;
+  cites: string[];
+  label?: string;
+}
+
+export interface Question {
+  id: string;
+  question: string;
+  conversation_id: string | null;
+  created_at: string;
+  finished_at: string | null;
+  status: QuestionStatus;
+  /** A meeting the answer cites is no longer open to you: nothing is shown. */
+  withheld: boolean;
+  claims: Claim[];
+  sources: AnswerSource[];
+  excluded_sources: string[];
+  /** Statements left out because they cited nothing or their sources did not support them. */
+  dropped_count: number;
+  error: string | null;
+}
+
+export interface QuestionListItem {
+  id: string;
+  question: string;
+  conversation_id: string | null;
+  created_at: string;
+  status: QuestionStatus;
+}

@@ -6,11 +6,14 @@ import type {
   DirectoryUser,
   ConversationStatus,
   MeetingType,
+  Question,
+  QuestionListItem,
   Role,
   Segment,
   SearchResponse,
   Share,
   StageName,
+  SwitchableSource,
   Summary,
   TokenResponse,
   Track,
@@ -39,6 +42,25 @@ export const getSummary = (id: string) => request<Summary | null>(`/conversation
 /** Hybrid search (keyword across scripts + meaning) over meetings you can access. */
 export const searchMeetings = (q: string, signal?: AbortSignal) =>
   request<SearchResponse>("/search", { query: { q, limit: 50 }, signal });
+
+/** Ask the agent; it answers in the background (poll getQuestion while pending/running). */
+export const askQuestion = (body: {
+  question: string;
+  conversation_id?: string | null;
+  exclude_sources?: SwitchableSource[];
+}) => request<Question>("/questions", { method: "POST", json: body });
+
+export const getQuestion = (id: string) => request<Question>(`/questions/${id}`);
+
+export const listQuestions = () => request<QuestionListItem[]>("/questions");
+
+/** Fire-and-forget usage signal (the server queues it; never blocks the UI). */
+export const sendEvent = (body: {
+  type: "answer_copied";
+  resource_type?: string;
+  resource_id?: string;
+  properties?: Record<string, unknown>;
+}) => request<{ accepted: boolean }>("/telemetry/events", { method: "POST", json: body }).catch(() => undefined);
 
 export const listTracks = (id: string) => request<Track[]>(`/conversations/${id}/tracks`);
 

@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { Layout } from "./components/Layout";
 import { Backdrop, Empty, Loading } from "./components/ui";
 import { AdminUsersPage } from "./pages/AdminUsersPage";
+import { AskPage } from "./pages/AskPage";
 import { ConversationPage } from "./pages/ConversationPage";
 import { ConversationsPage } from "./pages/ConversationsPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -51,6 +52,7 @@ export function App() {
               <Route index element={<ConversationsPage />} />
               <Route path="conversations/:id" element={<ConversationPage />} />
               <Route path="search" element={<SearchPage />} />
+              <Route path="ask" element={<AskPage />} />
               <Route
                 path="admin/users"
                 element={

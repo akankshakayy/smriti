@@ -51,6 +51,7 @@ from smriti_backend.context.transcript import TranscriptLine, load_transcript
 from smriti_backend.conversations.models import Conversation, TranscriptSegment
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.llm import ContextItem
+from smriti_backend.search.models import SearchChunk
 from smriti_backend.settings import Settings
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
 
@@ -135,7 +136,7 @@ class Budgets:
 class Retrieved:
     """An item the caller found (search, embeddings): a reference, not text."""
 
-    kind: str  # transcript_segment | summary_item | pinned_note | document_chunk
+    kind: str  # transcript_segment | search_chunk | summary_item | pinned_note | document_chunk
     id: str
     score: float | None = None
 
@@ -363,6 +364,8 @@ class Assembler:
         for block in retrieved:
             if block.kind == "transcript_segment" and block.source_id in shown:
                 continue  # already in the prompt as a transcript line
+            if block.kind == "search_chunk" and shown.issuperset(block.cites):
+                continue  # every line of it is already in the prompt
             fit.add(block)
         return fit.blocks, level, normalize("\n".join(relevant))
 
@@ -457,6 +460,19 @@ class Assembler:
                 )
             )
         }
+        search_ids = [_uuid(r.id) for r in refs if r.kind == "search_chunk"]
+        search_chunks = {
+            str(chunk.id): (chunk, title)
+            for chunk, title in db.execute(
+                restrict_to_accessible(
+                    select(SearchChunk, Conversation.title)
+                    .join(Conversation, Conversation.id == SearchChunk.conversation_id)
+                    .where(SearchChunk.id.in_([i for i in search_ids if i])),
+                    user,
+                    SearchChunk.conversation_id,
+                )
+            )
+        }
         chunks = {
             c.chunk_id: c
             for c in self._documents.resolve(
@@ -472,6 +488,33 @@ class Assembler:
                 and switches.allows(s.conversation_id)
             ):
                 body, cites = s.text, (r.id,)
+            elif (
+                r.kind == "search_chunk"
+                and (found := search_chunks.get(r.id))
+                and switches.allows(found[0].conversation_id)
+            ):
+                chunk, title = found
+                ref = f"R{len(blocks) + 1}"
+                attrs = _attrs(
+                    ref=ref,
+                    source=r.kind,
+                    meeting=title,
+                    date=chunk.meeting_date.date().isoformat(),
+                    time=_clock(chunk.start_ms),
+                    speakers=", ".join(chunk.speakers),
+                )
+                blocks.append(
+                    Block(
+                        Source.RETRIEVED,
+                        r.kind,
+                        r.id,
+                        ref,
+                        f"<item{attrs}>{escape(chunk.text)}</item>",
+                        score=r.score,
+                        cites=tuple(chunk.segment_ids),
+                    )
+                )
+                continue
             elif (
                 r.kind == "summary_item"
                 and (i := items.get(r.id))
@@ -736,6 +779,11 @@ def _citations(db: Session, item_ids: Sequence[str]) -> dict[str, list[str]]:
     ):
         out.setdefault(str(item_id), []).append(str(segment_id))
     return out
+
+
+def _clock(ms: int) -> str:
+    seconds = ms // 1000
+    return f"{seconds // 3600:02d}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
 
 
 def _uuid(value: str) -> uuid.UUID | None:

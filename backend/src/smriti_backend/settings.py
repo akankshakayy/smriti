@@ -116,6 +116,14 @@ class Settings(BaseSettings):
     context_engine_for_summaries: bool = False
     # Language the summary is written in (quotes stay as spoken).
     summary_language: str = "English"
+    # Questions about past meetings (smriti_backend.qa): searches the planner may run,
+    # passages kept per search, passages given to the answer prompt in all, and claims.
+    qa_max_searches: int = Field(default=3, ge=1, le=10)
+    qa_results_per_search: int = Field(default=8, ge=1, le=50)
+    qa_max_passages: int = Field(default=12, ge=1, le=50)
+    qa_max_claims: int = Field(default=6, ge=1, le=20)
+    # Language answers are written in (quotes stay as spoken).
+    qa_language: str = "English"
 
     worker_poll_interval_seconds: float = Field(default=3.0, gt=0)
     job_max_attempts: int = Field(default=3, ge=1)

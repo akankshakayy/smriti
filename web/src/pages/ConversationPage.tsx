@@ -1,4 +1,14 @@
-import { ArrowLeft, AudioLines, CircleSlash, Clock3, FileText, Loader2, MonitorSpeaker, Users } from "lucide-react";
+import {
+  ArrowLeft,
+  AudioLines,
+  CircleSlash,
+  Clock3,
+  FileText,
+  Loader2,
+  MessageCircleQuestion,
+  MonitorSpeaker,
+  Users,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
@@ -100,6 +110,11 @@ export function ConversationPage() {
                 <Clock3 size={13} /> {formatDateTime(c.created_at)}
               </span>
               {c.owner_id !== user.id && <span className="pill pill-violet">Shared with you · {c.my_access}</span>}
+              {status && hasText(status) && (
+                <Link className="pill pill-sky" to={`/ask?conversation=${c.id}`}>
+                  <MessageCircleQuestion size={13} /> Ask about this meeting
+                </Link>
+              )}
             </div>
           </div>
         </div>
