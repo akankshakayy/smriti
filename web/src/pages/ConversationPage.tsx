@@ -21,6 +21,7 @@ import { SharePanel } from "../components/SharePanel";
 import { SummaryPanel } from "../components/SummaryPanel";
 import { TrackPlayer } from "../components/TrackPlayer";
 import { Transcript } from "../components/Transcript";
+import { MeetingRecorder } from "../components/MeetingRecorder";
 import { UploadPanel } from "../components/UploadPanel";
 import { Empty, ErrorAlert, Loading, StatusPill } from "../components/ui";
 import { formatDateTime } from "../lib/format";
@@ -137,7 +138,10 @@ export function ConversationPage() {
 
           {status === "awaiting_audio" &&
             (canEdit ? (
-              <UploadPanel conversation={c} tracks={trackList} onChange={reloadAll} />
+              <>
+                {trackList.length === 0 && <MeetingRecorder conversation={c} onDone={reloadAll} />}
+                <UploadPanel conversation={c} tracks={trackList} onChange={reloadAll} />
+              </>
             ) : (
               <div className="clay">
                 <Empty icon={<AudioLines size={30} />} tone="orb-sun" title="Waiting for audio">

@@ -34,6 +34,9 @@ export interface Conversation {
   meeting_type: MeetingType;
   created_at: string;
   recording_completed_at: string | null;
+  /** When the recorder confirmed participants were told about the recording. */
+  recording_consent_at?: string | null;
+  recording_notice_version?: string | null;
   has_transcript: boolean;
   /** Diarized: segments carry anonymous speaker labels ("Speaker 1"). */
   has_speakers: boolean;
@@ -223,4 +226,11 @@ export interface QuestionListItem {
   conversation_id: string | null;
   created_at: string;
   status: QuestionStatus;
+}
+
+export interface ReceivedChunks {
+  chunks: { index: number; size_bytes: number; sha256: string }[];
+  total_bytes: number;
+  next_index: number;
+  finalized: boolean;
 }

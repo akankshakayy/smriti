@@ -7,6 +7,7 @@ import type {
   ConversationStatus,
   MeetingType,
   Question,
+  ReceivedChunks,
   QuestionListItem,
   Role,
   Segment,
@@ -61,6 +62,31 @@ export const sendEvent = (body: {
   resource_id?: string;
   properties?: Record<string, unknown>;
 }) => request<{ accepted: boolean }>("/telemetry/events", { method: "POST", json: body }).catch(() => undefined);
+
+/** The recorder confirms participants were told the meeting is being recorded. */
+export const confirmRecordingConsent = (id: string, noticeVersion: string) =>
+  request(`/conversations/${id}/recording/consent`, {
+    method: "POST",
+    json: { participants_informed: true, notice_version: noticeVersion },
+  });
+
+/** One chunk of a track being recorded, with its SHA-256 (resumable upload). */
+export const putChunk = (id: string, source: TrackSource, index: number, data: Blob, sha256: string) =>
+  rawRequest(`/conversations/${id}/tracks/${source}/chunks/${index}`, {
+    method: "PUT",
+    body: data,
+    headers: { "Content-Type": data.type || "audio/webm", "X-Chunk-SHA256": sha256 },
+  }).then(() => undefined);
+
+export const listChunks = (id: string, source: TrackSource) =>
+  request<ReceivedChunks>(`/conversations/${id}/tracks/${source}/chunks`);
+
+/** Join the uploaded chunks into the track (then completeRecording starts the pipeline). */
+export const finalizeChunks = (id: string, source: TrackSource, chunkCount: number, contentType: string) =>
+  request<Track>(`/conversations/${id}/tracks/${source}/chunks/finalize`, {
+    method: "POST",
+    json: { chunk_count: chunkCount, content_type: contentType.split(";")[0] },
+  });
 
 export const listTracks = (id: string) => request<Track[]>(`/conversations/${id}/tracks`);
 
