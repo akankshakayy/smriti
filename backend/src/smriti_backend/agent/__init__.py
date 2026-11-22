@@ -4,6 +4,7 @@ per-tool kill switches, and human approval of write and external tools
 
 from smriti_backend.agent import builtin_tools  # noqa: F401  (registers the tools)
 from smriti_backend.agent.harness import (
+    AgentLimits,
     AgentSession,
     AgentStopped,
     ApprovalError,
@@ -14,6 +15,7 @@ from smriti_backend.agent.tools import REGISTRY, RiskLevel, Tool, ToolContext, T
 
 __all__ = [
     "REGISTRY",
+    "AgentLimits",
     "AgentSession",
     "AgentStopped",
     "ApprovalError",

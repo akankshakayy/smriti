@@ -51,6 +51,13 @@ class ContextItem:
 class Completion:
     text: str
     snapshot_id: uuid.UUID
+    # As the endpoint reported them (None if it reports no usage).
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+
+    @property
+    def tokens(self) -> int:
+        return (self.prompt_tokens or 0) + (self.completion_tokens or 0)
 
 
 class SnapshotStore(Protocol):
@@ -124,7 +131,7 @@ class LLMGateway:
         snapshot.completion_tokens = result.completion_tokens
         snapshot.finish_reason = result.finish_reason
         self._store.save(snapshot)
-        return Completion(result.text, snapshot.id)
+        return Completion(result.text, snapshot.id, result.prompt_tokens, result.completion_tokens)
 
 
 @lru_cache
