@@ -7,9 +7,10 @@ from sqlalchemy import String, exists, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.actions.assignment import assign_confirmed, notify_unconfirmed
-from smriti_backend.actions.extraction import extract_actions
-from smriti_backend.actions.models import ActionExtraction
-from smriti_backend.conversations.models import Transcript
+from smriti_backend.actions.deadlines import set_default_deadlines
+from smriti_backend.actions.extraction import Log, extract_actions
+from smriti_backend.actions.models import ActionExtraction, ActionPoint
+from smriti_backend.conversations.models import Conversation, Transcript
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.llm import LLMGateway
@@ -31,8 +32,15 @@ def run_extraction(
         gateway,
         settings,
         assign_fn=assign_confirmed,
-        after_store=notify_unconfirmed,
+        after_store=_after_store,
     )
+
+
+def _after_store(
+    db: Session, conversation: Conversation, points: list[ActionPoint], log: Log
+) -> None:
+    notify_unconfirmed(db, conversation, points, log)  # plan 10.4
+    set_default_deadlines(db, conversation, points, log)  # plan 10.5
 
 
 def enqueue_missing(sessions: sessionmaker[Session], queue: JobQueue) -> list[uuid.UUID]:
