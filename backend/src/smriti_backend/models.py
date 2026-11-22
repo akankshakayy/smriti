@@ -20,6 +20,7 @@ from smriti_backend.conversations.models import (
     TranscriptSegment,
 )
 from smriti_backend.governance.models import ApprovalRequest
+from smriti_backend.guardrails.models import InstructionFlag
 from smriti_backend.jobs.models import Job
 from smriti_backend.killswitch.models import AppSetting
 from smriti_backend.llm.models import LLMSnapshot
@@ -42,6 +43,7 @@ __all__ = [
     "ContextSummary",
     "Conversation",
     "GlossaryTerm",
+    "InstructionFlag",
     "ConversationAccess",
     "Job",
     "LLMSnapshot",

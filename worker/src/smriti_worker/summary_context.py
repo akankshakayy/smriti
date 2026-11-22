@@ -21,7 +21,7 @@ from smriti_backend.llm import ContextItem, RenderedPrompt, get_prompt
 from smriti_backend.settings import Settings
 from smriti_worker.summarize import MAX_POINTS, MERGE_PROMPT, Line
 
-EXTRACT_PROMPT = ("summary.extract", 3)
+EXTRACT_PROMPT = ("summary.extract", 5)  # v3 + the security rule (plan 6.3)
 # Room for the <meeting_transcript> tags around a part's lines.
 TAG_TOKENS = 16
 

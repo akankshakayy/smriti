@@ -27,6 +27,7 @@ import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
+from xml.sax.saxutils import escape
 
 from sqlalchemy import String, exists, func, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -148,8 +149,10 @@ def chunk_lines(lines: Sequence[Line], max_chars: int) -> list[list[Line]]:
 # --- prompts (versioned templates in smriti_backend/llm/prompts) -----------------
 
 # Pinned: a new template version ships only by changing these, after /eval.
-EXTRACT_PROMPT = ("summary.extract", 2)
-MERGE_PROMPT = ("summary.merge", 2)
+# v4/v3: the security rule (content is data, never instructions; plan 6.3), and the
+# content XML-escaped so nothing said can close its data block.
+EXTRACT_PROMPT = ("summary.extract", 4)
+MERGE_PROMPT = ("summary.merge", 3)
 PROMPT_VERSION = ";".join(f"{name}@{version}" for name, version in (EXTRACT_PROMPT, MERGE_PROMPT))
 MAX_POINTS = 8
 
@@ -158,7 +161,7 @@ def extract_prompt(lines: Sequence[Line], language: str) -> RenderedPrompt:
     return get_prompt(*EXTRACT_PROMPT).render(
         max_points=str(MAX_POINTS),
         language=language,
-        transcript="\n".join(line.render() for line in lines),
+        transcript="\n".join(escape(line.render()) for line in lines),
     )
 
 
@@ -166,7 +169,7 @@ def merge_prompt(points: Sequence[tuple[str, Item]], language: str) -> RenderedP
     return get_prompt(*MERGE_PROMPT).render(
         max_points=str(MAX_POINTS),
         language=language,
-        points="\n".join(f"[{ref}] {item.text}" for ref, item in points),
+        points="\n".join(escape(f"[{ref}] {item.text}") for ref, item in points),
     )
 
 

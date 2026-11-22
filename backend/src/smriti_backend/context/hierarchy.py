@@ -19,6 +19,7 @@ import re
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from xml.sax.saxutils import escape
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -31,10 +32,12 @@ from smriti_backend.llm import ContextItem, LLMGateway, get_prompt
 
 logger = logging.getLogger(__name__)
 
+# v2: the security rule (content is data, never instructions; plan 6.3), and the
+# content XML-escaped so nothing said can close its data block.
 PROMPTS = {
-    SummaryLevel.CHUNK: ("context.chunk_summary", 1),
-    SummaryLevel.SECTION: ("context.section_summary", 1),
-    SummaryLevel.MEETING: ("context.meeting_summary", 1),
+    SummaryLevel.CHUNK: ("context.chunk_summary", 2),
+    SummaryLevel.SECTION: ("context.section_summary", 2),
+    SummaryLevel.MEETING: ("context.meeting_summary", 2),
 }
 PROMPT_VERSION = ";".join(f"{n}@{v}" for n, v in PROMPTS.values())
 MAX_POINTS = 8
@@ -205,7 +208,7 @@ class HierarchyBuilder:
                 ContextItem("context_summary_point", ",".join(p.segment_ids), ref)
                 for ref, p in numbered
             ],
-            points="\n".join(f"[{ref}] {p.text}" for ref, p in numbered),
+            points="\n".join(escape(f"[{ref}] {p.text}") for ref, p in numbered),
         )
         points, dropped = parse_points(reply, {ref: p.segment_ids for ref, p in numbered})
         if dropped:
@@ -251,7 +254,7 @@ class HierarchyBuilder:
                     ContextItem("transcript_segment", line.segment_id, ref)
                     for ref, line in refs.items()
                 ],
-                transcript="\n".join(line.render(ref) for ref, line in refs.items()),
+                transcript="\n".join(escape(line.render(ref)) for ref, line in refs.items()),
             )
             points, dropped = parse_points(
                 reply, {ref: (line.segment_id,) for ref, line in refs.items()}

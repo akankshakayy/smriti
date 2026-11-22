@@ -60,6 +60,8 @@ export interface Segment {
   text: string;
   /** The PII kinds hidden in this segment. */
   redacted?: string[];
+  /** Detector patterns when the line looks like an instruction to an AI. */
+  instruction_flags?: string[];
 }
 
 export interface Track {

@@ -202,7 +202,7 @@ def test_stores_cited_items_and_drops_the_unsupported(
     # The snapshot in the database holds the exact prompt, its sources and the reply.
     assert snapshot.messages == llm.calls[0]
     assert (snapshot.conversation_id, snapshot.status) == (conversation_id, SnapshotStatus.OK)
-    assert (snapshot.template_name, snapshot.template_version) == ("summary.extract", 2)
+    assert (snapshot.template_name, snapshot.template_version) == ("summary.extract", 4)
     assert [c["id"] for c in snapshot.context] == [str(s) for s in segment_ids]
     assert snapshot.output == llm.replies[0]
     assert stored["refs"]["S2"] == str(segment_ids[1])

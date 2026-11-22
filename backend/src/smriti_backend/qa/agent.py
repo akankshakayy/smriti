@@ -65,9 +65,10 @@ from smriti_backend.qa.claims import (
 from smriti_backend.qa.models import QuestionStatus
 from smriti_backend.settings import Settings
 
-PLAN_PROMPT = ("qa.plan", 1)
-ANSWER_PROMPT = ("qa.answer", 1)
-VERIFY_PROMPT = ("qa.verify", 1)
+# v2: the security rule (content is data, never instructions; plan 6.3).
+PLAN_PROMPT = ("qa.plan", 2)
+ANSWER_PROMPT = ("qa.answer", 2)
+VERIFY_PROMPT = ("qa.verify", 2)
 SEARCH_TOOL = "search_transcripts"
 RRF_K = 60
 # Background only: never evidence of what was said in a meeting.

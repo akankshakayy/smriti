@@ -183,7 +183,7 @@ def test_single_part_needs_one_call() -> None:
     # The call is recorded as a snapshot: template, the lines it saw, and the reply.
     (snapshot,) = store.snapshots
     assert exchange.calls == [{"step": "extract", "part": 1, "snapshot_id": str(snapshot.id)}]
-    assert (snapshot.template_name, snapshot.template_version) == ("summary.extract", 2)
+    assert (snapshot.template_name, snapshot.template_version) == ("summary.extract", 4)
     assert (snapshot.purpose, snapshot.conversation_id) == ("summarize.extract", conversation_id)
     assert [(c["source"], c["id"], c["ref"]) for c in snapshot.context] == [
         ("transcript_segment", str(ln.segment_id), ln.ref) for ln in LINES
