@@ -139,8 +139,17 @@ def test_a_question_that_hits_a_limit_stops_with_a_clear_status(
 def test_the_defaults_come_from_config_and_questions_are_rate_limited(
     client: TestClient, world: dict
 ) -> None:
-    defaults = AgentLimits.from_settings()
-    assert (defaults.max_steps, defaults.max_seconds) == (8, 120.0)
+    # The limits are whatever config says (.env may raise AGENT_MAX_SECONDS on a CPU
+    # server); the code defaults are the plan's 8 steps and 120 s.
+    configured = get_settings()
+    limits = AgentLimits.from_settings()
+    assert (limits.max_steps, limits.max_seconds, limits.max_tokens) == (
+        configured.agent_max_steps,
+        configured.agent_max_seconds,
+        configured.agent_max_tokens,
+    )
+    fields = Settings.model_fields
+    assert (fields["agent_max_steps"].default, fields["agent_max_seconds"].default) == (8, 120.0)
     client.app.dependency_overrides[get_settings] = lambda: Settings(  # type: ignore[attr-defined]
         agent_runs_per_user_per_hour=1
     )
