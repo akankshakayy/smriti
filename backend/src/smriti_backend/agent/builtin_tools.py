@@ -7,6 +7,7 @@ from datetime import date
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from smriti_backend.access.break_glass import audit_reads
 from smriti_backend.access.models import AccessLevel
 from smriti_backend.access.query import restrict_to_accessible
 from smriti_backend.agent.tools import RiskLevel, ToolContext, tool
@@ -77,6 +78,9 @@ def search_transcripts(ctx: ToolContext, args: SearchArgs) -> list[dict[str, obj
             "mode": results.mode.value,
             "chunk_ids": [str(h.chunk.id) for h in results.hits],
         },
+    )
+    audit_reads(
+        ctx.db, ctx.user, {h.chunk.conversation_id for h in results.hits}, via="agent tool search"
     )
     return [
         {

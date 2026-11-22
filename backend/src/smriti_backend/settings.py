@@ -28,6 +28,8 @@ class Settings(BaseSettings):
     #   python -c "import secrets; print(secrets.token_urlsafe(48))"
     jwt_secret: SecretStr = Field(min_length=32)
     access_token_ttl_minutes: int = Field(default=15, gt=0)
+    # Break-glass: how long an admin's read access to one conversation lasts.
+    break_glass_minutes: int = Field(default=120, ge=1, le=24 * 60)
     refresh_token_ttl_days: int = Field(default=7, gt=0)
 
     # Relative paths resolve against the working directory (the repo root via make).

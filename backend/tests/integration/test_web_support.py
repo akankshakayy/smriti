@@ -68,7 +68,7 @@ def test_owner_lists_shares_others_cannot(client: TestClient, make_actor: MakeAc
     [share] = listed.json()
     assert (share["username"], share["level"]) == ("bob", "editor")
     assert client.get(f"/conversations/{cid}/shares", headers=bob.headers).status_code == 403
-    assert client.get(f"/conversations/{cid}/shares", headers=admin.headers).status_code == 403
+    assert client.get(f"/conversations/{cid}/shares", headers=admin.headers).status_code == 404
     assert client.get(f"/conversations/{cid}/shares", headers=stranger.headers).status_code == 404
 
 
@@ -108,7 +108,16 @@ def test_my_access_reports_the_callers_level(client: TestClient, make_actor: Mak
     def level(actor: object) -> str:
         return client.get(f"/conversations/{cid}", headers=actor.headers).json()["my_access"]  # type: ignore[attr-defined]
 
-    assert (level(alice), level(viewer), level(admin)) == ("owner", "viewer", "editor")
+    assert (level(alice), level(viewer)) == ("owner", "viewer")
+    # An admin sees it only through break-glass, and then read-only.
+    assert client.get(f"/conversations/{cid}", headers=admin.headers).status_code == 404
+    granted = client.post(
+        "/admin/break-glass",
+        json={"conversation_id": cid, "reason": "Investigating a reported transcript error"},
+        headers=admin.headers,
+    )
+    assert granted.status_code == 201
+    assert level(admin) == "viewer"
 
 
 def add_versions(sessions: sessionmaker[Session], cid: str, *, diarized: bool) -> None:

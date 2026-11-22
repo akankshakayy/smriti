@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from smriti_backend.access.break_glass import audit_reads
 from smriti_backend.api.deps import AppJobQueue, DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
@@ -145,6 +146,8 @@ def ask_question(
         },
         request=request,
     )
+    if body.conversation_id is not None:
+        audit_reads(db, user, [body.conversation_id], via="question", request=request)
     db.commit()
     telemetry.emit(
         Event(
@@ -216,5 +219,9 @@ def read_question(
         },
         request=request,
     )
+    read = {c.conversation_id for claim in out.claims for c in claim.citations}
+    if row.conversation_id is not None and not out.withheld:
+        read.add(row.conversation_id)
+    audit_reads(db, user, read, via="question answer", request=request)
     db.commit()
     return out

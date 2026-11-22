@@ -7,6 +7,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.sql.elements import Label
 
+from smriti_backend.access.break_glass import audit_reads
 from smriti_backend.access.dependencies import OwnedConversation, ViewableConversation
 from smriti_backend.access.models import AccessLevel, ConversationAccess
 from smriti_backend.access.query import access_level, restrict_to_accessible
@@ -165,6 +166,7 @@ def list_conversations(user: CurrentUser, db: DbSession, request: Request) -> li
         details={"listed": [str(row[0].id) for row in rows]},
         request=request,
     )
+    audit_reads(db, user, [row[0].id for row in rows], via="conversation list", request=request)
     db.commit()
     outs = [_conversation_out(*row) for row in rows]
     for out in outs:

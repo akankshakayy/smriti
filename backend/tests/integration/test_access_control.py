@@ -1,6 +1,7 @@
 """A user must never read, list or search a conversation they have no access to.
 
-Admins are the exception: they can view and edit (not share) every conversation.
+Admins are no exception: without a break-glass grant they cannot read meeting
+content either (break-glass itself is tested in test_break_glass.py).
 """
 
 import uuid
@@ -33,7 +34,7 @@ SECRET_WORD = "zanzibar"
 class World:
     alice: Actor  # owns the conversation
     bob: Actor  # ordinary member, no access
-    carol: Actor  # admin: may view and edit everything, not share
+    carol: Actor  # admin: no access to content by default
     dave: Actor  # another member, no access
     conversation_id: uuid.UUID
     segment_id: uuid.UUID
@@ -174,12 +175,10 @@ def test_query_helper_filters_in_sql(world: World, sessions: sessionmaker[Sessio
 
         assert session.scalars(restrict_to_accessible(stmt, bob, col)).all() == []
         assert len(session.scalars(restrict_to_accessible(stmt, alice, col)).all()) == 1
-        assert len(session.scalars(restrict_to_accessible(stmt, carol, col)).all()) == 1
-        # Admins can edit everything, but owner-level actions (sharing) stay with the owner.
-        editable = restrict_to_accessible(stmt, carol, col, AccessLevel.EDITOR)
-        assert len(session.scalars(editable).all()) == 1
-        owned = restrict_to_accessible(stmt, carol, col, AccessLevel.OWNER)
-        assert session.scalars(owned).all() == []
+        # An admin, without a break-glass grant, at every level: nothing.
+        for level in AccessLevel:
+            scoped = restrict_to_accessible(stmt, carol, col, level)
+            assert session.scalars(scoped).all() == [], level
         convs = restrict_to_accessible(select(Conversation), bob, Conversation.id)
         assert session.scalars(convs).all() == []
 
@@ -204,27 +203,29 @@ def test_denied_access_is_audited(
 # --- admins ------------------------------------------------------------------
 
 
-def test_admin_can_read_list_and_search_everything(client: TestClient, world: World) -> None:
-    assert can_read(client, world, world.carol)
-    assert can_read_segments(client, world, world.carol)
-    assert str(world.conversation_id) in listed_ids(client, world.carol)
-    assert [h["segment_ids"] for h in search_hits(client, world.carol)] == [[str(world.segment_id)]]
+def test_admin_cannot_read_list_or_search_content_by_default(
+    client: TestClient, world: World
+) -> None:
+    assert not can_read(client, world, world.carol)
+    assert not can_read_segments(client, world, world.carol)
+    assert str(world.conversation_id) not in listed_ids(client, world.carol)
+    assert search_hits(client, world.carol) == []
 
 
-def test_admin_reads_are_audited(
+def test_an_admins_denied_read_is_audited(
     client: TestClient, world: World, sessions: sessionmaker[Session]
 ) -> None:
     can_read(client, world, world.carol)
 
     with sessions() as session:
-        reads = session.scalars(
+        denied = session.scalars(
             select(AuditLog).where(
                 AuditLog.actor_user_id == world.carol.id,
                 AuditLog.resource_id == str(world.conversation_id),
-                AuditLog.outcome == AuditOutcome.SUCCESS,
+                AuditLog.outcome == AuditOutcome.DENIED,
             )
         ).all()
-    assert len(reads) == 1
+    assert len(denied) == 1
 
 
 def test_demoted_admin_loses_access_immediately(
@@ -263,10 +264,10 @@ def test_sharing_grants_then_revoking_removes_access(client: TestClient, world: 
 def test_only_the_owner_can_share(client: TestClient, world: World) -> None:
     # No access at all: indistinguishable from a missing conversation.
     assert share(client, world, world.bob, world.dave) == 404
-    # Viewer, editor and admin can see it, but cannot pass it on.
+    # Viewer and editor can see it, but cannot pass it on; an admin cannot even see it.
     assert share(client, world, world.alice, world.bob, "editor") == 200
     assert share(client, world, world.bob, world.dave) == 403
-    assert share(client, world, world.carol, world.dave) == 403
+    assert share(client, world, world.carol, world.dave) == 404
     assert not can_read(client, world, world.dave)
 
 

@@ -186,8 +186,9 @@ def test_search_never_returns_another_users_chunks(
     assert meetings_of(run(sessions, world["bob"], "budget", mode, min_similarity=0.0)) == {
         world["secret"]
     }
+    # Admins neither, without break-glass (test_break_glass.py covers the grant).
     admin = run(sessions, world["admin"], "Secret budget cut", mode, min_similarity=0.0)
-    assert world["secret"] in meetings_of(admin)
+    assert meetings_of(admin) == set()
 
 
 def test_the_api_applies_permissions_and_audits(client: TestClient, world: dict[str, Any]) -> None:
