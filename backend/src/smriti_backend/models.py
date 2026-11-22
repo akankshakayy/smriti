@@ -2,6 +2,7 @@
 
 from smriti_backend.access.models import BreakGlassGrant, ConversationAccess
 from smriti_backend.actions.models import (
+    ActionExtraction,
     ActionPoint,
     ActionPointAssignee,
     ActionPointDeadline,
@@ -40,6 +41,7 @@ from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryIte
 from smriti_backend.telemetry.models import TelemetryEvent
 
 __all__ = [
+    "ActionExtraction",
     "ActionPoint",
     "ActionPointAssignee",
     "ActionPointDeadline",
