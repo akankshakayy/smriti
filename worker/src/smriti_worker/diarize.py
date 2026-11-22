@@ -42,7 +42,6 @@ from smriti_backend.conversations.models import (
 )
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.recordings.models import AudioTrack
-from smriti_backend.search.reindex import request_reindex
 from smriti_backend.storage import Storage
 from smriti_worker.diarization import Diarizer, SpeakerTurn
 from smriti_worker.echo import (
@@ -339,7 +338,7 @@ def diarize_conversation(
     queue: JobQueue,
     echo_config: EchoConfig | None = None,
 ) -> uuid.UUID | None:
-    """Create the diarized transcript version and enqueue `summarize` in the same
+    """Create the diarized transcript version and enqueue `screen` in the same
     transaction. Returns its id, or None if it already existed (a retried job is a
     no-op)."""
     echo_config = echo_config or EchoConfig()
@@ -481,9 +480,9 @@ def diarize_conversation(
                     "echo_removed_ms": removed_ms if online else None,
                 },
             )
-            queue.enqueue("summarize", {"conversation_id": str(conversation_id)}, session=session)
-            # The current version changed: rebuild the search chunks.
-            request_reindex(session, queue, conversation_id)
+            # The current version changed: screen it for PII (plan 6.2), which then
+            # queues summarize and the search re-index.
+            queue.enqueue("screen", {"conversation_id": str(conversation_id)}, session=session)
     except BaseException:
         if storage.exists(output_key):
             storage.delete(output_key)

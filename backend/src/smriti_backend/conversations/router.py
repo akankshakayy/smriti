@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -11,9 +12,9 @@ from smriti_backend.access.break_glass import audit_reads
 from smriti_backend.access.dependencies import OwnedConversation, ViewableConversation
 from smriti_backend.access.models import AccessLevel, ConversationAccess
 from smriti_backend.access.query import access_level, restrict_to_accessible
-from smriti_backend.api.deps import DbSession
-from smriti_backend.audit.logger import record
-from smriti_backend.audit.models import AuditAction
+from smriti_backend.api.deps import DbSession, SessionFactory
+from smriti_backend.audit.logger import record, record_now
+from smriti_backend.audit.models import AuditAction, AuditOutcome
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import (
@@ -25,6 +26,8 @@ from smriti_backend.conversations.models import (
     TranscriptSegment,
 )
 from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.pii.detect import PiiKind
+from smriti_backend.pii.service import can_see_raw, redacted_texts
 from smriti_backend.pipeline.status import PipelineState, pipeline_states
 from smriti_backend.summaries.models import Summary
 
@@ -70,7 +73,10 @@ class SegmentOut(BaseModel):
     language: str | None
     start_ms: int
     end_ms: int
+    # The redacted view by default: PII replaced by markers such as "[PHONE]".
     text: str
+    # PII kinds hidden in this segment (empty in the raw view).
+    redacted: list[str] = []
 
 
 class ShareRequest(BaseModel):
@@ -201,8 +207,28 @@ def get_conversation(
 
 @router.get("/conversations/{conversation_id}/segments", response_model=list[SegmentOut])
 def list_segments(
-    conversation: ViewableConversation, user: CurrentUser, db: DbSession, request: Request
+    conversation: ViewableConversation,
+    user: CurrentUser,
+    db: DbSession,
+    factory: SessionFactory,
+    request: Request,
+    view: Literal["redacted", "raw"] = "redacted",
 ) -> list[SegmentOut]:
+    """The current transcript version. PII (Aadhaar, PAN, account, card, phone) is
+    redacted unless `view=raw`, which only the owner and editors may ask for (403
+    otherwise, audited)."""
+    if view == "raw" and not can_see_raw(db, user, conversation.id):
+        record_now(
+            factory,
+            actor_id=user.id,
+            action=AuditAction.READ,
+            resource_type="transcript",
+            resource_id=conversation.id,
+            outcome=AuditOutcome.DENIED,
+            details={"view": "raw"},
+            request=request,
+        )
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="raw transcript needs editor access")
     stmt = (
         select(TranscriptSegment)
         .where(
@@ -223,11 +249,21 @@ def list_segments(
         details={
             "transcript_ids": sorted({str(s.transcript_id) for s in segments}),
             "segment_count": len(segments),
+            "view": view,
         },
         request=request,
     )
     db.commit()
-    return [SegmentOut.model_validate(s) for s in segments]
+    if view == "raw":
+        return [SegmentOut.model_validate(s) for s in segments]
+    texts = redacted_texts(db, segments)
+    outs = []
+    for s in segments:
+        out = SegmentOut.model_validate(s)
+        out.text = texts[s.id]
+        out.redacted = [k.value for k in PiiKind if f"[{k.value.upper()}]" in out.text]
+        outs.append(out)
+    return outs
 
 
 @router.get("/conversations/{conversation_id}/shares", response_model=list[ShareListItem])

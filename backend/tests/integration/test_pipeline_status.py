@@ -105,7 +105,13 @@ def test_states_attempts_and_errors(
     body = status_of(client, alice, cid)
     assert body["state"] == "running"
     stages = by_stage(body)
-    assert [s["stage"] for s in body["stages"]] == ["transcribe", "diarize", "summarize", "index"]
+    assert [s["stage"] for s in body["stages"]] == [
+        "transcribe",
+        "diarize",
+        "screen",
+        "summarize",
+        "index",
+    ]
     assert (stages["transcribe"]["state"], stages["transcribe"]["attempts"]) == ("succeeded", 1)
     assert stages["diarize"]["state"] == "running"
     assert stages["summarize"] == {
@@ -144,7 +150,7 @@ def test_all_succeeded(
 ) -> None:
     alice = make_actor("alice")
     cid = create(client, alice, completed=True, sessions=sessions)
-    for stage in ("transcribe", "diarize", "summarize", "index"):
+    for stage in ("transcribe", "diarize", "screen", "summarize", "index"):
         run(queue, stage, cid, "succeeded")
 
     assert status_of(client, alice, cid)["state"] == "succeeded"
@@ -319,7 +325,7 @@ def test_conversations_carry_their_pipeline_state(
     broken = create(client, alice, completed=True, sessions=sessions)
     done = create(client, alice, completed=True, sessions=sessions)
     run(queue, "transcribe", broken, "failed")
-    for stage in ("transcribe", "diarize", "summarize", "index"):
+    for stage in ("transcribe", "diarize", "screen", "summarize", "index"):
         run(queue, stage, done, "succeeded")
     # An older failure doesn't count once a retry of that stage succeeded.
     retried = create(client, alice, completed=True, sessions=sessions)

@@ -24,6 +24,7 @@ from smriti_backend.jobs.models import Job
 from smriti_backend.killswitch.models import AppSetting
 from smriti_backend.llm.models import LLMSnapshot
 from smriti_backend.notifications.models import Notification
+from smriti_backend.pii.models import PiiScreening, PiiSpan
 from smriti_backend.qa.models import Question, QuestionSource
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.search.models import SearchChunk
@@ -46,6 +47,8 @@ __all__ = [
     "LLMSnapshot",
     "Notification",
     "Person",
+    "PiiScreening",
+    "PiiSpan",
     "PinnedItem",
     "PinnedNote",
     "Question",

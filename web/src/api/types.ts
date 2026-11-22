@@ -56,7 +56,10 @@ export interface Segment {
   language: string | null;
   start_ms: number;
   end_ms: number;
+  /** PII (Aadhaar, PAN, account, card, phone) appears as markers like "[PHONE]". */
   text: string;
+  /** The PII kinds hidden in this segment. */
+  redacted?: string[];
 }
 
 export interface Track {
@@ -109,7 +112,7 @@ export interface Summary {
   items: SummaryItem[];
 }
 
-export type StageName = "transcribe" | "diarize" | "summarize" | "index";
+export type StageName = "transcribe" | "diarize" | "screen" | "summarize" | "index";
 export type StageState = "not_started" | "pending" | "running" | "succeeded" | "failed";
 /** running: the worker is on it (poll); anything else: nothing moves on its own. */
 export type PipelineState = "awaiting_audio" | "running" | "failed" | "succeeded" | "idle";

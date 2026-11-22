@@ -49,6 +49,7 @@ export function troubledStages(jobs: ConversationStatus | undefined): StageStatu
 export const STAGE_LABEL: Record<StageName, string> = {
   transcribe: "Transcription",
   diarize: "Speaker labelling",
+  screen: "Privacy screening",
   summarize: "Summary",
   index: "Search index",
 };
