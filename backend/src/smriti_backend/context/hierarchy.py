@@ -28,6 +28,12 @@ from sqlalchemy.orm import Session, sessionmaker
 from smriti_backend.context.models import ContextSummary, SummaryLevel
 from smriti_backend.context.tokens import TokenCounter
 from smriti_backend.context.transcript import MeetingTranscript, TranscriptLine
+from smriti_backend.guardrails.output import (
+    OutputSchemaError,
+    PointsReply,
+    check_schema,
+    scrub_text,
+)
 from smriti_backend.llm import ContextItem, LLMGateway, get_prompt
 
 logger = logging.getLogger(__name__)
@@ -98,9 +104,11 @@ def parse_points(reply: str, known: dict[str, tuple[str, ...]]) -> tuple[list[Po
         data = json.loads(match.group(1) if match else reply)
     except json.JSONDecodeError:
         return [], 0
-    entries = data.get("points") if isinstance(data, dict) else None
-    if not isinstance(entries, list):
+    try:
+        check_schema(PointsReply, data)  # plan 6.4
+    except OutputSchemaError:
         return [], 0
+    entries = data.get("points")
     points: list[Point] = []
     dropped = 0
     for entry in entries:
@@ -117,7 +125,8 @@ def parse_points(reply: str, known: dict[str, tuple[str, ...]]) -> tuple[list[Po
         if not isinstance(text, str) or not text.strip() or not segments:
             dropped += 1
             continue
-        points.append(Point(" ".join(text.split()), tuple(segments)))
+        # No PII in what is stored or shown (plan 6.4).
+        points.append(Point(scrub_text(" ".join(text.split()))[0], tuple(segments)))
     return points, dropped
 
 

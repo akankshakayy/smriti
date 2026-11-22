@@ -13,6 +13,7 @@ from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.guardrails.output import scrub_optional, scrub_text
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem, SummaryItemKind
 
 router = APIRouter(tags=["summaries"])
@@ -82,9 +83,10 @@ def get_summary(
             SummaryItemOut(
                 id=item.id,
                 kind=item.kind,
-                text=item.text,
-                owner=item.owner,
-                due=item.due,
+                # No PII in what leaves (plan 6.4; also covers older summaries).
+                text=scrub_text(item.text)[0],
+                owner=scrub_optional(item.owner),
+                due=scrub_optional(item.due),
                 citations=citations[item.id],
             )
             for item in items

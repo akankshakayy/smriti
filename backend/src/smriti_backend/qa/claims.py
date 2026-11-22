@@ -15,6 +15,15 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
+from smriti_backend.guardrails.output import (
+    AnswerReply,
+    OutputSchemaError,
+    PlanReply,
+    VerdictReply,
+    check_schema,
+    scrub_text,
+)
+
 _FENCE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL)
 QUERY_MIN, QUERY_MAX = 2, 200
 MAX_CLAIM_CHARS = 1000
@@ -83,11 +92,11 @@ def plan_searches(
     entries: object = None
     if reply is not None:
         try:
-            entries = parse_object(reply).get("searches")
-        except QAOutputError as exc:
+            data = parse_object(reply)
+            check_schema(PlanReply, data)  # plan 6.4
+            entries = data.get("searches")
+        except (QAOutputError, OutputSchemaError) as exc:
             problem = str(exc)
-        if problem is None and not isinstance(entries, list):
-            problem = "the plan has no list of searches"
     for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict):
             continue
@@ -154,11 +163,11 @@ def parse_answer(reply: str, citable: Mapping[str, Sequence[str]], max_claims: i
     """Claims that cite at least one citable ref (mapped to what it rests on); the
     others are dropped with the reason."""
     data = parse_object(reply)
-    entries = data.get("answer")
-    if entries is None:
-        entries = []
-    if not isinstance(entries, list):
-        raise QAOutputError(f"'answer' is not a list: {reply[:300]!r}")
+    try:
+        check_schema(AnswerReply, data)  # plan 6.4
+    except OutputSchemaError as exc:
+        raise QAOutputError(f"{exc}: {reply[:300]!r}") from exc
+    entries = data.get("answer") or []
     out = ParsedAnswer()
     for entry in entries:
         if isinstance(entry, str):
@@ -176,6 +185,9 @@ def parse_answer(reply: str, citable: Mapping[str, Sequence[str]], max_claims: i
             out.dropped.append({"text": text, "reason": "over the claim limit"})
             continue
         cites = list(dict.fromkeys(c for r in refs for c in citable[r]))
+        text, kinds = scrub_text(text)  # no PII in an answer (plan 6.4)
+        if kinds:
+            out.dropped.append({"text": text, "reason": f"PII redacted: {', '.join(kinds)}"})
         out.claims.append(Claim(text, refs, cites))
     return out
 
@@ -186,9 +198,12 @@ def parse_answer(reply: str, citable: Mapping[str, Sequence[str]], max_claims: i
 def parse_verdicts(reply: str, claim_ids: Sequence[str]) -> dict[str, tuple[bool, str]]:
     """{claim id: (supported, reason)} for the claims the verifier judged. Only an
     explicit JSON true counts as supported."""
-    entries = parse_object(reply).get("verdicts")
-    if not isinstance(entries, list):
-        raise QAOutputError(f"'verdicts' is not a list: {reply[:300]!r}")
+    data = parse_object(reply)
+    try:
+        check_schema(VerdictReply, data)  # plan 6.4
+    except OutputSchemaError as exc:
+        raise QAOutputError(f"{exc}: {reply[:300]!r}") from exc
+    entries = data["verdicts"]
     known = set(claim_ids)
     out: dict[str, tuple[bool, str]] = {}
     for entry in entries:
