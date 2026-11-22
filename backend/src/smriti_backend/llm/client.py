@@ -20,6 +20,11 @@ class LLMError(Exception):
     """The LLM call failed in a way a retry may fix (endpoint down, timeout, 5xx)."""
 
 
+class AIDisabledError(LLMError):
+    """An admin switched all AI off (the global kill switch). Retrying later may
+    work, so it is an LLMError: search falls back to keyword, jobs retry."""
+
+
 class LLMConfigError(Exception):
     """The endpoint rejected the request (e.g. unknown model); retrying will not help."""
 

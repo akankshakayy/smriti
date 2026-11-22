@@ -27,6 +27,12 @@ class RunStatus(StrEnum):
     PAUSED = "paused"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    # Ended by a guardrail before finishing: `stop_reason` says which.
+    STOPPED = "stopped"
+
+
+class StopReason(StrEnum):
+    AI_DISABLED = "ai_disabled"
 
 
 class StepKind(StrEnum):
@@ -67,6 +73,7 @@ class AgentRun(Base):
     # What it was asked to do, e.g. the user's question.
     goal: Mapped[str | None] = mapped_column(Text)
     status: Mapped[RunStatus] = mapped_column(str_enum(RunStatus, "agent_run_status"))
+    stop_reason: Mapped[str | None] = mapped_column(String(32))
     error: Mapped[str | None] = mapped_column(Text)
 
 

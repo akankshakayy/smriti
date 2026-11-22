@@ -13,11 +13,12 @@ result over the one that took over.
 """
 
 import uuid
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, true, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.jobs.models import Job
@@ -60,9 +61,9 @@ class JobQueue(Protocol):
         """
         ...
 
-    def claim_next(self) -> ClaimedJob | None:
+    def claim_next(self, skip_stages: Collection[str] = ()) -> ClaimedJob | None:
         """Take back jobs whose lease expired, then atomically move the oldest due
-        pending job to running under a new lease and return it."""
+        pending job (not of `skip_stages`) to running under a new lease and return it."""
         ...
 
     def heartbeat(self, job: ClaimedJob) -> bool:
@@ -117,12 +118,16 @@ class PostgresJobQueue:
                 own_session.add(job)
         return job.id
 
-    def claim_next(self) -> ClaimedJob | None:
+    def claim_next(self, skip_stages: Collection[str] = ()) -> ClaimedJob | None:
         with self._sessions.begin() as session:
             self._take_back_expired(session)
         stmt = (
             select(Job)
-            .where(Job.status == JobStatus.PENDING, Job.run_after <= func.now())
+            .where(
+                Job.status == JobStatus.PENDING,
+                Job.run_after <= func.now(),
+                Job.stage.not_in(skip_stages) if skip_stages else true(),
+            )
             .order_by(Job.run_after, Job.created_at)
             .limit(1)
             .with_for_update(skip_locked=True)

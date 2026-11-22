@@ -20,6 +20,7 @@ from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.context.assembler import Source
+from smriti_backend.killswitch.service import ai_enabled
 from smriti_backend.qa.models import Question
 from smriti_backend.qa.service import (
     SWITCHABLE,
@@ -69,7 +70,7 @@ class QuestionOut(BaseModel):
     conversation_id: uuid.UUID | None
     created_at: datetime
     finished_at: datetime | None
-    # pending | running | answered | unknown | failed
+    # pending | running | answered | unknown | failed | stopped
     status: str
     # A meeting the answer cites is no longer open to you: nothing is shown.
     withheld: bool
@@ -117,6 +118,11 @@ def ask_question(
     telemetry: Telemetry,
     request: Request,
 ) -> QuestionOut:
+    if not ai_enabled(db):
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="AI features are switched off by an administrator",
+        )
     bad = [s.value for s in body.exclude_sources if s not in SWITCHABLE]
     if bad:
         raise HTTPException(

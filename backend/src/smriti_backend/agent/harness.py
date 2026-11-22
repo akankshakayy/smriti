@@ -36,6 +36,7 @@ from smriti_backend.agent.models import (
     RunStatus,
     StepKind,
     StepStatus,
+    StopReason,
     ToolApproval,
     ToolSetting,
 )
@@ -43,7 +44,8 @@ from smriti_backend.agent.tools import REGISTRY, Tool, ToolContext, ToolRegistry
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.models import Role, User
-from smriti_backend.llm import Completion, ContextItem, LLMGateway, RenderedPrompt
+from smriti_backend.killswitch.service import ai_enabled
+from smriti_backend.llm import AIDisabledError, Completion, ContextItem, LLMGateway, RenderedPrompt
 from smriti_backend.telemetry import Event, EventType, TelemetryWriter
 
 MAX_ERROR_CHARS = 2000
@@ -51,6 +53,19 @@ MAX_ERROR_CHARS = 2000
 
 class ApprovalError(Exception):
     """The decision cannot be made (already decided, tool switched off, ...)."""
+
+
+STOP_MESSAGES = {
+    StopReason.AI_DISABLED: "stopped: AI features are switched off by an administrator",
+}
+
+
+class AgentStopped(Exception):
+    """A guardrail ended the run (it is already marked stopped, with the reason)."""
+
+    def __init__(self, reason: StopReason, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -131,6 +146,8 @@ class AgentSession:
     ) -> "AgentSession":
         run_id = uuid.uuid4()
         with sessions.begin() as db:
+            if not ai_enabled(db):
+                raise AIDisabledError("AI features are switched off by an administrator")
             db.add(
                 AgentRun(
                     id=run_id,
@@ -147,11 +164,14 @@ class AgentSession:
         self, prompt: RenderedPrompt, *, purpose: str, context: list[ContextItem] | None = None
     ) -> Completion:
         """One LLM call through the gateway, traced as an `llm` step."""
+        self._guard()
         started = time.monotonic()
         try:
             completion = self._gateway.complete_json(
                 prompt, purpose=purpose, conversation_id=self.conversation_id, context=context or []
             )
+        except AIDisabledError:
+            raise self.stop(StopReason.AI_DISABLED) from None
         except Exception as exc:
             _append_step(
                 self._sessions,
@@ -178,6 +198,7 @@ class AgentSession:
         self, name: str, arguments: dict[str, Any], *, decided_by: Completion | None
     ) -> ToolResult:
         """Call a tool the LLM chose (`decided_by` is that LLM call's completion)."""
+        self._guard()
         started = time.monotonic()
         snapshot_id = decided_by.snapshot_id if decided_by else None
 
@@ -232,10 +253,29 @@ class AgentSession:
             return ToolResult(StepStatus.ERROR, step(StepStatus.ERROR, error=error), error=error)
         return ToolResult(StepStatus.OK, step(StepStatus.OK, result_size=size), result=result)
 
+    def _guard(self) -> None:
+        """Before every step: stop the run if a guardrail says so."""
+        with self._sessions() as db:
+            enabled = ai_enabled(db)
+        if not enabled:
+            raise self.stop(StopReason.AI_DISABLED)
+
+    def stop(self, reason: StopReason, message: str | None = None) -> AgentStopped:
+        """Mark the run stopped with `reason`; returns the exception to raise."""
+        message = message or STOP_MESSAGES[reason]
+        with self._sessions.begin() as db:
+            run = db.get(AgentRun, self.run_id, with_for_update=True)
+            if run is not None and run.status != RunStatus.STOPPED:
+                run.status = RunStatus.STOPPED
+                run.stop_reason = reason.value
+                run.error = message
+                run.finished_at = datetime.now(UTC)
+        return AgentStopped(reason, message)
+
     def finish(self, error: str | None = None) -> None:
         with self._sessions.begin() as db:
             run = db.get(AgentRun, self.run_id, with_for_update=True)
-            if run is None:
+            if run is None or run.status == RunStatus.STOPPED:
                 return
             run.status = RunStatus.FAILED if error else RunStatus.SUCCEEDED
             run.error = error

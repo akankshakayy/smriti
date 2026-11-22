@@ -21,6 +21,7 @@ from smriti_backend.conversations.models import (
 )
 from smriti_backend.governance.models import ApprovalRequest
 from smriti_backend.jobs.models import Job
+from smriti_backend.killswitch.models import AppSetting
 from smriti_backend.llm.models import LLMSnapshot
 from smriti_backend.notifications.models import Notification
 from smriti_backend.qa.models import Question, QuestionSource
@@ -32,6 +33,7 @@ from smriti_backend.telemetry.models import TelemetryEvent
 __all__ = [
     "AgentRun",
     "AgentStep",
+    "AppSetting",
     "ApprovalRequest",
     "AudioTrack",
     "BreakGlassGrant",

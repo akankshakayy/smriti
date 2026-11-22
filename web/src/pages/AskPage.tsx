@@ -188,6 +188,12 @@ function AnswerCard({ question: q }: { question: Question }) {
         </div>
       )}
 
+      {q.status === "stopped" && (
+        <div className="alert alert-info" role="status">
+          <ShieldAlert size={18} /> {q.error ?? "Stopped before it finished."}
+        </div>
+      )}
+
       {q.withheld && (
         <div className="alert alert-info" role="status">
           <Lock size={18} /> This answer cites a meeting you can no longer open, so it is hidden.
