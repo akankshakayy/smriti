@@ -20,6 +20,7 @@ from smriti_backend.context.assembler import Source, Switches
 from smriti_backend.conversations.models import Conversation, SpeakerName, TranscriptSegment
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.llm import AIDisabledError
+from smriti_backend.pii.service import redacted_texts
 from smriti_backend.qa.agent import QAAgent
 from smriti_backend.qa.models import DONE, Question, QuestionSource, QuestionStatus
 
@@ -186,6 +187,7 @@ def view(db: Session, user: User, row: Question) -> QuestionView:
             )
         )
     }
+    texts = redacted_texts(db, [seg for seg, _, _ in segments.values()])
     claims = []
     for claim in row.claims or []:
         citations = []
@@ -203,7 +205,7 @@ def view(db: Session, user: User, row: Question) -> QuestionView:
                     "end_ms": seg.end_ms,
                     "speaker": name or seg.speaker_label,
                     "source": seg.source.value if seg.source else None,
-                    "text": seg.text,
+                    "text": texts[seg.id],
                 }
             )
         claims.append({"text": claim["text"], "citations": citations})

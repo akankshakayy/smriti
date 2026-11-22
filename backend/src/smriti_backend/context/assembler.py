@@ -51,6 +51,7 @@ from smriti_backend.context.transcript import TranscriptLine, load_transcript
 from smriti_backend.conversations.models import Conversation, TranscriptSegment
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.llm import ContextItem
+from smriti_backend.pii.service import redacted_texts
 from smriti_backend.search.models import SearchChunk
 from smriti_backend.settings import Settings
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
@@ -438,6 +439,7 @@ class Assembler:
                 )
             )
         }
+        segment_texts = redacted_texts(db, segments.values())
         item_ids = [_uuid(r.id) for r in refs if r.kind == "summary_item"]
         items = {
             str(i.id): i
@@ -487,7 +489,7 @@ class Assembler:
                 and (s := segments.get(r.id))
                 and switches.allows(s.conversation_id)
             ):
-                body, cites = s.text, (r.id,)
+                body, cites = segment_texts[s.id], (r.id,)
             elif (
                 r.kind == "search_chunk"
                 and (found := search_chunks.get(r.id))

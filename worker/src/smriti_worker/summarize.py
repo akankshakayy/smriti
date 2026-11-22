@@ -24,7 +24,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -37,6 +37,7 @@ from smriti_backend.conversations.models import Conversation, Transcript, Transc
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.llm import ContextItem, LLMGateway, RenderedPrompt, get_prompt
+from smriti_backend.pii.service import redacted_texts
 from smriti_backend.storage import Storage
 from smriti_backend.summaries.models import (
     Summary,
@@ -109,7 +110,11 @@ class Exchange:
     dropped: list[dict[str, Any]] = field(default_factory=list)
 
 
-def number_lines(segments: Sequence[TranscriptSegment]) -> list[Line]:
+def number_lines(
+    segments: Sequence[TranscriptSegment], texts: Mapping[uuid.UUID, str] | None = None
+) -> list[Line]:
+    """The lines as the LLM sees them; `texts` (the redacted view) replaces each
+    segment's raw text when given."""
     ordered = sorted(segments, key=lambda s: (s.start_ms, s.source.value if s.source else ""))
     return [
         Line(
@@ -118,7 +123,7 @@ def number_lines(segments: Sequence[TranscriptSegment]) -> list[Line]:
             s.start_ms,
             s.source.value if s.source else None,
             s.speaker_label,
-            " ".join(s.text.split()),
+            " ".join((texts[s.id] if texts is not None else s.text).split()),
         )
         for i, s in enumerate(ordered, start=1)
     ]
@@ -434,7 +439,8 @@ def _load_input(sessions: sessionmaker[Session], conversation_id: uuid.UUID) -> 
         segments = session.scalars(
             select(TranscriptSegment).where(TranscriptSegment.transcript_id == transcript_id)
         ).all()
-        return _Input(transcript_id, number_lines(segments))
+        # PII never reaches the LLM (plan 6.2): the redacted view.
+        return _Input(transcript_id, number_lines(segments, redacted_texts(session, segments)))
 
 
 def summarize_conversation(

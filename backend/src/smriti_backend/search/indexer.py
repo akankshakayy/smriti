@@ -28,6 +28,7 @@ from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.llm import ContextItem
 from smriti_backend.llm.embeddings import EmbeddingGateway
+from smriti_backend.pii.service import redacted_texts
 from smriti_backend.search.chunks import SegmentRow, build_chunks
 from smriti_backend.search.models import SearchChunk
 from smriti_backend.search.reindex import INDEX_STAGE
@@ -64,6 +65,11 @@ def index_conversation(
         transcript_id = _current_transcript(session, conversation_id)
         if transcript_id is None:
             raise IndexInputError(f"conversation {conversation_id} has no transcript")
+        segments = session.scalars(
+            select(TranscriptSegment).where(TranscriptSegment.transcript_id == transcript_id)
+        ).all()
+        # The redacted view: PII is never indexed, embedded or shown in results (6.2).
+        texts = redacted_texts(session, segments)
         rows = [
             SegmentRow(
                 str(s.id),
@@ -71,11 +77,9 @@ def index_conversation(
                 s.speaker_label,
                 s.start_ms,
                 s.end_ms,
-                s.text,
+                texts[s.id],
             )
-            for s in session.scalars(
-                select(TranscriptSegment).where(TranscriptSegment.transcript_id == transcript_id)
-            )
+            for s in segments
         ]
         names = {
             n.speaker_label: n.display_name

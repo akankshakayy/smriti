@@ -11,6 +11,7 @@ from smriti_backend.access.query import restrict_to_accessible
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import Transcript, TranscriptSegment
 from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.pii.service import redacted_texts
 
 
 @dataclass(frozen=True)
@@ -58,6 +59,7 @@ def load_transcript(
         )
     ).all()
     ordered = sorted(segments, key=lambda s: (s.start_ms, s.source.value if s.source else ""))
+    texts = redacted_texts(db, ordered)  # PII never reaches a prompt (plan 6.2)
     return MeetingTranscript(
         conversation_id,
         transcript_id,
@@ -67,7 +69,7 @@ def load_transcript(
                 s.start_ms,
                 s.source.value if s.source else None,
                 s.speaker_label,
-                " ".join(s.text.split()),
+                " ".join(texts[s.id].split()),
             )
             for s in ordered
         ],

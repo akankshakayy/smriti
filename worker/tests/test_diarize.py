@@ -184,8 +184,11 @@ def test_writes_a_labelled_version_and_leaves_raw_untouched(
     assert audit.actor_user_id is None
     assert audit.details["speaker_count"] == 3
     with sessions() as session:
-        summarize_jobs = session.scalars(select(Job).where(Job.stage == "summarize")).all()
-    assert [j.payload for j in summarize_jobs] == [{"conversation_id": str(transcribed)}]
+        # Next: the PII screen (which then queues summarize and index).
+        next_jobs = session.scalars(select(Job).where(Job.stage != "diarize")).all()
+    assert [(j.stage, j.payload) for j in next_jobs] == [
+        ("screen", {"conversation_id": str(transcribed)})
+    ]
 
     output = json.loads(storage.open(version.raw_output_key).read())
     assert output["derived_from"] == str(raw.id)

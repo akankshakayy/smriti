@@ -22,6 +22,7 @@ from smriti_worker.diarization import DiarizationModelMissingError, get_diarizer
 from smriti_worker.diarize import DiarizationInputError, diarize_conversation
 from smriti_worker.echo import EchoConfig
 from smriti_worker.index import IndexInputError, index_conversation
+from smriti_worker.screen import ScreenInputError, screen_conversation
 from smriti_worker.summarize import SummaryInputError, summarize_conversation
 from smriti_worker.summary_context import ContextPromptBuilder
 from smriti_worker.transcribe import TranscriptionInputError, transcribe_conversation
@@ -140,10 +141,19 @@ def answer_question(payload: dict[str, Any]) -> None:
         raise PermanentError(str(exc)) from exc
 
 
+def screen(payload: dict[str, Any]) -> None:
+    """PII spans of the current transcript version; then summarize and index."""
+    try:
+        screen_conversation(_conversation_id(payload), get_sessionmaker(), get_job_queue())
+    except ScreenInputError as exc:
+        raise PermanentError(str(exc)) from exc
+
+
 HANDLERS: dict[str, Handler] = {
     "ping": ping,
     "transcribe": transcribe,
     "diarize": diarize,
+    "screen": screen,
     "summarize": summarize,
     "index": index,
     "answer_question": answer_question,
