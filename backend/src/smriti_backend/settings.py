@@ -33,6 +33,13 @@ class Settings(BaseSettings):
     # Maker-checker for break-glass: a second admin must approve before access starts.
     # Off until a second approver is named (plan 0.6).
     break_glass_requires_approval: bool = False
+    # Agent limits (plan 6.5): per run, steps (LLM + tool calls), wall-clock seconds and
+    # tokens (prompt + completion, all LLM calls); per user, runs per rolling hour. A run
+    # that hits one stops with status "stopped" and the limit as its reason.
+    agent_max_steps: int = Field(default=8, ge=1)
+    agent_max_seconds: float = Field(default=120.0, gt=0)
+    agent_max_tokens: int = Field(default=30000, ge=1)
+    agent_runs_per_user_per_hour: int = Field(default=30, ge=1)
     refresh_token_ttl_days: int = Field(default=7, gt=0)
 
     # Relative paths resolve against the working directory (the repo root via make).

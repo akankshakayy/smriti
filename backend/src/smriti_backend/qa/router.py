@@ -12,10 +12,10 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 
 from smriti_backend.access.break_glass import audit_reads
-from smriti_backend.api.deps import AppJobQueue, DbSession
+from smriti_backend.api.deps import AppJobQueue, AppSettings, DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
@@ -116,12 +116,24 @@ def ask_question(
     db: DbSession,
     queue: AppJobQueue,
     telemetry: Telemetry,
+    settings: AppSettings,
     request: Request,
 ) -> QuestionOut:
     if not ai_enabled(db):
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AI features are switched off by an administrator",
+        )
+    asked = db.scalar(
+        select(func.count()).where(
+            Question.user_id == user.id,
+            Question.created_at > func.now() - text("interval '1 hour'"),
+        )
+    )
+    if (asked or 0) >= settings.agent_runs_per_user_per_hour:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="too many questions this hour; try again later",
         )
     bad = [s.value for s in body.exclude_sources if s not in SWITCHABLE]
     if bad:

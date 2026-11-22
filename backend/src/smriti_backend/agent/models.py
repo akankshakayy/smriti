@@ -33,6 +33,10 @@ class RunStatus(StrEnum):
 
 class StopReason(StrEnum):
     AI_DISABLED = "ai_disabled"
+    MAX_STEPS = "max_steps"
+    MAX_SECONDS = "max_seconds"
+    MAX_TOKENS = "max_tokens"
+    RATE_LIMITED = "rate_limited"
 
 
 class StepKind(StrEnum):

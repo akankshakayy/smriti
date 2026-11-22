@@ -26,7 +26,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.agent.models import (
@@ -46,6 +46,7 @@ from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.models import Role, User
 from smriti_backend.killswitch.service import ai_enabled
 from smriti_backend.llm import AIDisabledError, Completion, ContextItem, LLMGateway, RenderedPrompt
+from smriti_backend.settings import get_settings
 from smriti_backend.telemetry import Event, EventType, TelemetryWriter
 
 MAX_ERROR_CHARS = 2000
@@ -57,7 +58,42 @@ class ApprovalError(Exception):
 
 STOP_MESSAGES = {
     StopReason.AI_DISABLED: "stopped: AI features are switched off by an administrator",
+    StopReason.MAX_STEPS: "stopped: the run took too many steps",
+    StopReason.MAX_SECONDS: "stopped: the run took too long",
+    StopReason.MAX_TOKENS: "stopped: the run used too many tokens",
+    StopReason.RATE_LIMITED: "stopped: too many requests this hour; try again later",
 }
+
+
+@dataclass(frozen=True)
+class AgentLimits:
+    """Per-run caps and the per-user rate (plan 6.5), from AGENT_* settings."""
+
+    max_steps: int = 8
+    max_seconds: float = 120.0
+    max_tokens: int = 30000
+    runs_per_user_per_hour: int = 30
+
+    @classmethod
+    def from_settings(cls) -> "AgentLimits":
+        s = get_settings()
+        return cls(
+            s.agent_max_steps, s.agent_max_seconds, s.agent_max_tokens,
+            s.agent_runs_per_user_per_hour,
+        )  # fmt: skip
+
+
+def runs_this_hour(db: Session, user_id: uuid.UUID) -> int:
+    """The user's agent runs started in the last hour (database clock)."""
+    return (
+        db.scalar(
+            select(func.count()).where(
+                AgentRun.user_id == user_id,
+                AgentRun.created_at > func.now() - text("interval '1 hour'"),
+            )
+        )
+        or 0
+    )
 
 
 class AgentStopped(Exception):
@@ -124,6 +160,7 @@ class AgentSession:
         user_id: uuid.UUID,
         conversation_id: uuid.UUID | None = None,
         registry: ToolRegistry = REGISTRY,
+        limits: AgentLimits | None = None,
     ) -> None:
         self._sessions = sessions
         self._gateway = gateway
@@ -131,6 +168,10 @@ class AgentSession:
         self.user_id = user_id
         self.conversation_id = conversation_id
         self._registry = registry
+        self.limits = limits or AgentLimits.from_settings()
+        self._started = time.monotonic()
+        self.steps = 0
+        self.tokens = 0
 
     @classmethod
     def start(
@@ -143,11 +184,16 @@ class AgentSession:
         goal: str | None = None,
         conversation_id: uuid.UUID | None = None,
         registry: ToolRegistry = REGISTRY,
+        limits: AgentLimits | None = None,
     ) -> "AgentSession":
+        """A new traced run. AIDisabledError if AI is switched off; AgentStopped
+        (the run recorded as stopped, rate_limited) if the user is over the rate."""
+        limits = limits or AgentLimits.from_settings()
         run_id = uuid.uuid4()
         with sessions.begin() as db:
             if not ai_enabled(db):
                 raise AIDisabledError("AI features are switched off by an administrator")
+            over = runs_this_hour(db, user_id) >= limits.runs_per_user_per_hour
             db.add(
                 AgentRun(
                     id=run_id,
@@ -158,7 +204,10 @@ class AgentSession:
                     status=RunStatus.RUNNING,
                 )
             )
-        return cls(sessions, gateway, run_id, user_id, conversation_id, registry)
+        session = cls(sessions, gateway, run_id, user_id, conversation_id, registry, limits)
+        if over:
+            raise session.stop(StopReason.RATE_LIMITED)
+        return session
 
     def complete(
         self, prompt: RenderedPrompt, *, purpose: str, context: list[ContextItem] | None = None
@@ -173,6 +222,7 @@ class AgentSession:
         except AIDisabledError:
             raise self.stop(StopReason.AI_DISABLED) from None
         except Exception as exc:
+            self.steps += 1
             _append_step(
                 self._sessions,
                 self.run_id,
@@ -192,6 +242,9 @@ class AgentSession:
             duration_ms=_ms(started),
             status=StepStatus.OK,
         )
+        self.steps += 1
+        self.tokens += completion.tokens
+        self._guard(after=True)
         return completion
 
     def call_tool(
@@ -203,6 +256,7 @@ class AgentSession:
         snapshot_id = decided_by.snapshot_id if decided_by else None
 
         def step(status: StepStatus, **fields: Any) -> uuid.UUID:  # noqa: ANN401
+            self.steps += 1
             return _append_step(
                 self._sessions,
                 self.run_id,
@@ -253,12 +307,20 @@ class AgentSession:
             return ToolResult(StepStatus.ERROR, step(StepStatus.ERROR, error=error), error=error)
         return ToolResult(StepStatus.OK, step(StepStatus.OK, result_size=size), result=result)
 
-    def _guard(self) -> None:
-        """Before every step: stop the run if a guardrail says so."""
+    def _guard(self, *, after: bool = False) -> None:
+        """Before every step (and after an LLM call): stop the run if a guardrail
+        says so: AI switched off, or a limit reached. Before a step, the step cap
+        counts the step about to be taken; after one, time and tokens are checked."""
         with self._sessions() as db:
             enabled = ai_enabled(db)
         if not enabled:
             raise self.stop(StopReason.AI_DISABLED)
+        if not after and self.steps >= self.limits.max_steps:
+            raise self.stop(StopReason.MAX_STEPS)
+        if time.monotonic() - self._started > self.limits.max_seconds:
+            raise self.stop(StopReason.MAX_SECONDS)
+        if self.tokens > self.limits.max_tokens:
+            raise self.stop(StopReason.MAX_TOKENS)
 
     def stop(self, reason: StopReason, message: str | None = None) -> AgentStopped:
         """Mark the run stopped with `reason`; returns the exception to raise."""

@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.access.query import restrict_to_accessible
 from smriti_backend.agent import REGISTRY, AgentSession, AgentStopped, ToolRegistry
+from smriti_backend.agent.harness import AgentLimits
 from smriti_backend.agent.models import StepStatus
 from smriti_backend.auth.models import User
 from smriti_backend.context.assembler import (
@@ -119,6 +120,7 @@ class QAAgent:
         *,
         registry: ToolRegistry = REGISTRY,
         today: Callable[[], date] = date.today,
+        limits: AgentLimits | None = None,
     ) -> None:
         self._sessions = sessions
         self._gateway = gateway
@@ -126,6 +128,8 @@ class QAAgent:
         self._config = config
         self._registry = registry
         self._today = today
+        # Steps, time and tokens per run, runs per user per hour (AGENT_*; plan 6.5).
+        self._limits = limits
 
     @classmethod
     def from_settings(
@@ -161,6 +165,7 @@ class QAAgent:
             goal=question,
             conversation_id=conversation_id,
             registry=self._registry,
+            limits=self._limits,
         )
         try:
             result = self._run(session, user_id, question, conversation_id, switches or Switches())
