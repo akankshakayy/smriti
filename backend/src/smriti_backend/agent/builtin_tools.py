@@ -15,6 +15,7 @@ from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.conversations.models import Conversation
 from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.guardrails.output import scrub_text
 from smriti_backend.llm.embeddings import EmbeddingGateway, get_embedding_gateway
 from smriti_backend.search.service import Filters, search
 from smriti_backend.settings import get_settings
@@ -92,7 +93,7 @@ def search_transcripts(ctx: ToolContext, args: SearchArgs) -> list[dict[str, obj
             "end_ms": h.chunk.end_ms,
             "speakers": h.chunk.speakers,
             "segment_ids": h.chunk.segment_ids,
-            "text": h.chunk.text,
+            "text": scrub_text(h.chunk.text)[0],  # older chunks may predate the PII stage
         }
         for h in results.hits
     ]

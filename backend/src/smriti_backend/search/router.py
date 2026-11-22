@@ -12,6 +12,7 @@ from smriti_backend.api.deps import AppSettings, DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
+from smriti_backend.guardrails.output import scrub_optional, scrub_text
 from smriti_backend.llm.embeddings import EmbeddingGateway, get_embedding_gateway
 from smriti_backend.search.service import Filters, Mode, SearchUnavailable, search
 
@@ -98,8 +99,9 @@ def search_chunks(
                 end_ms=h.chunk.end_ms,
                 speakers=h.chunk.speakers,
                 segment_ids=[uuid.UUID(s) for s in h.chunk.segment_ids],
-                text=h.chunk.text,
-                highlight=h.highlight,
+                # Chunks built before the PII stage hold raw text: redact on read too.
+                text=scrub_text(h.chunk.text)[0],
+                highlight=scrub_optional(h.highlight),
                 score=h.score,
                 keyword_rank=h.keyword_rank,
                 vector_rank=h.vector_rank,

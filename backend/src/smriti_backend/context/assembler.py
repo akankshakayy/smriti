@@ -50,6 +50,7 @@ from smriti_backend.context.tokens import TokenCounter
 from smriti_backend.context.transcript import TranscriptLine, load_transcript
 from smriti_backend.conversations.models import Conversation, TranscriptSegment
 from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.guardrails.output import scrub_text
 from smriti_backend.llm import ContextItem
 from smriti_backend.pii.service import redacted_texts
 from smriti_backend.search.models import SearchChunk
@@ -511,7 +512,8 @@ class Assembler:
                         r.kind,
                         r.id,
                         ref,
-                        f"<item{attrs}>{escape(chunk.text)}</item>",
+                        # Older chunks may predate the PII stage: redact on read too.
+                        f"<item{attrs}>{escape(scrub_text(chunk.text)[0])}</item>",
                         score=r.score,
                         cites=tuple(chunk.segment_ids),
                     )
