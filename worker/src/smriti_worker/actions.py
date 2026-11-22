@@ -6,6 +6,7 @@ import uuid
 from sqlalchemy import String, exists, func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from smriti_backend.actions.assignment import assign_confirmed, notify_unconfirmed
 from smriti_backend.actions.extraction import extract_actions
 from smriti_backend.actions.models import ActionExtraction
 from smriti_backend.conversations.models import Transcript
@@ -23,7 +24,15 @@ def run_extraction(
     gateway: LLMGateway,
     settings: Settings,
 ) -> int | None:
-    return extract_actions(conversation_id, sessions, gateway, settings)
+    # Assignees only when named or the speaker is confirmed; else the owner is asked (10.4).
+    return extract_actions(
+        conversation_id,
+        sessions,
+        gateway,
+        settings,
+        assign_fn=assign_confirmed,
+        after_store=notify_unconfirmed,
+    )
 
 
 def enqueue_missing(sessions: sessionmaker[Session], queue: JobQueue) -> list[uuid.UUID]:

@@ -12,6 +12,7 @@ from sqlalchemy import select
 from smriti_backend.access.dependencies import EditableConversation, ViewableConversation
 from smriti_backend.access.models import AccessLevel
 from smriti_backend.access.query import restrict_to_accessible
+from smriti_backend.actions.assignment import fill_confirmed
 from smriti_backend.api.deps import AppJobQueue, DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
@@ -85,13 +86,20 @@ def name_speaker(
         row.display_name = body.display_name
         row.set_by = user.id
     request_reindex(db, queue, conversation.id)
+    # Action points waiting on this speaker get their assignee (plan 10.4).
+    filled = fill_confirmed(db, conversation.id, speaker_label, body.display_name, user)
     record(
         db,
         actor_id=user.id,
         action=AuditAction.EDIT,
         resource_type="speaker_name",
         resource_id=conversation.id,
-        details={"label": speaker_label, "from": old, "to": body.display_name},
+        details={
+            "label": speaker_label,
+            "from": old,
+            "to": body.display_name,
+            "assignees_filled": filled,
+        },
         request=request,
     )
     db.commit()
