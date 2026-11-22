@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
+from smriti_backend.admin.redaction import error_type, redact
 from smriti_backend.agent.harness import ApprovalError, decide
 from smriti_backend.agent.models import ApprovalStatus, ToolApproval
 from smriti_backend.api.deps import DbSession, SessionFactory
@@ -28,13 +29,27 @@ class ApprovalOut(BaseModel):
     run_id: uuid.UUID
     tool_name: str
     risk: str
-    arguments: dict[str, Any]
-    approved_arguments: dict[str, Any] | None
+    # The tool's arguments and result: "[redacted]" for anyone but the user it
+    # acts for, unless they hold a break-glass grant (admin API).
+    arguments: dict[str, Any] | str
+    approved_arguments: dict[str, Any] | str | None
     status: ApprovalStatus
     decided_by: uuid.UUID | None
     decided_at: datetime | None
     result: Any | None
     error: str | None
+    redacted: bool = False
+
+
+def redacted_approval(row: ToolApproval) -> ApprovalOut:
+    """Status and timings only: no arguments, result or error message."""
+    out = ApprovalOut.model_validate(row)
+    out.arguments = redact(out.arguments, False)
+    out.approved_arguments = redact(out.approved_arguments, False)
+    out.result = redact(out.result, False)
+    out.error = error_type(out.error)
+    out.redacted = True
+    return out
 
 
 class DecisionIn(BaseModel):
@@ -77,11 +92,13 @@ def decide_approval(
     user: CurrentUser,
     factory: SessionFactory,
     telemetry: Telemetry,
-) -> ToolApproval:
-    """Approve (the tool runs now, with your permissions) or reject. 404 unless the
-    call is yours (or you are an admin); 409 if already decided or the tool is off."""
+) -> ApprovalOut:
+    """Approve (the tool runs now, with the requester's permissions) or reject. 404
+    unless the call is yours (or you are an admin); 409 if already decided or the
+    tool is off. An admin deciding someone else's call gets the decision only,
+    never the arguments or the tool's result."""
     try:
-        return decide(
+        decided = decide(
             factory,
             approval_id,
             user,
@@ -93,3 +110,6 @@ def decide_approval(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="approval not found") from exc
     except ApprovalError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if decided.requested_for != user.id:
+        return redacted_approval(decided)
+    return ApprovalOut.model_validate(decided)

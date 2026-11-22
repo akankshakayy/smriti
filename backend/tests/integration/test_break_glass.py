@@ -259,3 +259,122 @@ def test_the_duration_is_configurable(client: TestClient, world: dict) -> None:
         grant["created_at"]
     )
     assert timedelta(minutes=14) < lasts <= timedelta(minutes=16)
+
+
+# --- owner notification and maker-checker (13.1) ------------------------------------
+
+
+def owner_notices(client: TestClient, owner: Actor) -> list[dict]:
+    body = client.get("/notifications", headers=owner.headers).json()
+    return [n for n in body if n["kind"] == "break_glass_started"]
+
+
+def test_the_owner_is_notified_when_a_grant_starts(client: TestClient, world: dict) -> None:
+    alice, root, cid = world["alice"], world["root"], world["cid"]
+    assert owner_notices(client, alice) == []
+    grant = request_grant(client, root, cid).json()  # type: ignore[attr-defined]
+
+    [notice] = owner_notices(client, alice)
+    assert notice["conversation_id"] == str(cid) and notice["read_at"] is None
+    assert notice["payload"]["grant_id"] == grant["id"]
+    assert notice["payload"]["admin_username"] == "root"
+    assert notice["payload"]["reason"] == REASON and notice["payload"]["approved_by"] is None
+    # Only the owner sees it; they can mark it read.
+    assert owner_notices(client, root) == []
+    assert (
+        client.post(f"/notifications/{notice['id']}/read", headers=root.headers).status_code == 404
+    )
+    read = client.post(f"/notifications/{notice['id']}/read", headers=alice.headers)
+    assert read.status_code == 200 and read.json()["read_at"] is not None
+
+
+@pytest.fixture
+def approval_on(client: TestClient) -> None:
+    client.app.dependency_overrides[get_settings] = lambda: Settings(  # type: ignore[attr-defined]
+        break_glass_requires_approval=True
+    )
+
+
+def decide(client: TestClient, actor: Actor, request_id: str, decision: str = "approve") -> object:
+    return client.post(
+        f"/admin/approval-requests/{request_id}/decision",
+        json={"decision": decision, "comment": "checked the reason"},
+        headers=actor.headers,
+    )
+
+
+def test_with_approval_on_a_second_admin_must_approve_and_never_the_requester(
+    client: TestClient, world: dict, sessions: sessionmaker[Session], approval_on: None
+) -> None:
+    alice, root, ops, cid = world["alice"], world["root"], world["ops"], world["cid"]
+    pending = request_grant(client, root, cid)
+    assert pending.status_code == 202, pending.text  # type: ignore[attr-defined]
+    req = pending.json()  # type: ignore[attr-defined]
+    assert req["status"] == "pending_approval" and req["minutes"] == 120
+    # Nothing starts before approval: no access, no notice.
+    assert reads(client, root, cid)["meeting"] == 404
+    assert owner_notices(client, alice) == []
+    assert request_grant(client, root, cid).status_code == 409  # type: ignore[attr-defined]
+
+    # The requester cannot approve (or reject) their own request.
+    for decision in ("approve", "reject"):
+        assert decide(client, root, req["request_id"], decision).status_code == 403  # type: ignore[attr-defined]
+    # Members cannot decide at all.
+    assert decide(client, alice, req["request_id"]).status_code == 403  # type: ignore[attr-defined]
+    assert reads(client, root, cid)["meeting"] == 404
+
+    approved = decide(client, ops, req["request_id"])
+    assert approved.status_code == 200, approved.text  # type: ignore[attr-defined]
+    body = approved.json()  # type: ignore[attr-defined]
+    assert body["status"] == "approved" and body["decided_by"] == str(ops.id)
+    assert reads(client, root, cid) == {"meeting": 200, "transcript": 200, "summary": 200}
+    assert reads(client, ops, cid)["meeting"] == 404  # the checker gets no access
+    assert decide(client, ops, req["request_id"]).status_code == 409  # type: ignore[attr-defined]
+    [notice] = owner_notices(client, alice)
+    assert notice["payload"]["approved_by"] == str(ops.id)
+    assert notice["payload"]["grant_id"] == body["result"]["grant_id"]
+
+    with sessions() as db:
+        entries = db.scalars(
+            select(AuditLog)
+            .where(AuditLog.resource_type.in_(["approval_request", "break_glass_grant"]))
+            .order_by(AuditLog.id)
+        ).all()
+        summary = [
+            (e.resource_type, e.action.value, e.outcome.value, e.actor_user_id) for e in entries
+        ]
+    assert ("approval_request", "create", "success", root.id) in summary
+    assert summary.count(("approval_request", "edit", "denied", root.id)) == 2
+    assert ("approval_request", "edit", "success", ops.id) in summary
+    grant_entry = next(e for e in entries if e.resource_type == "break_glass_grant")
+    assert grant_entry.details["approved_by"] == str(ops.id)
+    assert grant_entry.details["reason"] == REASON
+
+
+def test_a_rejected_request_never_grants_access(
+    client: TestClient, world: dict, approval_on: None
+) -> None:
+    root, ops, cid = world["root"], world["ops"], world["cid"]
+    req = request_grant(client, root, cid).json()  # type: ignore[attr-defined]
+    rejected = decide(client, ops, req["request_id"], "reject")
+    assert rejected.status_code == 200 and rejected.json()["status"] == "rejected"  # type: ignore[attr-defined]
+    assert reads(client, root, cid)["meeting"] == 404
+    assert owner_notices(client, world["alice"]) == []
+    listed = client.get("/admin/approval-requests", headers=ops.headers).json()
+    assert [(r["id"], r["status"]) for r in listed] == [(req["request_id"], "rejected")]
+
+
+def test_the_database_refuses_a_maker_who_checks(
+    client: TestClient, world: dict, sessions: sessionmaker[Session], approval_on: None
+) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    from smriti_backend.governance.models import ApprovalRequest
+
+    req = request_grant(client, world["root"], world["cid"]).json()  # type: ignore[attr-defined]
+    with pytest.raises(IntegrityError, match="maker_is_not_checker"), sessions.begin() as db:
+        db.execute(
+            update(ApprovalRequest)
+            .where(ApprovalRequest.id == uuid.UUID(req["request_id"]))
+            .values(decided_by=world["root"].id, status="approved")
+        )

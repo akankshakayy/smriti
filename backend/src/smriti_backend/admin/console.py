@@ -1,6 +1,12 @@
 """Read-only admin API for the operator console (CLAUDE.md, "Zero UI": traces,
 snapshots and telemetry are for operators, not employees). Admins only; every
-read is audited, like any other access to meeting content."""
+read is audited.
+
+Meeting text is redacted by default (`admin.redaction`, plan task 3.5.1): rows
+carry metadata and lengths, and prompts, replies, before/after text, questions
+and tool arguments/results read "[redacted]". A row is shown in full only when
+the admin holds an active break-glass grant for its conversation, and that read
+is audited as `break_glass_read`."""
 
 import uuid
 from datetime import datetime
@@ -10,6 +16,14 @@ from fastapi import APIRouter, HTTPException, Query, Request, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 
+from smriti_backend.admin.redaction import (
+    REDACTED,
+    Unsealer,
+    error_type,
+    redact,
+    redact_properties,
+    size,
+)
 from smriti_backend.agent.harness import tool_enabled
 from smriti_backend.agent.models import (
     AgentRun,
@@ -21,7 +35,7 @@ from smriti_backend.agent.models import (
     ToolApproval,
     ToolSetting,
 )
-from smriti_backend.agent.router import ApprovalOut
+from smriti_backend.agent.router import ApprovalOut, redacted_approval
 from smriti_backend.agent.tools import REGISTRY, RiskLevel
 from smriti_backend.api.deps import DbSession
 from smriti_backend.audit.logger import record
@@ -66,8 +80,24 @@ class EventOut(BaseModel):
     resource_id: str | None
     before_text: str | None
     after_text: str | None
+    before_chars: int | None = None
+    after_chars: int | None = None
     edit_distance: int | None
     properties: dict[str, Any]
+    redacted: bool = False
+
+
+def _event_out(row: TelemetryEvent, unseal: Unsealer) -> EventOut:
+    full = unseal.full(row.conversation_id)
+    out = EventOut.model_validate(row)
+    out.before_chars, out.after_chars = size(row.before_text), size(row.after_text)
+    out.before_text = redact(row.before_text, full)
+    out.after_text = redact(row.after_text, full)
+    out.properties, hidden = redact_properties(row.properties, full)
+    out.redacted = hidden or (
+        not full and (row.before_text is not None or row.after_text is not None)
+    )
+    return out
 
 
 class TelemetryStatsOut(BaseModel):
@@ -89,7 +119,7 @@ def list_events(
     user_id: uuid.UUID | None = None,
     before: datetime | None = None,
     limit: Limit = 100,
-) -> list[TelemetryEvent]:
+) -> list[EventOut]:
     """Newest first; page with `before` = the last row's occurred_at."""
     stmt = select(TelemetryEvent).order_by(TelemetryEvent.occurred_at.desc()).limit(limit)
     if event_type is not None:
@@ -101,19 +131,23 @@ def list_events(
     if before is not None:
         stmt = stmt.where(TelemetryEvent.occurred_at < before)
     rows = list(db.scalars(stmt))
+    unseal = Unsealer(db, admin, [r.conversation_id for r in rows])
+    out = [_event_out(r, unseal) for r in rows]
+    unseal.audit("admin events", request)
     _audit(db, admin, request, "telemetry_event", event_type=event_type, count=len(rows))
-    return rows
+    return out
 
 
 @router.get("/events/{event_id}", response_model=EventOut)
-def get_event(
-    event_id: uuid.UUID, admin: AdminUser, db: DbSession, request: Request
-) -> TelemetryEvent:
+def get_event(event_id: uuid.UUID, admin: AdminUser, db: DbSession, request: Request) -> EventOut:
     row = db.get(TelemetryEvent, event_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="event not found")
+    unseal = Unsealer(db, admin, [row.conversation_id])
+    out = _event_out(row, unseal)
+    unseal.audit("admin event", request)
     _audit(db, admin, request, "telemetry_event", resource_id=event_id)
-    return row
+    return out
 
 
 @router.get("/telemetry/stats", response_model=TelemetryStatsOut)
@@ -152,11 +186,17 @@ class SnapshotSummaryOut(BaseModel):
 class SnapshotOut(SnapshotSummaryOut):
     endpoint: str
     params: dict[str, Any]
-    messages: list[dict[str, str]]
+    # The exact prompt, or "[redacted]".
+    messages: list[dict[str, str]] | str
+    messages_chars: int | None = None
+    # What the prompt was built from: ids, refs, scores, layers, tokens (no text).
     context: list[dict[str, Any]]
     output: str | None
+    output_chars: int | None = None
     finish_reason: str | None
+    # The full message with a grant; otherwise only its type.
     error: str | None
+    redacted: bool = False
 
 
 @router.get("/snapshots", response_model=list[SnapshotSummaryOut])
@@ -191,12 +231,23 @@ def list_snapshots(
 @router.get("/snapshots/{snapshot_id}", response_model=SnapshotOut)
 def get_snapshot(
     snapshot_id: uuid.UUID, admin: AdminUser, db: DbSession, request: Request
-) -> LLMSnapshot:
+) -> SnapshotOut:
     row = db.get(LLMSnapshot, snapshot_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="snapshot not found")
-    _audit(db, admin, request, "llm_snapshot", resource_id=snapshot_id)
-    return row
+    unseal = Unsealer(db, admin, [row.conversation_id])
+    full = unseal.full(row.conversation_id)
+    out = SnapshotOut.model_validate(row)
+    out.messages_chars = sum(len(m.get("content", "")) for m in row.messages)
+    out.output_chars = size(row.output)
+    if not full:
+        out.messages = REDACTED
+        out.output = redact(row.output, False)
+        out.error = error_type(row.error)
+        out.redacted = True
+    unseal.audit("admin snapshot", request)
+    _audit(db, admin, request, "llm_snapshot", resource_id=snapshot_id, redacted=out.redacted)
+    return out
 
 
 # --- tools ----------------------------------------------------------------------
@@ -274,7 +325,7 @@ class StepOut(BaseModel):
     kind: StepKind
     snapshot_id: uuid.UUID | None
     tool_name: str | None
-    arguments: dict[str, Any] | None
+    arguments: dict[str, Any] | str | None
     result_size: int | None
     duration_ms: int
     status: StepStatus
@@ -291,13 +342,35 @@ class RunOut(BaseModel):
     user_id: uuid.UUID | None
     conversation_id: uuid.UUID | None
     purpose: str
+    # The question or task, or "[redacted]".
     goal: str | None
+    goal_chars: int | None = None
     status: RunStatus
     error: str | None
+    redacted: bool = False
 
 
 class RunDetailOut(RunOut):
     steps: list[StepOut]
+
+
+def _run_out(run: AgentRun, unseal: Unsealer) -> RunOut:
+    full = unseal.full(run.conversation_id)
+    out = RunOut.model_validate(run)
+    out.goal_chars = size(run.goal)
+    if not full:
+        out.goal = redact(run.goal, False)
+        out.error = error_type(run.error)
+        out.redacted = True
+    return out
+
+
+def _step_out(step: AgentStep, full: bool) -> StepOut:
+    out = StepOut.model_validate(step)
+    if not full:
+        out.arguments = redact(step.arguments, False)
+        out.error = error_type(step.error)
+    return out
 
 
 @router.get("/agent-runs", response_model=list[RunOut])
@@ -310,7 +383,7 @@ def list_runs(
     conversation_id: uuid.UUID | None = None,
     before: datetime | None = None,
     limit: Limit = 100,
-) -> list[AgentRun]:
+) -> list[RunOut]:
     stmt = select(AgentRun).order_by(AgentRun.created_at.desc()).limit(limit)
     if run_status is not None:
         stmt = stmt.where(AgentRun.status == run_status)
@@ -321,8 +394,11 @@ def list_runs(
     if before is not None:
         stmt = stmt.where(AgentRun.created_at < before)
     rows = list(db.scalars(stmt))
+    unseal = Unsealer(db, admin, [r.conversation_id for r in rows])
+    out = [_run_out(r, unseal) for r in rows]
+    unseal.audit("admin agent runs", request)
     _audit(db, admin, request, "agent_run", count=len(rows))
-    return rows
+    return out
 
 
 @router.get("/agent-runs/{run_id}", response_model=RunDetailOut)
@@ -334,10 +410,10 @@ def get_run(run_id: uuid.UUID, admin: AdminUser, db: DbSession, request: Request
     steps = db.scalars(
         select(AgentStep).where(AgentStep.run_id == run_id).order_by(AgentStep.position)
     ).all()
-    out = RunDetailOut(
-        **RunOut.model_validate(run).model_dump(),
-        steps=[StepOut.model_validate(s) for s in steps],
-    )
+    unseal = Unsealer(db, admin, [run.conversation_id])
+    head = _run_out(run, unseal)
+    out = RunDetailOut(**head.model_dump(), steps=[_step_out(s, not head.redacted) for s in steps])
+    unseal.audit("admin agent run", request)
     _audit(db, admin, request, "agent_run", resource_id=run_id)
     return out
 
@@ -349,10 +425,21 @@ def list_approvals(
     request: Request,
     approval_status: Annotated[ApprovalStatus | None, Query(alias="status")] = None,
     limit: Limit = 100,
-) -> list[ToolApproval]:
+) -> list[ApprovalOut]:
     stmt = select(ToolApproval).order_by(ToolApproval.created_at.desc()).limit(limit)
     if approval_status is not None:
         stmt = stmt.where(ToolApproval.status == approval_status)
     rows = list(db.scalars(stmt))
+    # An approval belongs to its run's conversation.
+    runs = {
+        r.id: r.conversation_id
+        for r in db.scalars(select(AgentRun).where(AgentRun.id.in_({a.run_id for a in rows})))
+    }
+    unseal = Unsealer(db, admin, runs.values())
+    out = [
+        ApprovalOut.model_validate(a) if unseal.full(runs.get(a.run_id)) else redacted_approval(a)
+        for a in rows
+    ]
+    unseal.audit("admin approvals", request)
     _audit(db, admin, request, "tool_approval", count=len(rows))
-    return rows
+    return out
