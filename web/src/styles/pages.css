@@ -957,3 +957,15 @@ mark {
   padding: 4px 10px;
   font-size: 13px;
 }
+
+/* The "why" control (plan 14.2) */
+.sources-control { margin-top: 6px; }
+.sources-toggle { font-size: 12px; padding: 4px 10px; }
+.sources-lines { list-style: none; margin: 6px 0 0; padding: 6px; border-radius: var(--radius-md, 14px); display: grid; gap: 4px; }
+.source-line {
+  display: grid; gap: 2px; width: 100%; text-align: left; padding: 6px 8px; border: 0; border-radius: 10px;
+  background: transparent; color: inherit; font: inherit; cursor: pointer; text-decoration: none;
+}
+.source-line:hover, .source-line:focus-visible { background: var(--surface-raised, rgba(127, 127, 127, 0.12)); }
+.source-head { font-size: 12px; font-weight: 800; display: inline-flex; gap: 4px; align-items: center; }
+.source-text { font-size: 13px; overflow-wrap: anywhere; }
