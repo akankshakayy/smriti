@@ -335,3 +335,37 @@ export interface SourceLine {
   source: TrackSource | null;
   text: string;
 }
+
+/** A proposal waiting for my decision (GET /action-points/proposals, plan 14.6). */
+export interface PendingProposal extends StatusProposal {
+  action_point_id: string;
+  action_point_title: string;
+  assignee_name: string | null;
+}
+
+/** A tool call an agent wants to make for me (GET /approvals). */
+export interface ToolApproval {
+  id: string;
+  created_at: string;
+  run_id: string;
+  tool_name: string;
+  risk: string;
+  arguments: Record<string, unknown> | string;
+  approved_arguments: Record<string, unknown> | string | null;
+  status: "pending" | "approved" | "rejected";
+  decided_by: string | null;
+  decided_at: string | null;
+  result: unknown;
+  error: string | null;
+  redacted: boolean;
+}
+
+/** An in-app notification (GET /notifications). */
+export interface AppNotification {
+  id: string;
+  created_at: string;
+  kind: string;
+  conversation_id: string | null;
+  payload: Record<string, unknown>;
+  read_at: string | null;
+}

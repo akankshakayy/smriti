@@ -1,5 +1,8 @@
 import { rawRequest, request, tokens, upload } from "./client";
 import type {
+  AppNotification,
+  PendingProposal,
+  ToolApproval,
   SourceLine,
   ActionPoint,
   ActionStatus,
@@ -194,3 +197,19 @@ export const editSummaryItem = (cid: string, itemId: string, text: string) =>
 
 export const editActionTitle = (pointId: string, title: string) =>
   request<ActionPoint>(`/action-points/${pointId}`, { method: "PATCH", json: { title } });
+
+// Approvals and notifications screen (plan 14.6).
+export const listMyApprovals = () => request<ToolApproval[]>("/approvals");
+
+export const decideApproval = (id: string, decision: "approve" | "reject", args?: Record<string, unknown>) =>
+  request<ToolApproval>(`/approvals/${id}/decision`, {
+    method: "POST",
+    json: args ? { decision, arguments: args } : { decision },
+  });
+
+export const listPendingProposals = () => request<PendingProposal[]>("/action-points/proposals");
+
+export const listNotifications = () => request<AppNotification[]>("/notifications");
+
+export const markNotificationRead = (id: string) =>
+  request<AppNotification>(`/notifications/${id}/read`, { method: "POST" });
