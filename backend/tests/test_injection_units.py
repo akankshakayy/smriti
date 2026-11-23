@@ -26,6 +26,7 @@ PINNED = [
     actions_extraction.VERIFY_PROMPT,
     actions_follow_up.FOLLOW_PROMPT,
     actions_follow_up.VERIFY_PROMPT,
+    ("golden.questions", 1),
 ]
 CONTENT_VARIABLES = {
     "transcript", "points", "context", "question", "claims", "action_points", "proposals",

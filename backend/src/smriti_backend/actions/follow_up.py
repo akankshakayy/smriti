@@ -545,3 +545,27 @@ def decide(db: Session, proposal: StatusProposal, user: User, confirm: bool) -> 
     proposal.state = ProposalState.CONFIRMED
     refresh_status(db, point)
     return point
+
+
+def dry_follow_up(
+    tracked: Sequence[Tracked],
+    conversation_id: uuid.UUID,
+    sessions: sessionmaker[Session],
+    gateway: LLMGateway,
+    settings: Settings,
+) -> list[Proposed]:
+    """Proposals (verified) for given action points in a meeting, without storing
+    anything (golden evaluation of follow-up)."""
+    with sessions() as db:
+        conversation = db.get(Conversation, conversation_id)
+        owner = db.get(User, conversation.owner_id) if conversation else None
+        meeting = load_transcript(db, owner, conversation_id) if owner else None
+    if meeting is None:
+        return []
+    lines = [Line(f"S{i}", x) for i, x in enumerate(meeting.lines, start=1)]
+    log = Log()
+    proposals, _ = propose(
+        tracked, lines, gateway, conversation_id, settings.summary_chunk_chars, log
+    )
+    kept, _ = verify(proposals, tracked, {x.ref: x for x in lines}, gateway, conversation_id, log)
+    return kept

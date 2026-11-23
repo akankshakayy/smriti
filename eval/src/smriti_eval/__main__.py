@@ -6,6 +6,8 @@ python -m smriti_eval asr --sample seo-ai-agents  # just these samples
 python -m smriti_eval asr-draft <conversation id> <sample name>   # draft a sample from Smriti
 python -m smriti_eval qa                          # score search on the question golden set
 python -m smriti_eval answers                     # score the Q&A agent's cited answers (real LLM)
+python -m smriti_eval actions                     # score action point extraction and follow-up
+python -m smriti_eval golden-pack                 # draft packs for meetings in golden/selected.txt
 python -m smriti_eval all                         # every suite (make eval)
 """
 
@@ -17,7 +19,7 @@ import uuid
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.settings import get_settings
 from smriti_backend.storage import get_storage
-from smriti_eval import answer_eval, asr_eval, qa_eval
+from smriti_eval import actions_eval, answer_eval, asr_eval, golden_pack, qa_eval
 from smriti_eval.drafts import DraftError, write_draft
 from smriti_eval.golden import GoldenError, load_all
 
@@ -95,6 +97,55 @@ def _answers(include_drafts: bool) -> int:
     return 0
 
 
+def _actions(include_drafts: bool) -> int:
+    from smriti_backend.llm import get_gateway
+
+    meetings, followups = actions_eval.load_meetings(), actions_eval.load_followups()
+    drafts = [m.id for m in meetings if m.status == "draft"] + [
+        c.id for c in followups if c.status == "draft"
+    ]
+    if not include_drafts:
+        meetings = [m for m in meetings if m.status == "verified"]
+        followups = [c for c in followups if c.status == "verified"]
+        if drafts:
+            print(f"skipping {len(drafts)} draft file(s) not yet checked: {', '.join(drafts)}")
+    if not meetings and not followups:
+        print("actions: no verified meetings or follow-up cases to score; skipped")
+        return 0
+    settings, sessions, gateway = get_settings(), get_sessionmaker(), get_gateway()
+    from smriti_backend.actions.extraction import PROMPT_VERSION
+
+    result, path = actions_eval.run(
+        meetings,
+        followups,
+        actions_eval.pipeline_extractor(sessions, gateway, settings),
+        actions_eval.pipeline_follow_upper(sessions, gateway, settings),
+        config={"model": gateway.model_name, "prompts": PROMPT_VERSION},
+    )
+    print(actions_eval.format_table(result))
+    print(f"\nresults: {path}")
+    return 0
+
+
+def _golden_pack() -> int:
+    from datetime import UTC, datetime
+
+    from smriti_backend.llm import get_gateway
+
+    ids = golden_pack.read_selected()
+    if not ids:
+        print(f"no meetings listed in {golden_pack.SELECTED} (one conversation id per line)")
+        return 0
+    report = golden_pack.build_pack(
+        ids, get_sessionmaker(), get_storage(), get_gateway(),
+        generated=datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+    )  # fmt: skip
+    for cid, what in report:
+        print(f"{cid}: {what}")
+    print(f"\npacks: {golden_pack.PACK} (open each README.md)")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="smriti_eval")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -105,6 +156,9 @@ def main() -> int:
     qa.add_argument("--include-drafts", action="store_true", help="also score unchecked drafts")
     answers = commands.add_parser("answers", help="score the Q&A agent's cited answers")
     answers.add_argument("--include-drafts", action="store_true", help="also score drafts")
+    acts = commands.add_parser("actions", help="score action point extraction and follow-up")
+    acts.add_argument("--include-drafts", action="store_true", help="also score drafts")
+    commands.add_parser("golden-pack", help="draft golden packs for meetings in selected.txt")
     every = commands.add_parser("all", help="every suite (make eval)")
     every.add_argument("--include-drafts", action="store_true")
     draft = commands.add_parser("asr-draft", help="draft a golden sample from a stored recording")
@@ -121,11 +175,16 @@ def main() -> int:
             return _qa(args.include_drafts)
         if args.command == "answers":
             return _answers(args.include_drafts)
+        if args.command == "actions":
+            return _actions(args.include_drafts)
+        if args.command == "golden-pack":
+            return _golden_pack()
         if args.command == "all":
             return (
                 _asr([], args.include_drafts)
                 or _qa(args.include_drafts)
                 or _answers(args.include_drafts)
+                or _actions(args.include_drafts)
             )
         path = write_draft(
             args.conversation_id, args.sample_name, get_sessionmaker(), get_storage()

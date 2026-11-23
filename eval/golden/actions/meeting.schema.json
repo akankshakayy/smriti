@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Action points golden meeting: eval/golden/actions/meetings/<id>.json",
+  "description": "The action points a meeting really contains, as a careful person would list them. Scored by `make eval` (suite: actions) against the pipeline's extraction (run without storing). Only 'verified' files are scored. Segment ids change when a meeting is re-transcribed: keep the quotes so the right lines can be found again.",
+  "type": "object",
+  "required": ["id", "conversation_id", "reference_status", "action_points"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+    "conversation_id": {"type": "string", "format": "uuid"},
+    "reference_status": {"enum": ["draft", "verified"]},
+    "action_points": {
+      "type": "array",
+      "description": "Empty if the meeting has none",
+      "items": {
+        "type": "object",
+        "required": ["key", "title", "segment_ids"],
+        "properties": {
+          "key": {"type": "string", "description": "Short id used by blocked_by and follow-up cases, e.g. a1"},
+          "title": {"type": "string", "description": "The task, briefly"},
+          "assignees": {"type": "array", "items": {"type": "string"}, "description": "Names as said in the meeting, or speaker labels (\"Speaker 2\") when a speaker committed themselves; [] if nobody is named"},
+          "deadline_phrase": {"type": ["string", "null"], "description": "The deadline exactly as said (\"by Friday\"), or null"},
+          "blocked_by": {"type": "array", "items": {"type": "string"}, "description": "Keys of action points in this file it waits on"},
+          "segment_ids": {"type": "array", "minItems": 1, "items": {"type": "string", "format": "uuid"}},
+          "quotes": {"type": "array", "items": {"type": "string"}, "description": "The words that say it, to find the lines again"}
+        }
+      }
+    },
+    "notes": {"type": "string"}
+  }
+}

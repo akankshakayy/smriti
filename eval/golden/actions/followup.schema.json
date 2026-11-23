@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Action points golden follow-up case: eval/golden/actions/followups/<id>.json",
+  "description": "What a later meeting (B) says about an action point from an earlier meeting (A). Scored by `make eval` (suite: actions): the follow-up step is run on meeting B for that action point (without storing) and its verified proposal must match. Only 'verified' cases are scored.",
+  "type": "object",
+  "required": ["id", "reference_status", "meeting_a", "action_point_key", "meeting_b", "expected_status"],
+  "properties": {
+    "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+    "reference_status": {"enum": ["draft", "verified"]},
+    "meeting_a": {"type": "string", "description": "The id of the golden meeting file (actions/meetings/<id>.json) holding the action point"},
+    "action_point_key": {"type": "string"},
+    "meeting_b": {"type": "string", "format": "uuid", "description": "The conversation id of the later meeting"},
+    "expected_status": {"enum": ["done", "in_progress", "blocked", "none"], "description": "none: meeting B says nothing that changes its status"},
+    "segment_ids": {"type": "array", "items": {"type": "string", "format": "uuid"}, "description": "Lines of meeting B that say it (empty for none)"},
+    "notes": {"type": "string"}
+  }
+}

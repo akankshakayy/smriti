@@ -24,6 +24,11 @@ def ignored(path: str) -> bool:
         "eval/golden/asr/any-sample/meta.json",
         "eval/golden/qa/any-question.json",
         "eval/golden/anything/else.txt",
+        "eval/golden/actions/meetings/any-meeting.json",
+        "eval/golden/actions/followups/any-case.json",
+        "eval/golden/selected.txt",
+        "eval/golden/pack/any-id/summary.json",
+        "eval/results/actions/20261123T000000Z-abc.json",
         "eval/results/asr/20261104T000000Z-abc.json",
     ],
 )
@@ -37,6 +42,9 @@ def test_meeting_content_is_ignored(path: str) -> None:
         "eval/golden/README.md",
         "eval/golden/asr/meta.schema.json",
         "eval/golden/qa/question.schema.json",
+        "eval/golden/actions/README.md",
+        "eval/golden/actions/meeting.schema.json",
+        "eval/golden/actions/followup.schema.json",
     ],
 )
 def test_formats_stay_tracked(path: str) -> None:
