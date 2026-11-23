@@ -7,6 +7,7 @@ import { Layout } from "./components/Layout";
 import { Backdrop, Empty, Loading } from "./components/ui";
 import { AdminUsersPage } from "./pages/AdminUsersPage";
 import { ActionBoardPage } from "./pages/ActionBoardPage";
+import { InboxPage } from "./pages/InboxPage";
 import { AskPage } from "./pages/AskPage";
 import { ConversationPage } from "./pages/ConversationPage";
 import { ConversationsPage } from "./pages/ConversationsPage";
@@ -55,6 +56,7 @@ export function App() {
               <Route path="search" element={<SearchPage />} />
               <Route path="ask" element={<AskPage />} />
               <Route path="actions" element={<ActionBoardPage />} />
+              <Route path="inbox" element={<InboxPage />} />
               <Route
                 path="admin/users"
                 element={

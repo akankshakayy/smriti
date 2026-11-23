@@ -21,6 +21,8 @@ from smriti_backend.actions.models import (
     ActionStatus,
     AssigneeStatus,
     DeadlineSource,
+    ProposalState,
+    StatusProposal,
 )
 from smriti_backend.actions.status import derive_status, local_today
 from smriti_backend.audit.models import AuditLog
@@ -255,3 +257,52 @@ def test_editors_correct_the_title_with_telemetry(
             )
     finally:
         writer.stop()
+
+
+def test_pending_proposals_list_only_what_i_may_decide(
+    client: TestClient, world: dict, sessions: sessionmaker[Session]
+) -> None:
+    # Plan 14.6: the approvals screen lists proposals waiting for my decision.
+    with sessions.begin() as db:
+        about_priya = StatusProposal(
+            action_point_id=world["point"],
+            assignee_id=world["priya_a"],
+            conversation_id=world["cid"],
+            proposed_status=AssigneeStatus.DONE,
+            quote="the deck is out",
+            segment_ids=[world["seg"]],
+        )
+        about_rahul = StatusProposal(
+            action_point_id=world["point"],
+            assignee_id=world["rahul_a"],
+            conversation_id=world["cid"],
+            proposed_status=AssigneeStatus.BLOCKED,
+            quote="waiting on legal",
+            segment_ids=[world["seg"]],
+        )
+        decided = StatusProposal(
+            action_point_id=world["point"],
+            assignee_id=world["priya_a"],
+            conversation_id=world["cid"],
+            proposed_status=AssigneeStatus.IN_PROGRESS,
+            quote="started",
+            segment_ids=[world["seg"]],
+            state=ProposalState.REJECTED,
+        )
+        db.add_all([about_priya, about_rahul, decided])
+        db.flush()
+        ids = {"priya": str(about_priya.id), "rahul": str(about_rahul.id)}
+
+    def listed(who: str) -> list[dict]:
+        r = client.get("/action-points/proposals", headers=world[who].headers)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    mine = listed("priya")  # only the one about her
+    assert [p["id"] for p in mine] == [ids["priya"]]
+    assert mine[0]["action_point_title"] == "Send the deck"
+    assert mine[0]["assignee_name"] == "Priya" and mine[0]["quote"] == "the deck is out"
+    # Editors of the meeting decide any; viewers and strangers none.
+    assert {p["id"] for p in listed("editor")} == set(ids.values())
+    assert {p["id"] for p in listed("alice")} == set(ids.values())
+    assert listed("viewer") == [] and listed("stranger") == []

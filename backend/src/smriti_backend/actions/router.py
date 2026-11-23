@@ -7,7 +7,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import Select, and_, or_, select
 
 from smriti_backend.access.models import AccessLevel
 from smriti_backend.access.query import accessible_conversation_ids
@@ -22,6 +22,7 @@ from smriti_backend.actions.models import (
     ActionStatus,
     AssigneeStatus,
     DeadlineSource,
+    ProposalState,
     StatusProposal,
 )
 from smriti_backend.actions.service import Loaded, load, refresh_status
@@ -260,6 +261,78 @@ def list_action_points(
         count=len(outs),
         conversation_id=str(conversation_id) if conversation_id else None,
     )
+    db.commit()
+    return outs
+
+
+class PendingProposalOut(ProposalOut):
+    action_point_id: uuid.UUID
+    action_point_title: str
+    # The assignee it is about (None: the whole action point).
+    assignee_name: str | None = None
+
+
+def decidable_proposals(user: User) -> Select[tuple[StatusProposal, ActionPoint]]:
+    """Pending proposals `user` may decide, as SQL (rule 4): on an action point they
+    can see, and about them as an assignee (or about the whole action point while
+    they are a confirmed assignee), or from or about a meeting they can edit."""
+    editable = accessible_conversation_ids(user, AccessLevel.EDITOR)
+    mine = select(ActionPointAssignee.id).where(
+        ActionPointAssignee.user_id == user.id, ActionPointAssignee.confirmed.is_(True)
+    )
+    on_point_as_assignee = select(ActionPointAssignee.action_point_id).where(
+        ActionPointAssignee.user_id == user.id, ActionPointAssignee.confirmed.is_(True)
+    )
+    return restrict_action_points(
+        select(StatusProposal, ActionPoint)
+        .join(ActionPoint, ActionPoint.id == StatusProposal.action_point_id)
+        .where(
+            StatusProposal.state == ProposalState.PENDING,
+            or_(
+                StatusProposal.assignee_id.in_(mine),
+                and_(
+                    StatusProposal.assignee_id.is_(None),
+                    StatusProposal.action_point_id.in_(on_point_as_assignee),
+                ),
+                StatusProposal.conversation_id.in_(editable),
+                ActionPoint.origin_conversation_id.in_(editable),
+            ),
+        )
+        .order_by(StatusProposal.created_at),
+        user,
+    )
+
+
+@router.get("/proposals", response_model=list[PendingProposalOut])
+def my_pending_proposals(
+    user: CurrentUser, db: DbSession, request: Request
+) -> list[PendingProposalOut]:
+    """Status changes proposed from later meetings that wait for my decision (14.6)."""
+    rows = db.execute(decidable_proposals(user).limit(200)).all()
+    titles = dict(
+        db.execute(
+            select(Conversation.id, Conversation.title).where(
+                Conversation.id.in_({p.conversation_id for p, _ in rows})
+            )
+        ).all()
+    )
+    names = dict(
+        db.execute(
+            select(ActionPointAssignee.id, ActionPointAssignee.display_name).where(
+                ActionPointAssignee.id.in_({p.assignee_id for p, _ in rows if p.assignee_id})
+            )
+        ).all()
+    )
+    outs = [
+        PendingProposalOut(
+            **_proposal(p, titles).model_dump(),
+            action_point_id=point.id,
+            action_point_title=scrub_text(point.title)[0],
+            assignee_name=names.get(p.assignee_id) if p.assignee_id else None,
+        )
+        for p, point in rows
+    ]
+    _audit(db, user, request, AuditAction.READ, None, proposals=True, count=len(outs))
     db.commit()
     return outs
 
