@@ -88,3 +88,18 @@ def test_spans_point_into_the_original_text() -> None:
 def test_stale_spans_never_cut_text() -> None:
     assert redact("short", [(0, 50, "phone")]) == "short"
     assert redact("abc 9876543210", [(4, 14, "phone"), (6, 9, "card")]) == "abc [PHONE]"
+
+
+def test_low_confidence_words_become_spans_of_the_shown_text() -> None:
+    from smriti_backend.conversations.confidence import low_confidence_spans
+
+    words = [
+        [0, 1, " Priya", 0.95],
+        [1, 2, " will", 0.31],
+        [2, 3, " send", 0.9],
+        [3, 4, " 98765", 0.2],
+        [4, 5, " deck", 0.4],
+    ]
+    shown = "Priya will send [PHONE] deck"  # the number is redacted in what is shown
+    assert low_confidence_spans(shown, words, 0.5) == [[6, 10, 0.31], [24, 28, 0.4]]
+    assert low_confidence_spans(shown, words, 0.3) == []

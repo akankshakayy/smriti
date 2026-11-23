@@ -10,11 +10,13 @@ interface Props {
   activeId: string | undefined;
   focusId: string | null;
   onPlay: (segment: Segment) => void;
+  /** Words below this recognition confidence are highlighted (from the server's config). */
+  lowConfidenceThreshold?: number;
 }
 
 /** Mic lines on the left, system-audio lines on the right. A track is not a person;
  *  speakers come only from diarization, as anonymous labels ("Speaker 1"), never names. */
-export function Transcript({ segments, activeId, focusId, onPlay }: Props) {
+export function Transcript({ segments, activeId, focusId, onPlay, lowConfidenceThreshold }: Props) {
   const focusRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -39,6 +41,12 @@ export function Transcript({ segments, activeId, focusId, onPlay }: Props) {
           </span>
         ) : (
           <span className="pill">Speakers not identified yet</span>
+        )}
+        {segments.some((s) => s.confidence_known) && (
+          <span className="pill" title="From the speech recognizer's own word confidence">
+            <span className="low-conf">underlined words</span>: the recognizer was less than{" "}
+            {Math.round((lowConfidenceThreshold ?? 0.5) * 100)}% sure; check them against the audio
+          </span>
         )}
       </div>
       {segments.map((segment) => (
@@ -113,8 +121,29 @@ function SegmentBubble({
             {copied ? <Check size={14} /> : <Copy size={14} />}
           </button>
         </div>
-        <div className="seg-text">{segment.text}</div>
+        <div className="seg-text">
+          <HighlightedText text={segment.text} spans={segment.low_confidence ?? []} />
+        </div>
       </div>
     </div>
   );
+}
+
+/** The text with low-confidence words marked (spans come from the server). */
+export function HighlightedText({ text, spans }: { text: string; spans: [number, number, number][] }) {
+  if (spans.length === 0) return <>{text}</>;
+  const parts: React.ReactNode[] = [];
+  let cursor = 0;
+  [...spans].sort((a, b) => a[0] - b[0]).forEach(([start, end, confidence], i) => {
+    if (start < cursor || end > text.length) return;
+    parts.push(text.slice(cursor, start));
+    parts.push(
+      <span key={i} className="low-conf" title={`Recognizer confidence ${Math.round(confidence * 100)}%`}>
+        {text.slice(start, end)}
+      </span>,
+    );
+    cursor = end;
+  });
+  parts.push(text.slice(cursor));
+  return <>{parts}</>;
 }

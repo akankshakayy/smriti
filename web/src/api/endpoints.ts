@@ -116,6 +116,9 @@ export const changeDeadline = (pointId: string, dueDate: string, reason?: string
 export const decideProposal = (proposalId: string, decision: "confirm" | "reject") =>
   request<ActionPoint>(`/action-points/proposals/${proposalId}/decision`, { method: "POST", json: { decision } });
 
+/** Settings the app needs to explain what it shows (e.g. the confidence threshold). */
+export const getUiSettings = () => request<{ low_confidence_threshold: number }>("/settings/ui");
+
 export const listTracks = (id: string) => request<Track[]>(`/conversations/${id}/tracks`);
 
 export function uploadTrack(

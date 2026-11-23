@@ -12,11 +12,12 @@ from smriti_backend.access.break_glass import audit_reads
 from smriti_backend.access.dependencies import OwnedConversation, ViewableConversation
 from smriti_backend.access.models import AccessLevel, ConversationAccess
 from smriti_backend.access.query import access_level, restrict_to_accessible
-from smriti_backend.api.deps import DbSession, SessionFactory
+from smriti_backend.api.deps import AppSettings, DbSession, SessionFactory
 from smriti_backend.audit.logger import record, record_now
 from smriti_backend.audit.models import AuditAction, AuditOutcome
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.auth.models import User
+from smriti_backend.conversations.confidence import low_confidence_spans, words_for
 from smriti_backend.conversations.models import (
     Conversation,
     MeetingType,
@@ -83,6 +84,11 @@ class SegmentOut(BaseModel):
     redacted: list[str] = []
     # Detector patterns if the line looks like an instruction to an AI (plan 6.3).
     instruction_flags: list[str] = []
+    # [[start, end, confidence], ...]: character spans of words the recognizer was
+    # unsure of (below ASR_LOW_CONFIDENCE_THRESHOLD), in `text` as returned (14.1).
+    low_confidence: list[list[float]] = []
+    # Whether word confidences exist for this line (older meetings: after backfill).
+    confidence_known: bool = False
 
 
 class ShareRequest(BaseModel):
@@ -217,6 +223,7 @@ def list_segments(
     user: CurrentUser,
     db: DbSession,
     factory: SessionFactory,
+    settings: AppSettings,
     request: Request,
     view: Literal["redacted", "raw"] = "redacted",
 ) -> list[SegmentOut]:
@@ -261,10 +268,20 @@ def list_segments(
     )
     db.commit()
     flags = flagged_segments(db, [s.id for s in segments])
+    words = words_for(db, segments)
+    threshold = settings.asr_low_confidence_threshold
+
+    def confidence(out: SegmentOut) -> SegmentOut:
+        if out.id in words:
+            out.confidence_known = True
+            out.low_confidence = low_confidence_spans(out.text, words[out.id], threshold)
+        return out
+
     if view == "raw":
         raw = [SegmentOut.model_validate(s) for s in segments]
         for out in raw:
             out.instruction_flags = flags.get(out.id, [])
+            confidence(out)
         return raw
     texts = redacted_texts(db, segments)
     outs = []
@@ -273,7 +290,7 @@ def list_segments(
         out.instruction_flags = flags.get(s.id, [])
         out.text = texts[s.id]
         out.redacted = [k.value for k in PiiKind if f"[{k.value.upper()}]" in out.text]
-        outs.append(out)
+        outs.append(confidence(out))
     return outs
 
 

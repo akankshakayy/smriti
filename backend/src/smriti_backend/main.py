@@ -10,6 +10,7 @@ from smriti_backend.admin.console import router as console_router
 from smriti_backend.admin.router import router as admin_router
 from smriti_backend.agent.router import router as approvals_router
 from smriti_backend.api import health
+from smriti_backend.api.ui_settings import router as ui_settings_router
 from smriti_backend.auth.router import router as auth_router
 from smriti_backend.context.admin_router import router as context_admin_router
 from smriti_backend.context.router import router as workspaces_router
@@ -40,6 +41,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(title="Smriti API", version="0.1.0", lifespan=lifespan)
     app.include_router(health.router)
+    app.include_router(ui_settings_router)
     app.include_router(auth_router)
     app.include_router(admin_router)
     app.include_router(console_router)

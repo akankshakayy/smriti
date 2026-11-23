@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
+from smriti_backend.conversations.confidence import words_rows
 from smriti_backend.conversations.models import (
     Conversation,
     TrackSource,
@@ -160,20 +161,30 @@ def transcribe_conversation(
                 )
             )
             session.flush()
-            segments = [
-                TranscriptSegment(
-                    conversation_id=conversation_id,
-                    transcript_id=transcript_id,
-                    source=track.source,
-                    language=segment.language,
-                    start_ms=segment.start_ms,
-                    end_ms=segment.end_ms,
-                    text=segment.text,
+            pairs = [
+                (
+                    TranscriptSegment(
+                        id=uuid.uuid4(),
+                        conversation_id=conversation_id,
+                        transcript_id=transcript_id,
+                        source=track.source,
+                        language=segment.language,
+                        start_ms=segment.start_ms,
+                        end_ms=segment.end_ms,
+                        text=segment.text,
+                    ),
+                    segment,
                 )
                 for track, result in results
                 for segment in result.segments
             ]
+            segments = [row for row, _ in pairs]
             session.add_all(segments)
+            session.flush()
+            # Per-word confidence, derived from the same output (plans 4.6, 14.1).
+            session.add_all(
+                words_rows(row.id, transcript_id, asr.words) for row, asr in pairs if asr.words
+            )
             queue.enqueue("diarize", {"conversation_id": str(conversation_id)}, session=session)
             record(
                 session,

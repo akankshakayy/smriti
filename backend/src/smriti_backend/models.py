@@ -23,6 +23,7 @@ from smriti_backend.context.models import (
     Workspace,
     WorkspaceMember,
 )
+from smriti_backend.conversations.confidence import SegmentWords
 from smriti_backend.conversations.models import (
     Conversation,
     SpeakerName,
@@ -75,6 +76,7 @@ __all__ = [
     "QuestionSource",
     "RefreshToken",
     "SearchChunk",
+    "SegmentWords",
     "SpeakerName",
     "Summary",
     "SummaryCitation",

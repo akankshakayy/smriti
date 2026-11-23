@@ -7,12 +7,13 @@ from pathlib import Path
 from typing import BinaryIO
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session, sessionmaker
 
 import smriti_worker.transcribe as transcribe_module
 from smriti_backend.audit.models import AuditLog
 from smriti_backend.auth.service import create_local_user
+from smriti_backend.conversations.confidence import SegmentWords, backfill_words
 from smriti_backend.conversations.models import (
     Conversation,
     MeetingType,
@@ -318,3 +319,40 @@ def test_retranscription_must_name_a_raw_version_of_the_conversation(
             transcribe_conversation(
                 one, sessions, storage, FakeTranscriber(), queue, replaces=replaces
             )
+
+
+# --- per-word confidence (plans 4.6 / 14.1) ---------------------------------------
+
+
+def test_transcription_stores_word_confidence_and_backfill_rebuilds_it(
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    queue: PostgresJobQueue,
+    tmp_path: Path,
+) -> None:
+    cid = make_conversation(sessions, storage, BOTH_TRACKS)
+    transcript_id = transcribe_conversation(cid, sessions, storage, FakeTranscriber(), queue)
+    with sessions() as db:
+        rows = {
+            s.text: w.words
+            for s, w in db.execute(
+                select(TranscriptSegment, SegmentWords).join(
+                    SegmentWords, SegmentWords.segment_id == TranscriptSegment.id
+                )
+            )
+        }
+        texts_before = sorted(db.scalars(select(TranscriptSegment.text)))
+    assert rows == {
+        "Namaste sabko": [[0, 500, "Namaste", 0.9]],
+        "Hello everyone": [[1500, 2000, "Hello", 0.9]],
+        "Chalo": [[3000, 3500, "Chalo", 0.9]],
+    }
+    # A meeting from before: no rows. The backfill reads them from the raw output.
+    with sessions.begin() as db:
+        db.execute(delete(SegmentWords))
+    assert backfill_words(sessions, storage) == 3
+    assert backfill_words(sessions, storage) == 0  # already done
+    with sessions() as db:
+        assert len(db.scalars(select(SegmentWords)).all()) == 3
+        assert {w.transcript_id for w in db.scalars(select(SegmentWords))} == {transcript_id}
+        assert sorted(db.scalars(select(TranscriptSegment.text))) == texts_before  # raw untouched
