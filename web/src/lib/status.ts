@@ -51,6 +51,7 @@ export const STAGE_LABEL: Record<StageName, string> = {
   diarize: "Speaker labelling",
   screen: "Privacy screening",
   summarize: "Summary",
+  evaluate_summary: "Summary check",
   extract_actions: "Action points",
   follow_up: "Follow-up",
   index: "Search index",

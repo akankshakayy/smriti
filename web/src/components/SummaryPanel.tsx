@@ -1,4 +1,15 @@
-import { CalendarClock, CheckCircle2, Handshake, ListTodo, Loader2, Quote, Sparkles, UserRound } from "lucide-react";
+import {
+  AlertTriangle,
+  CalendarClock,
+  CheckCircle2,
+  Handshake,
+  ListTodo,
+  Loader2,
+  Quote,
+  ShieldCheck,
+  Sparkles,
+  UserRound,
+} from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { Segment, Summary, SummaryItem, SummaryItemKind } from "../api/types";
@@ -77,6 +88,7 @@ export function SummaryPanel({ summary, segments, pending, failed = false, onCit
           ) : (
             <p className="faint summary-none">No summary points.</p>
           )}
+          <EvaluationNote summary={summary} />
           {SECTIONS.map(({ kind, title, icon, none }) => {
             const items = of(kind);
             return (
@@ -120,6 +132,11 @@ function ItemRow({
     <li className="summary-item">
       <div>{item.text}</div>
       <div className="summary-meta">
+        {item.verdict === "partial" && (
+          <span className="pill pill-sun" title={item.verdict_reason ?? "Only partly supported by its lines"}>
+            <AlertTriangle size={12} /> check this
+          </span>
+        )}
         {assignable && (
           <>
             <span className={`pill ${item.owner ? "pill-violet" : ""}`} title="Who is responsible, as said in the meeting">
@@ -149,5 +166,23 @@ function ItemRow({
         })}
       </div>
     </li>
+  );
+}
+
+/** What the separate evaluator found (plan 9.2): checked or not, and what it hid. */
+function EvaluationNote({ summary }: { summary: Summary }) {
+  if (!summary.evaluated_at) {
+    return (
+      <p className="faint" style={{ margin: "10px 0 0", fontSize: 12, fontWeight: 700 }}>
+        Not yet checked against the transcript.
+      </p>
+    );
+  }
+  const hidden = summary.hidden_count ?? 0;
+  return (
+    <p className="faint" style={{ margin: "10px 0 0", fontSize: 12, fontWeight: 700 }} role="status">
+      <ShieldCheck size={12} style={{ verticalAlign: "-2px" }} /> Checked against the lines each point cites
+      {hidden > 0 ? ` · ${hidden} point${hidden === 1 ? "" : "s"} hidden for lack of support` : ""}.
+    </p>
   );
 }

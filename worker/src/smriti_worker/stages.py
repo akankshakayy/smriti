@@ -20,6 +20,7 @@ from smriti_backend.qa.agent import QAAgent
 from smriti_backend.qa.service import run_question
 from smriti_backend.settings import get_settings
 from smriti_backend.storage import get_storage
+from smriti_backend.summaries.evaluator import evaluate_summary as run_evaluation
 from smriti_worker.actions import run_extraction
 from smriti_worker.asr import UnreadableAudioError, get_transcriber
 from smriti_worker.diarization import DiarizationModelMissingError, get_diarizer
@@ -188,12 +189,21 @@ def mark_overdue(payload: dict[str, Any]) -> None:
         overdue.mark_overdue(db)
 
 
+def evaluate_summary(payload: dict[str, Any]) -> None:
+    """The separate evaluator: each summary item against its cited lines (9.2)."""
+    try:
+        run_evaluation(_conversation_id(payload), get_sessionmaker(), get_gateway())
+    except (LLMConfigError, PromptError) as exc:
+        raise PermanentError(str(exc)) from exc
+
+
 HANDLERS: dict[str, Handler] = {
     "ping": ping,
     "transcribe": transcribe,
     "diarize": diarize,
     "screen": screen,
     "summarize": summarize,
+    "evaluate_summary": evaluate_summary,
     "index": index,
     "extract_actions": extract_actions,
     "follow_up": follow_up,

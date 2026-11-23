@@ -104,6 +104,9 @@ export interface SummaryItem {
   due: string | null;
   /** Ids of the transcript segments this item rests on; never empty. */
   citations: string[];
+  /** The evaluator's verdict: supported, partial ("check this"), or null (not checked yet). */
+  verdict?: "supported" | "partial" | null;
+  verdict_reason?: string | null;
 }
 
 export interface Summary {
@@ -115,9 +118,14 @@ export interface Summary {
   prompt_version: string;
   created_at: string;
   items: SummaryItem[];
+  /** Share of items the separate evaluator found supported; null until checked. */
+  pass_rate?: number | null;
+  evaluated_at?: string | null;
+  /** Items hidden because the evaluator found no support for them in their lines. */
+  hidden_count?: number;
 }
 
-export type StageName = "transcribe" | "diarize" | "screen" | "summarize" | "extract_actions" | "follow_up" | "index";
+export type StageName = "transcribe" | "diarize" | "screen" | "summarize" | "evaluate_summary" | "extract_actions" | "follow_up" | "index";
 export type StageState = "not_started" | "pending" | "running" | "succeeded" | "failed";
 /** running: the worker is on it (poll); anything else: nothing moves on its own. */
 export type PipelineState = "awaiting_audio" | "running" | "failed" | "succeeded" | "idle";

@@ -207,7 +207,10 @@ def test_summarize_queues_extraction_next(
         12_000, "English", None, queue,
     )  # fmt: skip
     with sessions() as db:
-        assert [j.stage for j in db.scalars(select(Job))] == ["extract_actions"]
+        assert sorted(j.stage for j in db.scalars(select(Job))) == [
+            "evaluate_summary",
+            "extract_actions",
+        ]
 
 
 def test_an_empty_reply_means_no_action_points(

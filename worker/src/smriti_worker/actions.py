@@ -88,3 +88,31 @@ def enqueue_missing_follow_ups(sessions: sessionmaker[Session], queue: JobQueue)
         for conversation_id in ids:
             queue.enqueue("follow_up", {"conversation_id": str(conversation_id)}, session=session)
     return ids
+
+
+def enqueue_missing_evaluations(
+    sessions: sessionmaker[Session], queue: JobQueue
+) -> list[uuid.UUID]:
+    """Queue `evaluate_summary` for current summaries not evaluated yet (plan 9.2)."""
+    from smriti_backend.summaries.models import Summary
+
+    queued = exists().where(
+        Job.stage == "evaluate_summary",
+        Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
+        Job.payload["conversation_id"].astext == func.cast(Summary.conversation_id, String),
+    )
+    with sessions.begin() as session:
+        ids = list(
+            session.scalars(
+                select(Summary.conversation_id).where(
+                    Summary.transcript_id.in_(current_transcript_ids()),
+                    Summary.evaluated_at.is_(None),
+                    ~queued,
+                )
+            )
+        )
+        for conversation_id in ids:
+            queue.enqueue(
+                "evaluate_summary", {"conversation_id": str(conversation_id)}, session=session
+            )
+    return ids

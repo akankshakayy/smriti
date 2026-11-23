@@ -28,6 +28,10 @@ class SummaryItemOut(BaseModel):
     due: str | None
     # Transcript segment ids, in the order the item cites them; never empty.
     citations: list[uuid.UUID]
+    # The evaluator's verdict (plan 9.2): supported, partial ("check this") or None
+    # (not evaluated yet). Unsupported items are never returned.
+    verdict: str | None = None
+    verdict_reason: str | None = None
 
 
 class SummaryOut(BaseModel):
@@ -41,6 +45,11 @@ class SummaryOut(BaseModel):
     prompt_version: str
     created_at: datetime
     items: list[SummaryItemOut] = []
+    # Share of items the evaluator found supported by their lines; None until evaluated.
+    pass_rate: float | None = None
+    evaluated_at: datetime | None = None
+    # Items hidden because the evaluator found them unsupported.
+    hidden_count: int = 0
 
 
 @router.get("/conversations/{conversation_id}/summary", response_model=SummaryOut | None)
@@ -59,7 +68,7 @@ def get_summary(
         items = db.scalars(
             restrict_to_accessible(
                 select(SummaryItem)
-                .where(SummaryItem.summary_id == summary.id)
+                .where(SummaryItem.summary_id == summary.id)  # filtered below (hidden count)
                 .order_by(SummaryItem.position),
                 user,
                 SummaryItem.conversation_id,
@@ -78,6 +87,8 @@ def get_summary(
         ).all()
         for item_id, segment_id in rows:
             citations[item_id].append(segment_id)
+        hidden = [i for i in items if i.verdict == "unsupported"]
+        items = [i for i in items if i.verdict != "unsupported"]
         out = SummaryOut.model_validate(summary)
         out.items = [
             SummaryItemOut(
@@ -88,9 +99,12 @@ def get_summary(
                 owner=scrub_optional(item.owner),
                 due=scrub_optional(item.due),
                 citations=citations[item.id],
+                verdict=item.verdict,
+                verdict_reason=item.verdict_reason,
             )
             for item in items
         ]
+        out.hidden_count = len(hidden)
 
     record(
         db,
