@@ -18,6 +18,7 @@ stored, shown or sent.
 Pure functions, fast enough for every output.
 """
 
+import uuid
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, ValidationError
@@ -104,10 +105,22 @@ def scrub_optional(text: str | None) -> str | None:
     return None if text is None else scrub_text(text)[0]
 
 
+def _is_uuid(value: str) -> bool:
+    if len(value) != 36:
+        return False
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
 def scrub_payload(value: Any) -> tuple[Any, list[str]]:  # noqa: ANN401
-    """A copy of a JSON-like value with PII scrubbed from every string."""
+    """A copy of a JSON-like value with PII scrubbed from every string. A string that
+    is a whole UUID is an identifier, never PII: its digits can pass the Aadhaar or
+    card checksums by chance (one random grant id did), so it is left as it is."""
     if isinstance(value, str):
-        return scrub_text(value)
+        return (value, []) if _is_uuid(value) else scrub_text(value)
     if isinstance(value, list):
         found: list[str] = []
         out = []
