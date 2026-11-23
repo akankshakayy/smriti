@@ -5,6 +5,7 @@ import { Link, useNavigate } from "react-router-dom";
 import * as api from "../api/endpoints";
 import type { Conversation, MeetingType } from "../api/types";
 import { useUser } from "../auth/AuthContext";
+import { Freshness } from "../components/Freshness";
 import { Empty, ErrorAlert, Loading, Modal, StatusPill } from "../components/ui";
 import { formatDate, greeting } from "../lib/format";
 import { displayStatus, hasText, MEETING_LABEL, pipelineStatus, type PipelineStatus } from "../lib/status";
@@ -144,6 +145,7 @@ function MeetingCard({ conversation: c, index, mine }: { conversation: Conversat
         <span className="faint">•</span>
         <span>{formatDate(c.created_at)}</span>
         <div className="spacer" />
+        <Freshness at={c.processed_at} />
         {!mine && <span className="pill">Shared</span>}
       </div>
     </Link>

@@ -31,7 +31,7 @@ from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.guardrails.service import flagged_segments
 from smriti_backend.pii.detect import PiiKind
 from smriti_backend.pii.service import can_see_raw, redacted_texts
-from smriti_backend.pipeline.status import PipelineState, pipeline_states
+from smriti_backend.pipeline.status import PipelineState, pipeline_states, processed_at
 from smriti_backend.summaries.models import Summary
 
 router = APIRouter(tags=["conversations"])
@@ -62,6 +62,8 @@ class ConversationOut(BaseModel):
     # From its jobs (GET /conversations/{id}/status has the per-stage detail):
     # awaiting_audio | running | failed | succeeded | idle.
     pipeline_state: PipelineState = PipelineState.AWAITING_AUDIO
+    # When a processing stage last finished successfully ("processed 5 min ago").
+    processed_at: datetime | None = None
     # The caller's own access; filled in only by GET /conversations/{id}.
     my_access: AccessLevel | None = None
 
@@ -179,6 +181,7 @@ def list_conversations(user: CurrentUser, db: DbSession, request: Request) -> li
     )
     rows = db.execute(restrict_to_accessible(stmt, user, Conversation.id)).all()
     states = pipeline_states(db, user, [row[0] for row in rows])
+    fresh = processed_at(db, user, [row[0] for row in rows])
     record(
         db,
         actor_id=user.id,
@@ -192,6 +195,7 @@ def list_conversations(user: CurrentUser, db: DbSession, request: Request) -> li
     outs = [_conversation_out(*row) for row in rows]
     for out in outs:
         out.pipeline_state = states[out.id]
+        out.processed_at = fresh[out.id]
     return outs
 
 
@@ -217,6 +221,7 @@ def get_conversation(
     )
     out.my_access = access_level(db, user, conversation)
     out.pipeline_state = pipeline_states(db, user, [conversation])[conversation.id]
+    out.processed_at = processed_at(db, user, [conversation])[conversation.id]
     return out
 
 

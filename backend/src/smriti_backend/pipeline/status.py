@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
@@ -157,3 +157,24 @@ def pipeline_states(
         )
         for c in conversations
     }
+
+
+def processed_at(
+    db: Session, user: User, conversations: Sequence[Conversation]
+) -> dict[uuid.UUID, datetime | None]:
+    """When each meeting's processing last finished a stage successfully (the
+    freshness badge, plan 14.5): None if nothing has finished yet."""
+    ids = [c.id for c in conversations]
+    if not ids:
+        return {}
+    stmt = (
+        select(Job.conversation_id, func.max(Job.finished_at))
+        .where(
+            Job.conversation_id.in_(ids),
+            Job.stage.in_(STAGES),
+            Job.status == JobStatus.SUCCEEDED,
+        )
+        .group_by(Job.conversation_id)
+    )
+    found = dict(db.execute(restrict_to_accessible(stmt, user, Job.conversation_id)).all())
+    return {i: found.get(i) for i in ids}

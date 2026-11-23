@@ -205,7 +205,7 @@ class QAAgent:
         )
 
         # 2. search
-        retrieved = self._search(session, plan, searches, conversation_id, result)
+        retrieved = self._search(session, plan, searches, conversation_id, result, switches)
 
         # 3. context
         with self._sessions() as db:
@@ -262,6 +262,7 @@ class QAAgent:
         searches: Sequence[Any],
         conversation_id: uuid.UUID | None,
         result: QAResult,
+        switches: Switches | None = None,
     ) -> list[Retrieved]:
         scores: dict[str, float] = {}
         for planned in searches:
@@ -278,7 +279,12 @@ class QAAgent:
                     **({"error": call.error} if call.error else {}),
                 }
             )
-            for rank, hit in enumerate(hits or [], start=1):
+            # Meetings the user switched off never take a passage slot (14.5); the
+            # assembler drops them too.
+            allowed = [
+                h for h in hits or [] if switches is None or switches.allows(h["conversation_id"])
+            ]
+            for rank, hit in enumerate(allowed, start=1):
                 chunk_id = str(hit["chunk_id"])
                 scores[chunk_id] = scores.get(chunk_id, 0.0) + 1.0 / (RRF_K + rank)
         best = sorted(scores, key=lambda c: (-scores[c], c))[: self._config.max_passages]

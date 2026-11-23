@@ -46,6 +46,8 @@ export interface Conversation {
   pipeline_state: PipelineState;
   /** The signed-in user's access; only on GET /conversations/{id}. */
   my_access?: AccessLevel | null;
+  /** When a processing stage last finished successfully (freshness, plan 14.5). */
+  processed_at?: string | null;
 }
 
 export interface Segment {
@@ -231,6 +233,8 @@ export interface Question {
   claims: Claim[];
   sources: AnswerSource[];
   excluded_sources: string[];
+  /** Meetings switched off for this question (plan 14.5). */
+  excluded_conversation_ids?: string[];
   /** Statements left out because they cited nothing or their sources did not support them. */
   dropped_count: number;
   error: string | null;

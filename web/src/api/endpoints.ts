@@ -57,6 +57,7 @@ export const askQuestion = (body: {
   question: string;
   conversation_id?: string | null;
   exclude_sources?: SwitchableSource[];
+  exclude_conversation_ids?: string[];
 }) => request<Question>("/questions", { method: "POST", json: body });
 
 export const getQuestion = (id: string) => request<Question>(`/questions/${id}`);

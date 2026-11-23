@@ -21,6 +21,7 @@ import { SharePanel } from "../components/SharePanel";
 import { SummaryPanel } from "../components/SummaryPanel";
 import { TrackPlayer } from "../components/TrackPlayer";
 import { Transcript } from "../components/Transcript";
+import { Freshness } from "../components/Freshness";
 import { MeetingActionPoints } from "../components/MeetingActionPoints";
 import { MeetingRecorder } from "../components/MeetingRecorder";
 import { UploadPanel } from "../components/UploadPanel";
@@ -136,6 +137,7 @@ export function ConversationPage() {
               <span className="pill">
                 <Clock3 size={13} /> {formatDateTime(c.created_at)}
               </span>
+              <Freshness at={c.processed_at} />
               {c.owner_id !== user.id && <span className="pill pill-violet">Shared with you · {c.my_access}</span>}
               {status && hasText(status) && (
                 <Link className="pill pill-sky" to={`/ask?conversation=${c.id}`}>
