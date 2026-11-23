@@ -29,3 +29,9 @@ class Storage(Protocol):
         ...
 
     def exists(self, key: str) -> bool: ...
+
+    def delete_prefix(self, prefix: str) -> int:
+        """Delete every key under `prefix` (a folder-like key ending in "/"), e.g.
+        everything of one deleted meeting. Returns how many were deleted; 0 when
+        nothing is there (so it is safe to repeat)."""
+        ...

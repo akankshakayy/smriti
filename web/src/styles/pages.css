@@ -995,3 +995,7 @@ mark {
 .inbox-none { margin: 0; font-size: 13px; font-weight: 700; }
 .inbox-args { font-size: 12px; margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
 .inbox-edit { width: 100%; font-family: ui-monospace, monospace; max-height: none; }
+
+/* Delete meeting (owner only) */
+.delete-note { margin: 0 0 10px; font-size: 13px; font-weight: 700; }
+.delete-start { color: var(--danger-text); }

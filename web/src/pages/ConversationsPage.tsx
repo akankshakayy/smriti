@@ -1,6 +1,6 @@
 import { AudioLines, CheckCircle2, Clock3, Mic, MonitorSpeaker, Plus, Sparkles, Users } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import * as api from "../api/endpoints";
 import type { Conversation, MeetingType } from "../api/types";
@@ -34,6 +34,8 @@ export function ConversationsPage() {
   const { data, error, loading, reload } = useAsync(api.listConversations, []);
   const [filter, setFilter] = useState<Filter>("all");
   const [creating, setCreating] = useState(false);
+  // e.g. "“Weekly sync” was deleted." after deleting a meeting.
+  const notice = (useLocation().state as { notice?: string } | null)?.notice;
 
   const conversations = useMemo(() => data ?? [], [data]);
   const counts = useMemo(() => {
@@ -88,6 +90,11 @@ export function ConversationsPage() {
         </div>
       </div>
 
+      {notice && (
+        <div className="alert alert-info" role="status" style={{ marginBottom: 16 }}>
+          <CheckCircle2 size={18} /> {notice}
+        </div>
+      )}
       <ErrorAlert error={error} />
       {loading && !data ? (
         <Loading label="Loading meetings" />
