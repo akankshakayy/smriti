@@ -176,3 +176,20 @@ export const adminUpdateUser = (
   userId: string,
   body: Partial<{ display_name: string; role: Role; is_active: boolean; password: string }>,
 ) => request<User>(`/admin/users/${userId}`, { method: "PATCH", json: body });
+
+// Inline editing (plan 14.3).
+export const getEditableLine = (cid: string, sid: string) =>
+  request<{ segment_id: string; text: string; edited: boolean }>(`/conversations/${cid}/segments/${sid}/editable`);
+
+export const correctLine = (cid: string, sid: string, text: string) =>
+  request<{ segment_id: string; text: string; edited: boolean; changed: boolean }>(
+    `/conversations/${cid}/segments/${sid}`, { method: "PATCH", json: { text } },
+  );
+
+export const editSummaryItem = (cid: string, itemId: string, text: string) =>
+  request<{ id: string; text: string; edited: boolean; changed: boolean }>(
+    `/conversations/${cid}/summary/items/${itemId}`, { method: "PATCH", json: { text } },
+  );
+
+export const editActionTitle = (pointId: string, title: string) =>
+  request<ActionPoint>(`/action-points/${pointId}`, { method: "PATCH", json: { title } });

@@ -24,6 +24,7 @@ from smriti_backend.context.models import (
     WorkspaceMember,
 )
 from smriti_backend.conversations.confidence import SegmentWords
+from smriti_backend.conversations.corrections import SegmentCorrection
 from smriti_backend.conversations.models import (
     Conversation,
     SpeakerName,
@@ -40,6 +41,7 @@ from smriti_backend.pii.models import PiiScreening, PiiSpan
 from smriti_backend.qa.models import Question, QuestionSource
 from smriti_backend.recordings.models import AudioTrack, TrackChunk
 from smriti_backend.search.models import SearchChunk
+from smriti_backend.summaries.edits import SummaryItemEdit
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
 from smriti_backend.telemetry.models import TelemetryEvent
 
@@ -76,7 +78,9 @@ __all__ = [
     "QuestionSource",
     "RefreshToken",
     "SearchChunk",
+    "SegmentCorrection",
     "SegmentWords",
+    "SummaryItemEdit",
     "SpeakerName",
     "Summary",
     "SummaryCitation",

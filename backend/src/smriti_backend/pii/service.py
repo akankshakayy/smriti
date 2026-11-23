@@ -6,6 +6,8 @@ Everything that shows or sends transcript text uses `redacted_texts`:
 - summarization prompts;
 - search chunks, and so the search index and its embeddings.
 
+Corrected lines (plan 14.3) are shown with their newest correction.
+
 A version screened by the current detector uses its stored spans. Any other
 version (not screened yet, or screened by an older detector) is redacted by
 detecting on the fly, so unredacted text is never served while the `screen`
@@ -22,6 +24,7 @@ from sqlalchemy.orm import Session
 from smriti_backend.access.models import AccessLevel
 from smriti_backend.access.query import restrict_to_accessible
 from smriti_backend.auth.models import User
+from smriti_backend.conversations.corrections import corrected_texts
 from smriti_backend.conversations.models import Conversation, TranscriptSegment
 from smriti_backend.pii.detect import DETECTOR_VERSION, detect, redact
 from smriti_backend.pii.models import PiiScreening, PiiSpan
@@ -87,9 +90,14 @@ def redacted_texts(db: Session, segments: Iterable[TranscriptSegment]) -> dict[u
             )
         ):
             stored[segment_id].append((start, end, kind))
+    # People's corrections replace a line's text (plan 14.3); stored spans were found
+    # in the old text, so a corrected line is screened on the fly.
+    corrected = corrected_texts(db, [s.id for s in segments])
     out = {}
     for s in segments:
-        if s.transcript_id in screened:
+        if s.id in corrected:
+            out[s.id] = redact(corrected[s.id], detect(corrected[s.id]))
+        elif s.transcript_id in screened:
             out[s.id] = redact(s.text, stored.get(s.id, []))
         else:
             out[s.id] = redact(s.text, detect(s.text))

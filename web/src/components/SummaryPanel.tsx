@@ -14,6 +14,7 @@ import type { ReactNode } from "react";
 
 import type { Segment, SourceLine, Summary, SummaryItem, SummaryItemKind } from "../api/types";
 import { formatTimestamp } from "../lib/format";
+import { InlineEdit } from "./InlineEdit";
 import { SourcesButton } from "./SourcesButton";
 import { Empty } from "./ui";
 
@@ -29,6 +30,8 @@ interface Props {
   /** Play a cited line in this meeting's player (the Sources control). */
   onJump?: (line: SourceLine) => void;
   conversationId?: string;
+  /** Owners and editors may correct an item's wording (plan 14.3). */
+  onEditItem?: (item: SummaryItem, text: string) => Promise<void>;
 }
 
 const SECTIONS: { kind: SummaryItemKind; title: string; icon: ReactNode; none: string }[] = [
@@ -39,7 +42,9 @@ const SECTIONS: { kind: SummaryItemKind; title: string; icon: ReactNode; none: s
 
 /** What the meeting covered, decided and promised. Every item links to the transcript
  *  lines it rests on; an owner or deadline the transcript doesn't state shows as "unknown". */
-export function SummaryPanel({ summary, segments, pending, failed = false, onCite, onJump, conversationId }: Props) {
+export function SummaryPanel({
+  summary, segments, pending, failed = false, onCite, onJump, conversationId, onEditItem,
+}: Props) {
   if (!summary) {
     return (
       <section className="clay card rise">
@@ -86,7 +91,7 @@ export function SummaryPanel({ summary, segments, pending, failed = false, onCit
           {points.length > 0 ? (
             <ul className="summary-list">
               {points.map((item) => (
-                <ItemRow key={item.id} item={item} byId={byId} onCite={onCite} onJump={onJump} conversationId={conversationId} />
+                <ItemRow key={item.id} item={item} byId={byId} onCite={onCite} onJump={onJump} conversationId={conversationId} onEdit={onEditItem} />
               ))}
             </ul>
           ) : (
@@ -104,7 +109,7 @@ export function SummaryPanel({ summary, segments, pending, failed = false, onCit
                 {items.length > 0 ? (
                   <ul className="summary-list">
                     {items.map((item) => (
-                      <ItemRow key={item.id} item={item} byId={byId} onCite={onCite} onJump={onJump} conversationId={conversationId} />
+                      <ItemRow key={item.id} item={item} byId={byId} onCite={onCite} onJump={onJump} conversationId={conversationId} onEdit={onEditItem} />
                     ))}
                   </ul>
                 ) : (
@@ -128,17 +133,25 @@ function ItemRow({
   onCite,
   onJump,
   conversationId,
+  onEdit,
 }: {
   item: SummaryItem;
   byId: Map<string, Segment>;
   onCite: (segmentId: string) => void;
   onJump?: (line: SourceLine) => void;
   conversationId?: string;
+  onEdit?: (item: SummaryItem, text: string) => Promise<void>;
 }) {
   const assignable = item.kind === "commitment" || item.kind === "action_item";
   return (
     <li className="summary-item">
-      <div>{item.text}</div>
+      <div>
+        <InlineEdit label={`summary item “${item.text.slice(0, 40)}”`} initial={item.text} canEdit={!!onEdit}
+                    onSave={(text) => onEdit?.(item, text) ?? Promise.resolve()}>
+          {item.text}
+        </InlineEdit>
+        {item.edited && <span className="pill pill-mint" style={{ marginLeft: 6, padding: "0 8px" }} title="A person corrected the wording">corrected</span>}
+      </div>
       <div className="summary-meta">
         {item.verdict === "partial" && (
           <span className="pill pill-sun" title={item.verdict_reason ?? "Only partly supported by its lines"}>

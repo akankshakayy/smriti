@@ -21,6 +21,9 @@ def current_transcript_ids() -> Select[tuple]:
     )
     return (
         select(Transcript.id)
+        # A corrected version overlays its base's lines (conversations.corrections);
+        # readers keep reading the base lines, whose text the overlay replaces.
+        .where(Transcript.kind.in_(TRANSCRIPT_PRECEDENCE))
         .ext(distinct_on(Transcript.conversation_id))
         .order_by(Transcript.conversation_id, rank, Transcript.created_at.desc())
     )

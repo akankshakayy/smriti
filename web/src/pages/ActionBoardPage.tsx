@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import * as api from "../api/endpoints";
 import type { ActionDeadline, ActionPoint, ActionStatus, AssigneeStatus } from "../api/types";
 import { useUser } from "../auth/AuthContext";
+import { InlineEdit } from "../components/InlineEdit";
 import { SourcesButton } from "../components/SourcesButton";
 import { Empty, ErrorAlert, Loading } from "../components/ui";
 import { formatDate } from "../lib/format";
@@ -130,7 +131,7 @@ export function ActionBoardPage() {
   );
 }
 
-function ActionCard({ point: p, act }: { point: ActionPoint; act: (run: () => Promise<ActionPoint>) => void }) {
+function ActionCard({ point: p, act }: { point: ActionPoint; act: (run: () => Promise<ActionPoint>) => Promise<void> }) {
   const user = useUser();
   const mine = p.assignees.filter((a) => a.user_id === user.id && a.confirmed);
   const deadline = deadlineLabel(p.deadline);
@@ -142,7 +143,12 @@ function ActionCard({ point: p, act }: { point: ActionPoint; act: (run: () => Pr
     <article className={`clay card action-card${p.status === "overdue" ? " is-overdue" : ""}`} aria-label={p.title}>
       <div className="row" style={{ gap: 10, alignItems: "flex-start" }}>
         <div style={{ minWidth: 0, flex: 1 }}>
-          <h3 className="action-title">{p.title}</h3>
+          <h3 className="action-title">
+            <InlineEdit label={`title of ${p.title}`} initial={p.title} canEdit={!!p.can_edit}
+                        onSave={(title) => act(() => api.editActionTitle(p.id, title))}>
+              {p.title}
+            </InlineEdit>
+          </h3>
           <Link className="faint action-source" to={momentUrl(p.origin_conversation_id, p.evidence_segment_ids[0])}>
             <Link2 size={13} /> From “{p.origin_conversation_title ?? "a meeting"}”: hear where it was said
           </Link>

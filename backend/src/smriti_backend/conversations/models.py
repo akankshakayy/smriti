@@ -30,6 +30,9 @@ class TrackSource(StrEnum):
 class TranscriptKind(StrEnum):
     RAW_ASR = "raw_asr"  # speech recognition output, exactly as produced
     DIARIZED = "diarized"  # raw ASR text with anonymous speaker labels ("Speaker 1", ...)
+    # People's corrections of lines of the version it derives from (plan 14.3): the
+    # lines themselves stay as they are; `segment_corrections` holds the new text.
+    CORRECTED = "corrected"
 
 
 # Which version a reader sees by default: the most processed one that exists.

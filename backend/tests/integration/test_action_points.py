@@ -217,3 +217,41 @@ def test_unknown_ids_are_404(client: TestClient, world: dict) -> None:
         headers=world["alice"].headers,
     )  # fmt: skip
     assert response.status_code == 404
+
+
+def test_editors_correct_the_title_with_telemetry(
+    client: TestClient, world: dict, sessions: sessionmaker[Session]
+) -> None:
+    from smriti_backend.telemetry import TelemetryWriter, get_telemetry
+    from smriti_backend.telemetry.models import TelemetryEvent
+
+    writer = TelemetryWriter(sessions, flush_seconds=3600, batch_size=100, max_buffer=100)
+    client.app.dependency_overrides[get_telemetry] = lambda: writer  # type: ignore[attr-defined]
+    try:
+        listed = client.get(url(world), headers=world["editor"].headers).json()
+        assert listed["can_edit"] is True
+        assert client.get(url(world), headers=world["priya"].headers).json()["can_edit"] is False
+        for who in ("viewer", "priya"):
+            r = client.patch(url(world), json={"title": "x"}, headers=world[who].headers)
+            assert r.status_code == 403
+        r = client.patch(
+            url(world), json={"title": " Send the final deck "}, headers=world["editor"].headers
+        )
+        assert r.status_code == 200 and r.json()["title"] == "Send the final deck"
+        writer.flush()
+        with sessions() as db:
+            [event] = db.scalars(
+                select(TelemetryEvent).where(TelemetryEvent.event_type == "action_point_edited")
+            ).all()
+            assert (event.before_text, event.after_text) == ("Send the deck", "Send the final deck")
+            assert event.edit_distance == 6
+            assert (
+                db.scalars(
+                    select(AuditLog).where(
+                        AuditLog.resource_type == "action_point", AuditLog.action == "edit"
+                    )
+                ).first()
+                is not None
+            )
+    finally:
+        writer.stop()

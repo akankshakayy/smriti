@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Segment, TrackSource } from "../api/types";
 import { formatTimestamp } from "../lib/format";
 import { SOURCE_LABEL } from "../lib/status";
+import { InlineEdit } from "./InlineEdit";
 
 interface Props {
   segments: Segment[];
@@ -12,11 +13,18 @@ interface Props {
   onPlay: (segment: Segment) => void;
   /** Words below this recognition confidence are highlighted (from the server's config). */
   lowConfidenceThreshold?: number;
+  /** Owners and editors may correct lines (plan 14.3). */
+  canEdit?: boolean;
+  /** The line's unredacted text, to correct. */
+  loadEditable?: (segment: Segment) => Promise<string>;
+  onCorrect?: (segment: Segment, text: string) => Promise<void>;
 }
 
 /** Mic lines on the left, system-audio lines on the right. A track is not a person;
  *  speakers come only from diarization, as anonymous labels ("Speaker 1"), never names. */
-export function Transcript({ segments, activeId, focusId, onPlay, lowConfidenceThreshold }: Props) {
+export function Transcript({
+  segments, activeId, focusId, onPlay, lowConfidenceThreshold, canEdit = false, loadEditable, onCorrect,
+}: Props) {
   const focusRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -57,6 +65,9 @@ export function Transcript({ segments, activeId, focusId, onPlay, lowConfidenceT
           focused={segment.id === focusId}
           innerRef={segment.id === focusId ? focusRef : undefined}
           onPlay={() => onPlay(segment)}
+          canEdit={canEdit && !!onCorrect}
+          load={loadEditable ? () => loadEditable(segment) : undefined}
+          onCorrect={(text) => onCorrect?.(segment, text) ?? Promise.resolve()}
         />
       ))}
     </div>
@@ -69,12 +80,18 @@ function SegmentBubble({
   focused,
   innerRef,
   onPlay,
+  canEdit,
+  load,
+  onCorrect,
 }: {
   segment: Segment;
   active: boolean;
   focused: boolean;
   innerRef?: React.Ref<HTMLDivElement>;
   onPlay: () => void;
+  canEdit: boolean;
+  load?: () => Promise<string>;
+  onCorrect: (text: string) => Promise<void>;
 }) {
   const [copied, setCopied] = useState(false);
   const source: TrackSource = segment.source ?? "mic";
@@ -111,6 +128,7 @@ function SegmentBubble({
           <span className="mono">{formatTimestamp(segment.start_ms)}</span>
           {segment.speaker_label && <span className="seg-speaker">{segment.speaker_label}</span>}
           {segment.language && <span className="pill" style={{ padding: "0 8px" }}>{segment.language}</span>}
+          {segment.edited && <span className="pill pill-mint" style={{ padding: "0 8px" }} title="A person corrected this line; the original recognition is kept">corrected</span>}
           <div className="spacer" />
           <button
             className="btn btn-icon btn-sm btn-ghost seg-tools"
@@ -122,7 +140,10 @@ function SegmentBubble({
           </button>
         </div>
         <div className="seg-text">
-          <HighlightedText text={segment.text} spans={segment.low_confidence ?? []} />
+          <InlineEdit label={`transcript line at ${formatTimestamp(segment.start_ms)}`} initial={segment.text}
+                      load={load} onSave={onCorrect} canEdit={canEdit}>
+            <HighlightedText text={segment.text} spans={segment.low_confidence ?? []} />
+          </InlineEdit>
         </div>
       </div>
     </div>

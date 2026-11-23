@@ -55,6 +55,7 @@ from smriti_backend.llm import ContextItem
 from smriti_backend.pii.service import redacted_texts
 from smriti_backend.search.models import SearchChunk
 from smriti_backend.settings import Settings
+from smriti_backend.summaries.edits import edited_texts
 from smriti_backend.summaries.models import (
     Summary,
     SummaryCitation,
@@ -459,6 +460,7 @@ class Assembler:
                 )
             )
         }
+        item_texts = edited_texts(db, [i.id for i in items.values()])  # corrections (14.3)
         note_ids = [_uuid(r.id) for r in refs if r.kind == "pinned_note"]
         notes = {
             str(n.id): n
@@ -531,7 +533,7 @@ class Assembler:
                 and (i := items.get(r.id))
                 and switches.allows(i.conversation_id)
             ):
-                body, cites = i.text, tuple(citations.get(r.id, ()))
+                body, cites = item_texts.get(i.id, i.text), tuple(citations.get(r.id, ()))
             elif (
                 r.kind == "pinned_note"
                 and (n := notes.get(r.id))
@@ -725,7 +727,8 @@ class Assembler:
                 )
             ).all()
             citations = _citations(db, [str(p.id) for p in points])
-            body = " ".join(f"{p.text}" for p in points) or "(no summary yet)"
+            fixed = edited_texts(db, [p.id for p in points])  # people's corrections (14.3)
+            body = " ".join(fixed.get(p.id, p.text) for p in points) or "(no summary yet)"
             cites = tuple(s for p in points for s in citations.get(str(p.id), ()))
             blocks.append(
                 Block(
