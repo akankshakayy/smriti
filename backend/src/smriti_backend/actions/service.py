@@ -12,6 +12,7 @@ from smriti_backend.actions.models import (
     ActionPointDeadline,
     ActionPointDependency,
     ActionPointMention,
+    StatusProposal,
 )
 from smriti_backend.actions.status import derive_status, local_today
 
@@ -24,6 +25,7 @@ class Loaded:
     blocked_by: list[uuid.UUID]
     blocks: list[uuid.UUID]
     mentions: list[ActionPointMention]
+    proposals: list[StatusProposal]
 
     @property
     def deadline(self) -> ActionPointDeadline | None:
@@ -70,6 +72,13 @@ def load(db: Session, point: ActionPoint) -> Loaded:
                 select(ActionPointMention)
                 .where(ActionPointMention.action_point_id == point.id)
                 .order_by(ActionPointMention.created_at)
+            )
+        ),
+        list(
+            db.scalars(
+                select(StatusProposal)
+                .where(StatusProposal.action_point_id == point.id)
+                .order_by(StatusProposal.created_at)
             )
         ),
     )

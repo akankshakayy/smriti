@@ -7,6 +7,7 @@ python -m smriti_worker backfill-summarize        # summarize current transcript
 python -m smriti_worker backfill-index            # build search chunks where they are missing
 python -m smriti_worker backfill-screen           # PII-screen current transcripts not yet screened
 python -m smriti_worker backfill-actions          # extract action points where not yet extracted
+python -m smriti_worker backfill-follow-up        # follow up open action points in meetings
 python -m smriti_worker retranscribe <conversation>  # new raw version (e.g. after an ASR fix)
 """
 
@@ -16,7 +17,7 @@ import logging
 import signal
 import threading
 import uuid
-from types import FrameType
+from types import FrameType, SimpleNamespace
 
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
@@ -72,6 +73,7 @@ def _backfill(stage: str) -> None:
         "summarize": summarize,
         "index": index,
         "actions": actions,
+        "follow-up": SimpleNamespace(enqueue_missing=actions.enqueue_missing_follow_ups),
     }[stage]
     ids = module.enqueue_missing(get_sessionmaker(), get_job_queue())
     print(f"enqueued {stage} for {len(ids)} conversation(s)")
@@ -107,6 +109,9 @@ def main() -> None:
         "backfill-index", help="enqueue index for meetings whose current transcript has no chunks"
     )
     commands.add_parser(
+        "backfill-follow-up", help="enqueue follow_up where the current version has none"
+    )
+    commands.add_parser(
         "backfill-actions", help="enqueue extract_actions where the current version has none"
     )
     commands.add_parser(
@@ -136,6 +141,7 @@ def main() -> None:
         "backfill-summarize",
         "backfill-index",
         "backfill-actions",
+        "backfill-follow-up",
     ):
         _backfill(args.command.removeprefix("backfill-"))
     else:

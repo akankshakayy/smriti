@@ -3,11 +3,13 @@
 from smriti_backend.access.models import BreakGlassGrant, ConversationAccess
 from smriti_backend.actions.models import (
     ActionExtraction,
+    ActionFollowUp,
     ActionPoint,
     ActionPointAssignee,
     ActionPointDeadline,
     ActionPointDependency,
     ActionPointMention,
+    StatusProposal,
 )
 from smriti_backend.agent.models import AgentRun, AgentStep, ToolApproval, ToolSetting
 from smriti_backend.audit.models import AuditLog
@@ -41,6 +43,8 @@ from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryIte
 from smriti_backend.telemetry.models import TelemetryEvent
 
 __all__ = [
+    "ActionFollowUp",
+    "StatusProposal",
     "ActionExtraction",
     "ActionPoint",
     "ActionPointAssignee",

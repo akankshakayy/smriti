@@ -134,6 +134,8 @@ class Settings(BaseSettings):
     # the meeting, labelled "set by Smriti" and pending until the assignee accepts it.
     # [decide] with the requester (docs/agent-scope.md).
     default_deadline_days: int = Field(default=7, ge=1, le=365)
+    # Plan 10.6: open action points a new meeting is checked against, at most.
+    follow_up_max_action_points: int = Field(default=8, ge=1, le=50)
     # Questions about past meetings (smriti_backend.qa): searches the planner may run,
     # passages kept per search, passages given to the answer prompt in all, and claims.
     qa_max_searches: int = Field(default=3, ge=1, le=10)
