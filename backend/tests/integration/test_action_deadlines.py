@@ -121,6 +121,10 @@ def test_assignees_accept_or_change_and_every_change_is_audited(
         changed["deadline"]["source"] == "manual"
         and changed["deadline"]["due_date"] == "2026-11-05"
     )
+    # What the board shows: "changed by …", and where it came from.
+    assert changed["deadline"]["set_by_name"] == "priya"
+    assert changed["deadline_history"][1]["accepted_by_name"] == "priya"
+    assert changed["origin_conversation_title"] == "Launch"
     assert [(d["source"], d["acceptance"], d["active"]) for d in changed["deadline_history"]] == [
         ("manual", "accepted", True),
         ("smriti_set", "changed", False),
