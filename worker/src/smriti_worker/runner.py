@@ -305,6 +305,7 @@ def run_forever(
     config: RunnerConfig | None = None,
     telemetry: TelemetrySink | None = None,
     paused_stages: Callable[[], Collection[str]] = lambda: (),
+    tick: Callable[[], None] = lambda: None,
 ) -> None:
     # Jobs left running by a worker that died are taken back by claim_next once
     # their lease runs out; nothing to do at startup.
@@ -319,6 +320,7 @@ def run_forever(
     )
     while not stop.is_set():
         try:
+            tick()  # e.g. queue the daily overdue check
             # E.g. the AI stages while an admin has switched AI off: left waiting.
             did_work = run_once(queue, handlers, config, telemetry, paused_stages())
         except OperationalError as exc:

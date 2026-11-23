@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+from smriti_backend.actions import overdue
 from smriti_backend.actions.extraction import ActionsInputError
 from smriti_backend.actions.follow_up import follow_up as run_follow_up
 from smriti_backend.db import get_sessionmaker
@@ -181,6 +182,12 @@ def follow_up(payload: dict[str, Any]) -> None:
         raise PermanentError(str(exc)) from exc
 
 
+def mark_overdue(payload: dict[str, Any]) -> None:
+    """The daily overdue check: stores derived statuses (binding deadlines only)."""
+    with get_sessionmaker().begin() as db:
+        overdue.mark_overdue(db)
+
+
 HANDLERS: dict[str, Handler] = {
     "ping": ping,
     "transcribe": transcribe,
@@ -190,5 +197,6 @@ HANDLERS: dict[str, Handler] = {
     "index": index,
     "extract_actions": extract_actions,
     "follow_up": follow_up,
+    "mark_overdue": mark_overdue,
     "answer_question": answer_question,
 }

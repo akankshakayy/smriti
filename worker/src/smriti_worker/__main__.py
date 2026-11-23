@@ -8,6 +8,7 @@ python -m smriti_worker backfill-index            # build search chunks where th
 python -m smriti_worker backfill-screen           # PII-screen current transcripts not yet screened
 python -m smriti_worker backfill-actions          # extract action points where not yet extracted
 python -m smriti_worker backfill-follow-up        # follow up open action points in meetings
+python -m smriti_worker mark-overdue              # store overdue statuses now (also daily)
 python -m smriti_worker retranscribe <conversation>  # new raw version (e.g. after an ASR fix)
 """
 
@@ -19,6 +20,8 @@ import threading
 import uuid
 from types import FrameType, SimpleNamespace
 
+from smriti_backend.actions.overdue import ensure_daily_job, mark_overdue
+from smriti_backend.actions.status import local_today
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.killswitch.service import AI_STAGES, ai_enabled
@@ -50,6 +53,16 @@ def _run() -> None:
         with sessions() as db:
             return frozenset() if ai_enabled(db) else AI_STAGES
 
+    last_day: list[str] = []
+
+    def daily() -> None:
+        # Once per IST day: queue the overdue check (plan 10.7).
+        today = local_today().isoformat()
+        if last_day[-1:] != [today]:
+            with sessions.begin() as db:
+                ensure_daily_job(db, get_job_queue())
+            last_day.append(today)
+
     run_forever(
         get_job_queue(),
         HANDLERS,
@@ -58,6 +71,7 @@ def _run() -> None:
         RunnerConfig.from_settings(settings),
         DirectTelemetry(sessions),
         paused_stages,
+        daily,
     )
 
 
@@ -108,6 +122,7 @@ def main() -> None:
     commands.add_parser(
         "backfill-index", help="enqueue index for meetings whose current transcript has no chunks"
     )
+    commands.add_parser("mark-overdue", help="store overdue statuses now (normally daily)")
     commands.add_parser(
         "backfill-follow-up", help="enqueue follow_up where the current version has none"
     )
@@ -135,6 +150,10 @@ def main() -> None:
         _run()
     elif args.command == "retranscribe":
         _retranscribe(args.conversation_id)
+    elif args.command == "mark-overdue":
+        with get_sessionmaker().begin() as db:
+            changed = mark_overdue(db)
+        print(f"{len(changed)} action point(s) changed status")
     elif args.command in (
         "backfill-diarize",
         "backfill-screen",
