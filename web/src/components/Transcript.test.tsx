@@ -50,3 +50,15 @@ describe("Transcript inline correction", () => {
     expect(screen.getByText("corrected")).toBeInTheDocument();
   });
 });
+
+describe("timeAgo", () => {
+  it("says how long ago, then the date", async () => {
+    const { timeAgo } = await import("../lib/format");
+    const now = new Date("2026-11-23T12:00:00Z");
+    expect(timeAgo("2026-11-23T11:59:40Z", now)).toBe("just now");
+    expect(timeAgo("2026-11-23T11:55:00Z", now)).toBe("5 min ago");
+    expect(timeAgo("2026-11-23T09:00:00Z", now)).toBe("3 h ago");
+    expect(timeAgo("2026-11-22T09:00:00Z", now)).toBe("1 day ago");
+    expect(timeAgo("2026-11-01T09:00:00Z", now)).toMatch(/^on /);
+  });
+});

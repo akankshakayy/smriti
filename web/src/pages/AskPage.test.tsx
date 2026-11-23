@@ -66,7 +66,7 @@ describe("AskPage", () => {
 
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST")!;
     expect(JSON.parse(String(post[1]!.body))).toEqual({
-      question: "When is the DMT launch?", conversation_id: null, exclude_sources: ["people"],
+      question: "When is the DMT launch?", conversation_id: null, exclude_sources: ["people"], exclude_conversation_ids: [],
     });
 
     const claim = (await screen.findByText(/The DMT launch moved to March\./, {}, { timeout: 6000 })).closest("li")!;
@@ -91,5 +91,34 @@ describe("AskPage", () => {
 
     expect(await screen.findByText(/no longer open/)).toBeInTheDocument();
     expect(screen.queryByText(/moved to March/)).not.toBeInTheDocument();
+  });
+
+  it("switches specific meetings off, shows when each was processed, and says so on the answer", async () => {
+    const meetings = [
+      { id: "c1", title: "Launch plan", processed_at: new Date(Date.now() - 5 * 60_000).toISOString() },
+      { id: "c2", title: "Office move", processed_at: null },
+    ];
+    let posted: Record<string, unknown> | undefined;
+    serve((url, init) => {
+      if (url.endsWith("/questions") && init?.method === "POST") {
+        posted = JSON.parse(String(init.body));
+        return { ...base, status: "unknown", finished_at: base.created_at, excluded_conversation_ids: ["c1"] };
+      }
+      if (url.endsWith("/questions")) return [];
+      if (url.endsWith("/conversations")) return meetings;
+      return {};
+    });
+    render(<MemoryRouter><AskPage /></MemoryRouter>);
+    await userEvent.click(screen.getByRole("button", { name: "Meetings: all" }));
+    const list = await screen.findByRole("list", { name: "Meetings to use" });
+    expect(within(list).getByText(/Processed 5 min ago/)).toBeInTheDocument();
+    expect(within(list).getAllByText(/Processed/)).toHaveLength(1); // nothing finished for the other
+    await userEvent.click(within(list).getByRole("checkbox", { name: "Launch plan" }));
+    expect(screen.getByRole("button", { name: "Meetings: 1 of 2" })).toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText("Your question"), "When is the launch?");
+    await userEvent.click(screen.getByRole("button", { name: /Ask/ }));
+    expect(posted).toMatchObject({ exclude_conversation_ids: ["c1"], exclude_sources: [] });
+    expect(await screen.findByText(/1 meeting was switched off for this question/)).toBeInTheDocument();
   });
 });

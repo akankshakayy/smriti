@@ -45,6 +45,8 @@ class AskIn(BaseModel):
     exclude_sources: list[Source] = Field(default_factory=list)
     # Only these workspaces' notes and pins (None: all of yours).
     workspace_ids: list[uuid.UUID] | None = None
+    # Meetings to leave out of searches and context (plan 14.5).
+    exclude_conversation_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
 
 
 class CitationOut(BaseModel):
@@ -78,6 +80,7 @@ class QuestionOut(BaseModel):
     # Every block the answer was built from: ref, layer, source, kind, id, tokens, label.
     sources: list[dict[str, Any]]
     excluded_sources: list[str]
+    excluded_conversation_ids: list[str] = []
     # Claims not shown because they cited nothing or their sources did not support them.
     dropped_count: int
     error: str | None
@@ -104,6 +107,7 @@ def _out(db: DbSession, user: CurrentUser, row: Question) -> QuestionOut:
         claims=[ClaimOut.model_validate(c) for c in v.claims],
         sources=v.sources,
         excluded_sources=list(row.switches.get("exclude", [])),
+        excluded_conversation_ids=list(row.switches.get("exclude_ids", [])),
         dropped_count=0 if v.withheld else len(row.dropped or []),
         error=v.error,
     )
@@ -140,6 +144,11 @@ def ask_question(
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"cannot switch off: {', '.join(bad)}"
         )
+    if body.conversation_id is not None and body.conversation_id in body.exclude_conversation_ids:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="the meeting asked about is also switched off",
+        )
     try:
         row = ask(
             db,
@@ -149,6 +158,7 @@ def ask_question(
             conversation_id=body.conversation_id,
             exclude=body.exclude_sources,
             workspaces=body.workspace_ids,
+            exclude_conversations=body.exclude_conversation_ids,
         )
     except QuestionNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="conversation not found") from exc
@@ -161,6 +171,7 @@ def ask_question(
         details={
             "conversation_id": str(body.conversation_id) if body.conversation_id else None,
             "excluded_sources": row.switches["exclude"],
+            "excluded_conversations": row.switches["exclude_ids"],
         },
         request=request,
     )

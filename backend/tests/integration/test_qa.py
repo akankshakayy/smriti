@@ -293,6 +293,21 @@ def test_switched_off_sources_never_reach_the_prompt(
     assert "launch moves to March" in answer
 
 
+def test_a_switched_off_meeting_gives_no_passages(
+    world: dict, sessions: sessionmaker[Session]
+) -> None:
+    # Plan 14.5: the only meeting that answers is switched off, so nothing citable
+    # is left and the answer is unknown without asking the model.
+    llm = PromptAwareClient(plan_dmt, answer_launch, support_all)
+    result = make_agent(sessions, llm).answer(
+        world["alice"].id,
+        "When is the DMT launch?",
+        switches=Switches(exclude_ids=frozenset({str(world["launch"])})),
+    )
+    assert result.status == QuestionStatus.UNKNOWN
+    assert result.searches and "answer" not in [kind for kind, _ in llm.calls]
+
+
 def test_a_question_about_one_meeting_gets_its_transcript_and_searches_only_it(
     world: dict, sessions: sessionmaker[Session]
 ) -> None:
@@ -396,6 +411,31 @@ def test_asking_about_a_meeting_you_cannot_open_is_404_and_bad_switches_422(
         headers=alice.headers,
     )
     assert response.status_code == 422
+
+
+def test_meetings_can_be_switched_off_for_a_question(
+    client: TestClient, world: dict, sessions: sessionmaker[Session]
+) -> None:
+    alice, launch = world["alice"], str(world["launch"])
+    asked = ask(
+        client, alice, question="When is the DMT launch?", exclude_conversation_ids=[launch]
+    )
+    assert asked["excluded_conversation_ids"] == [launch]
+    llm = PromptAwareClient(plan_dmt, answer_launch, support_all)
+    run_question(uuid.UUID(asked["id"]), sessions, make_agent(sessions, llm))
+    assert (
+        client.get(f"/questions/{asked['id']}", headers=alice.headers).json()["status"] == "unknown"
+    )
+    both = client.post(
+        "/questions",
+        json={
+            "question": "What was cut?",
+            "conversation_id": launch,
+            "exclude_conversation_ids": [launch],
+        },
+        headers=alice.headers,
+    )
+    assert both.status_code == 422
 
 
 def test_an_answer_is_withheld_once_a_cited_meeting_is_no_longer_shared(

@@ -40,6 +40,7 @@ def switches_of(stored: dict[str, Any]) -> Switches:
     return Switches(
         exclude=frozenset(Source(s) for s in stored.get("exclude", [])),
         workspaces=frozenset(uuid.UUID(w) for w in workspaces) if workspaces is not None else None,
+        exclude_ids=frozenset(stored.get("exclude_ids", [])),
     )
 
 
@@ -60,6 +61,7 @@ def ask(
     conversation_id: uuid.UUID | None = None,
     exclude: list[Source] | None = None,
     workspaces: list[uuid.UUID] | None = None,
+    exclude_conversations: list[uuid.UUID] | None = None,
 ) -> Question:
     """Store the question and queue its answer, atomically (the caller commits).
     Raises QuestionNotFound if `conversation_id` is not a meeting the user can open."""
@@ -73,6 +75,8 @@ def ask(
         switches={
             "exclude": sorted({s.value for s in exclude or []}),
             "workspaces": [str(w) for w in workspaces] if workspaces is not None else None,
+            # Meetings switched off: their passages, pins and transcript stay out.
+            "exclude_ids": sorted({str(c) for c in exclude_conversations or []}),
         },
         status=QuestionStatus.PENDING,
     )

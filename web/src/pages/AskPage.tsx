@@ -3,7 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import * as api from "../api/endpoints";
-import type { AnswerSource, Citation, Question, SwitchableSource } from "../api/types";
+import type { AnswerSource, Citation, Conversation, Question, SwitchableSource } from "../api/types";
+import { Freshness } from "../components/Freshness";
 import { SourcesButton } from "../components/SourcesButton";
 import { ErrorAlert, Loading } from "../components/ui";
 import { formatDateTime, formatTimestamp } from "../lib/format";
@@ -36,6 +37,8 @@ export function AskPage() {
   const openId = params.get("q");
   const [text, setText] = useState("");
   const [off, setOff] = useState<Set<SwitchableSource>>(new Set());
+  // Meetings switched off for the next question (plan 14.5).
+  const [offMeetings, setOffMeetings] = useState<Set<string>>(new Set());
   const [question, setQuestion] = useState<Question>();
   const [error, setError] = useState<Error>();
   const [sending, setSending] = useState(false);
@@ -66,7 +69,10 @@ export function AskPage() {
     setSending(true);
     setError(undefined);
     try {
-      const asked = await api.askQuestion({ question: q, conversation_id: scope, exclude_sources: [...off] });
+      const asked = await api.askQuestion({
+        question: q, conversation_id: scope, exclude_sources: [...off],
+        exclude_conversation_ids: scope ? [] : [...offMeetings],
+      });
       setQuestion(asked);
       setParams(scope ? { conversation: scope, q: asked.id } : { q: asked.id }, { replace: true });
       void recent.reload();
@@ -132,6 +138,7 @@ export function AskPage() {
               </button>
             ))}
           </div>
+          {!scope && <MeetingSwitches off={offMeetings} setOff={setOffMeetings} />}
           <div className="spacer" />
           <button className="btn btn-primary" type="submit" disabled={sending || text.trim().length < 3 || working(question)}>
             <Send size={17} /> Ask
@@ -250,6 +257,12 @@ function AnswerCard({ question: q }: { question: Question }) {
       )}
 
       {!working(q) && !q.withheld && q.sources.length > 0 && <Sources sources={q.sources} excluded={q.excluded_sources} />}
+      {!working(q) && !q.withheld && (q.excluded_conversation_ids?.length ?? 0) > 0 && (
+        <p className="faint" style={{ fontSize: 13, marginTop: 8 }}>
+          {q.excluded_conversation_ids!.length} meeting{q.excluded_conversation_ids!.length === 1 ? " was" : "s were"} switched
+          off for this question.
+        </p>
+      )}
     </section>
   );
 }
@@ -293,5 +306,46 @@ function Sources({ sources, excluded }: { sources: AnswerSource[]; excluded: str
       </ul>
       {excluded.length > 0 && <p className="faint">Switched off for this question: {excluded.join(", ")}.</p>}
     </details>
+  );
+}
+
+/** Which meetings a question may use (plan 14.5): all by default; each can be
+ *  switched off, with when it was last processed. */
+function MeetingSwitches({ off, setOff }: { off: Set<string>; setOff: (next: Set<string>) => void }) {
+  const [open, setOpen] = useState(false);
+  // Loaded when first opened, not with the page.
+  const [list, setList] = useState<Conversation[]>();
+  const [error, setError] = useState<string>();
+  useEffect(() => {
+    if (open && !list) api.listConversations().then(setList, (err: Error) => setError(err.message));
+  }, [open, list]);
+  const used = (list ?? []).filter((c) => !off.has(c.id)).length;
+  const flip = (id: string) => {
+    const next = new Set(off);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setOff(next);
+  };
+  return (
+    <div className="meeting-switches">
+      <button type="button" className="btn btn-sm btn-ghost" aria-expanded={open} onClick={() => setOpen(!open)}>
+        Meetings: {off.size === 0 || !list ? "all" : `${used} of ${list.length}`}
+      </button>
+      {open && (
+        <ul className="meeting-switch-list clay-sunken" aria-label="Meetings to use">
+          {error && <li className="faint">Couldn't load your meetings: {error}</li>}
+          {!list && !error && <li className="faint">Loading…</li>}
+          {list?.map((c) => (
+            <li key={c.id}>
+              <label>
+                <input type="checkbox" checked={!off.has(c.id)} onChange={() => flip(c.id)} />
+                <span className="meeting-switch-title">{c.title}</span>
+              </label>
+              <Freshness at={c.processed_at} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

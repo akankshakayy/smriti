@@ -118,10 +118,16 @@ def test_states_attempts_and_errors(
     assert (stages["transcribe"]["state"], stages["transcribe"]["attempts"]) == ("succeeded", 1)
     assert stages["diarize"]["state"] == "running"
     assert stages["summarize"] == {
-        "stage": "summarize", "state": "not_started", "job_id": None, "attempts": 0,
-        "max_attempts": None, "error": None, "next_attempt_at": None,
-        "started_at": None, "finished_at": None,
-    }  # fmt: skip
+        "stage": "summarize",
+        "state": "not_started",
+        "job_id": None,
+        "attempts": 0,
+        "max_attempts": None,
+        "error": None,
+        "next_attempt_at": None,
+        "started_at": None,
+        "finished_at": None,
+    }
 
     queue.mark_succeeded(CLAIMS[uuid.UUID(by_stage(body)["diarize"]["job_id"])])
     run(queue, "summarize", cid, "retrying")
@@ -222,8 +228,10 @@ def test_retry_queues_the_failed_stage_once(
         (JobStatus.PENDING, {"conversation_id": str(cid)}),
     ]
     assert entry.details == {
-        "conversation_id": str(cid), "stage": "diarize", "retry_of": str(failed),
-    }  # fmt: skip
+        "conversation_id": str(cid),
+        "stage": "diarize",
+        "retry_of": str(failed),
+    }
 
     # A second click finds nothing failed any more.
     again = client.post(f"/conversations/{cid}/stages/diarize/retry", headers=alice.headers)
@@ -264,9 +272,13 @@ def test_concurrent_retries_queue_one_job(
 
 @pytest.mark.parametrize(
     ("setup", "stage", "code"),
-    [("succeeded", "transcribe", 409), ("running", "transcribe", 409), (None, "transcribe", 409),
-     ("failed", "translate", 404)],
-)  # fmt: skip
+    [
+        ("succeeded", "transcribe", 409),
+        ("running", "transcribe", 409),
+        (None, "transcribe", 409),
+        ("failed", "translate", 404),
+    ],
+)
 def test_retry_only_failed_known_stages(
     client: TestClient,
     make_actor: MakeActor,
@@ -296,9 +308,10 @@ def test_retry_needs_edit_access(
     cid = create(client, alice, completed=True, sessions=sessions)
     run(queue, "transcribe", cid, "failed")
     shared = client.post(
-        f"/conversations/{cid}/shares", json={"user_id": str(bob.id), "level": "viewer"},
+        f"/conversations/{cid}/shares",
+        json={"user_id": str(bob.id), "level": "viewer"},
         headers=alice.headers,
-    )  # fmt: skip
+    )
     assert shared.status_code == 200, shared.text
 
     # A viewer sees the failure but may not retry; a stranger learns nothing.
@@ -364,3 +377,29 @@ def test_conversations_carry_their_pipeline_state(
     }
     one = client.get(f"/conversations/{broken}", headers=alice.headers).json()
     assert one["pipeline_state"] == "failed"
+
+
+def test_conversations_say_when_they_were_last_processed(
+    client: TestClient,
+    make_actor: MakeActor,
+    sessions: sessionmaker[Session],
+    queue: PostgresJobQueue,
+) -> None:
+    # Plan 14.5: the freshness badge ("processed 5 min ago").
+    alice = make_actor("alice")
+    fresh = create(client, alice, completed=True, sessions=sessions)
+    broken = create(client, alice, completed=True, sessions=sessions)
+    run(queue, "transcribe", fresh, "succeeded")
+    last = run(queue, "diarize", fresh, "succeeded")
+    run(queue, "transcribe", broken, "failed")
+
+    listed = {
+        uuid.UUID(c["id"]): c["processed_at"]
+        for c in client.get("/conversations", headers=alice.headers).json()
+    }
+    with sessions() as db:
+        finished = db.get(Job, last).finished_at
+    assert listed[broken] is None  # nothing finished successfully
+    assert datetime.fromisoformat(listed[fresh]) == finished
+    one = client.get(f"/conversations/{fresh}", headers=alice.headers).json()
+    assert datetime.fromisoformat(one["processed_at"]) == finished
