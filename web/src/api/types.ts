@@ -234,3 +234,70 @@ export interface ReceivedChunks {
   next_index: number;
   finalized: boolean;
 }
+
+export type ActionStatus = "open" | "in_progress" | "blocked" | "overdue" | "done" | "dropped";
+export type AssigneeStatus = "pending" | "in_progress" | "blocked" | "done";
+
+export interface ActionAssignee {
+  id: string;
+  display_name: string;
+  user_id: string | null;
+  person_id: string | null;
+  speaker_label: string | null;
+  /** Named in the cited lines, or the speaker's name was confirmed. */
+  confirmed: boolean;
+  status: AssigneeStatus;
+  evidence_segment_ids: string[];
+}
+
+export interface ActionDeadline {
+  id: string;
+  due_date: string | null;
+  stated_as: string | null;
+  quote: string | null;
+  source: "stated" | "smriti_set" | "manual";
+  reason: string | null;
+  evidence_segment_ids: string[];
+  acceptance: "binding" | "pending" | "accepted" | "changed";
+  active: boolean;
+  set_by: string | null;
+  set_by_name: string | null;
+  accepted_by: string | null;
+  accepted_by_name: string | null;
+  accepted_at: string | null;
+  created_at: string;
+}
+
+export interface StatusProposal {
+  id: string;
+  assignee_id: string | null;
+  conversation_id: string;
+  conversation_title: string | null;
+  proposed_status: AssigneeStatus;
+  quote: string;
+  segment_ids: string[];
+  state: "pending" | "confirmed" | "rejected";
+  decided_by: string | null;
+  decided_at: string | null;
+  created_at: string;
+}
+
+export interface ActionPoint {
+  id: string;
+  title: string;
+  description: string | null;
+  workspace_id: string | null;
+  origin_conversation_id: string;
+  origin_conversation_title: string | null;
+  evidence_segment_ids: string[];
+  status: ActionStatus;
+  assignees: ActionAssignee[];
+  deadline: ActionDeadline | null;
+  deadline_history: ActionDeadline[];
+  blocked_by: string[];
+  blocks: string[];
+  mentions: { conversation_id: string; kind: string; segment_ids: string[] }[];
+  proposals: StatusProposal[];
+  closed_at: string | null;
+  created_at: string;
+}

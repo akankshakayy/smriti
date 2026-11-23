@@ -29,6 +29,7 @@ from smriti_backend.api.deps import DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
+from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import Conversation
 from smriti_backend.guardrails.output import scrub_optional, scrub_text
 
@@ -62,6 +63,9 @@ class DeadlineOut(BaseModel):
     accepted_by: uuid.UUID | None
     accepted_at: datetime | None
     created_at: datetime
+    # For the label: "changed by …", "accepted by …".
+    set_by_name: str | None = None
+    accepted_by_name: str | None = None
 
 
 class MentionOut(BaseModel):
@@ -75,6 +79,8 @@ class ProposalOut(BaseModel):
     assignee_id: uuid.UUID | None
     conversation_id: uuid.UUID
     proposed_status: AssigneeStatus
+    # The meeting the evidence is from.
+    conversation_title: str | None = None
     quote: str
     segment_ids: list[str]
     # pending | confirmed | rejected
@@ -90,6 +96,7 @@ class ActionPointOut(BaseModel):
     description: str | None
     workspace_id: uuid.UUID | None
     origin_conversation_id: uuid.UUID
+    origin_conversation_title: str | None = None
     evidence_segment_ids: list[str]
     status: ActionStatus
     assignees: list[AssigneeOut]
@@ -107,20 +114,46 @@ class ActionPointOut(BaseModel):
     created_at: datetime
 
 
-def _deadline(d: object) -> DeadlineOut:
+def _deadline(d: object, names: dict[uuid.UUID, str]) -> DeadlineOut:
     out = DeadlineOut.model_validate(d, from_attributes=True)
     out.quote = scrub_optional(out.quote)
+    out.set_by_name = names.get(out.set_by) if out.set_by else None
+    out.accepted_by_name = names.get(out.accepted_by) if out.accepted_by else None
     return out
 
 
-def _proposal(p: StatusProposal) -> ProposalOut:
+def _proposal(p: StatusProposal, titles: dict[uuid.UUID, str]) -> ProposalOut:
     out = ProposalOut.model_validate(p, from_attributes=True)
     out.quote = scrub_text(out.quote)[0]  # no PII leaves the app (6.4)
+    out.conversation_title = titles.get(p.conversation_id)
     return out
+
+
+def _labels(x: Loaded) -> tuple[dict[uuid.UUID, str], dict[uuid.UUID, str]]:
+    """User names and meeting titles the output shows (one query each)."""
+    from sqlalchemy.orm import object_session
+
+    db = object_session(x.point)
+    user_ids = {u for d in x.deadlines for u in (d.set_by, d.accepted_by) if u}
+    meeting_ids = {x.point.origin_conversation_id, *(p.conversation_id for p in x.proposals)}
+    names: dict[uuid.UUID, str] = {}
+    titles: dict[uuid.UUID, str] = {}
+    if db is not None and user_ids:
+        names = {
+            u.id: u.display_name or u.username
+            for u in db.scalars(select(User).where(User.id.in_(user_ids)))
+        }
+    if db is not None:
+        titles = {
+            c.id: c.title
+            for c in db.scalars(select(Conversation).where(Conversation.id.in_(meeting_ids)))
+        }
+    return names, titles
 
 
 def to_out(x: Loaded) -> ActionPointOut:
     p = x.point
+    names, titles = _labels(x)
     return ActionPointOut(
         id=p.id,
         # Generated text leaves the app without PII (plan 6.4).
@@ -128,15 +161,16 @@ def to_out(x: Loaded) -> ActionPointOut:
         description=scrub_optional(p.description),
         workspace_id=p.workspace_id,
         origin_conversation_id=p.origin_conversation_id,
+        origin_conversation_title=titles.get(p.origin_conversation_id),
         evidence_segment_ids=p.evidence_segment_ids,
         status=x.status,
         assignees=[AssigneeOut.model_validate(a, from_attributes=True) for a in x.assignees],
-        deadline=_deadline(x.deadline) if x.deadline else None,
-        deadline_history=[_deadline(d) for d in x.deadlines],
+        deadline=_deadline(x.deadline, names) if x.deadline else None,
+        deadline_history=[_deadline(d, names) for d in x.deadlines],
         blocked_by=x.blocked_by,
         blocks=x.blocks,
         mentions=[MentionOut.model_validate(m, from_attributes=True) for m in x.mentions],
-        proposals=[_proposal(pr) for pr in x.proposals],
+        proposals=[_proposal(pr, titles) for pr in x.proposals],
         snapshot_id=p.snapshot_id,
         closed_by=p.closed_by,
         closed_at=p.closed_at,
@@ -154,10 +188,23 @@ def visible(db: DbSession, user: CurrentUser, point_id: uuid.UUID) -> ActionPoin
     return row
 
 
-def _audit(db: DbSession, user: CurrentUser, request: Request, action: AuditAction,
-           point_id: object, **details: object) -> None:  # fmt: skip
-    record(db, actor_id=user.id, action=action, resource_type="action_point",
-           resource_id=point_id, details=details or None, request=request)  # fmt: skip
+def _audit(
+    db: DbSession,
+    user: CurrentUser,
+    request: Request,
+    action: AuditAction,
+    point_id: object,
+    **details: object,
+) -> None:
+    record(
+        db,
+        actor_id=user.id,
+        action=action,
+        resource_type="action_point",
+        resource_id=point_id,
+        details=details or None,
+        request=request,
+    )
 
 
 @router.get("", response_model=list[ActionPointOut])
@@ -184,8 +231,16 @@ def list_action_points(
     outs = [to_out(load(db, p)) for p in db.scalars(stmt.limit(500))]
     if action_status is not None:
         outs = [o for o in outs if o.status == action_status]  # derived, e.g. overdue
-    _audit(db, user, request, AuditAction.READ, None, list=True, count=len(outs),
-           conversation_id=str(conversation_id) if conversation_id else None)  # fmt: skip
+    _audit(
+        db,
+        user,
+        request,
+        AuditAction.READ,
+        None,
+        list=True,
+        count=len(outs),
+        conversation_id=str(conversation_id) if conversation_id else None,
+    )
     db.commit()
     return outs
 
@@ -235,8 +290,15 @@ def set_assignee_status(
     before = assignee.status
     assignee.status = body.status
     refresh_status(db, point)
-    _audit(db, user, request, AuditAction.EDIT, point.id, assignee_id=str(assignee.id),
-           status={"from": before.value, "to": body.status.value})  # fmt: skip
+    _audit(
+        db,
+        user,
+        request,
+        AuditAction.EDIT,
+        point.id,
+        assignee_id=str(assignee.id),
+        status={"from": before.value, "to": body.status.value},
+    )
     db.commit()
     return to_out(load(db, point))
 
@@ -292,8 +354,16 @@ def accept_deadline(
     except deadline_rules.DeadlineError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     refresh_status(db, point)
-    _audit(db, user, request, AuditAction.EDIT, point.id, deadline_id=str(row.id),
-           deadline="accepted", due_date=str(row.due_date))  # fmt: skip
+    _audit(
+        db,
+        user,
+        request,
+        AuditAction.EDIT,
+        point.id,
+        deadline_id=str(row.id),
+        deadline="accepted",
+        due_date=str(row.due_date),
+    )
     db.commit()
     return to_out(load(db, point))
 
@@ -316,12 +386,16 @@ def change_deadline(
     row = deadline_rules.change(db, point, user, body.due_date, body.reason)
     refresh_status(db, point)
     _audit(
-        db, user, request, AuditAction.EDIT, point.id,
+        db,
+        user,
+        request,
+        AuditAction.EDIT,
+        point.id,
         deadline="changed",
         due_date={"from": str(before.due_date) if before else None, "to": str(row.due_date)},
         source={"from": before.source.value if before else None, "to": row.source.value},
         reason=body.reason,
-    )  # fmt: skip
+    )
     db.commit()
     return to_out(load(db, point))
 
@@ -373,8 +447,16 @@ def decide_proposal(
         follow_ups.decide(db, proposal, user, body.decision == "confirm")
     except follow_ups.DecisionError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-    _audit(db, user, request, AuditAction.EDIT, point.id, proposal_id=str(proposal.id),
-           proposal=body.decision, proposed_status=proposal.proposed_status.value,
-           from_meeting=str(proposal.conversation_id))  # fmt: skip
+    _audit(
+        db,
+        user,
+        request,
+        AuditAction.EDIT,
+        point.id,
+        proposal_id=str(proposal.id),
+        proposal=body.decision,
+        proposed_status=proposal.proposed_status.value,
+        from_meeting=str(proposal.conversation_id),
+    )
     db.commit()
     return to_out(load(db, point))

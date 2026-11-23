@@ -1,5 +1,8 @@
 import { rawRequest, request, tokens, upload } from "./client";
 import type {
+  ActionPoint,
+  ActionStatus,
+  AssigneeStatus,
   AccessLevel,
   CompleteResult,
   Conversation,
@@ -87,6 +90,31 @@ export const finalizeChunks = (id: string, source: TrackSource, chunkCount: numb
     method: "POST",
     json: { chunk_count: chunkCount, content_type: contentType.split(";")[0] },
   });
+
+/** Action points you can see: by meeting, only yours, or by (derived) status. */
+export const listActionPoints = (filter: { conversation_id?: string; mine?: boolean; action_status?: ActionStatus }) =>
+  request<ActionPoint[]>("/action-points", {
+    query: {
+      conversation_id: filter.conversation_id,
+      mine: filter.mine ? "true" : undefined,
+      action_status: filter.action_status,
+    },
+  });
+
+export const setAssigneeStatus = (pointId: string, assigneeId: string, status: AssigneeStatus) =>
+  request<ActionPoint>(`/action-points/${pointId}/assignees/${assigneeId}`, { method: "PATCH", json: { status } });
+
+export const acceptDeadline = (pointId: string) =>
+  request<ActionPoint>(`/action-points/${pointId}/deadline/accept`, { method: "POST" });
+
+export const changeDeadline = (pointId: string, dueDate: string, reason?: string) =>
+  request<ActionPoint>(`/action-points/${pointId}/deadline`, {
+    method: "PUT",
+    json: { due_date: dueDate, reason: reason || null },
+  });
+
+export const decideProposal = (proposalId: string, decision: "confirm" | "reject") =>
+  request<ActionPoint>(`/action-points/proposals/${proposalId}/decision`, { method: "POST", json: { decision } });
 
 export const listTracks = (id: string) => request<Track[]>(`/conversations/${id}/tracks`);
 

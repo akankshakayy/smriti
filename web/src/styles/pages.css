@@ -886,3 +886,74 @@ mark {
   display: grid;
   gap: 6px;
 }
+
+/* ---------- Action board ---------- */
+
+.action-card {
+  padding: 18px 20px;
+}
+
+.action-card.is-overdue {
+  box-shadow: var(--clay), 0 0 0 2px var(--coral-soft);
+}
+
+.action-title {
+  margin: 0 0 4px;
+  font-size: 17px;
+  font-weight: 850;
+  overflow-wrap: anywhere;
+}
+
+.action-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.assignees {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.assignees li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.deadline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  font-weight: 700;
+}
+
+.deadline.overdue {
+  color: var(--coral);
+}
+
+.proposals {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.proposal {
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+}
+
+.select-sm,
+.input-sm {
+  min-height: 32px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
