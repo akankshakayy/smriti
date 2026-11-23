@@ -27,6 +27,16 @@ from smriti_backend.jobs.states import JobStatus
 MAX_ERROR_LENGTH = 4000
 
 
+def clip_error(error: str, limit: int = MAX_ERROR_LENGTH) -> str:
+    """At most `limit` characters, keeping the start and, above all, the end: a
+    traceback's last line names the exception, which is what explains a failure."""
+    if len(error) <= limit:
+        return error
+    marker = "\n[... traceback shortened ...]\n"
+    head = limit // 4
+    return error[:head] + marker + error[-(limit - head - len(marker)) :]
+
+
 def conversation_of(payload: dict[str, Any]) -> uuid.UUID | None:
     """The conversation a job's payload names, if any."""
     value = payload.get("conversation_id")
@@ -202,7 +212,7 @@ class PostgresJobQueue:
             row = self._held(session, job)
             if row is None:
                 return None
-            row.last_error = error[:MAX_ERROR_LENGTH]
+            row.last_error = clip_error(error)
             row.lease_token = row.lease_expires_at = None
             if retryable and row.attempts < row.max_attempts:
                 row.transition(JobStatus.PENDING)
