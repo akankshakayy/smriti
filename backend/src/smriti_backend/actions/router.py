@@ -9,7 +9,10 @@ from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from smriti_backend.access.models import AccessLevel
+from smriti_backend.access.query import accessible_conversation_ids
 from smriti_backend.actions import deadlines as deadline_rules
+from smriti_backend.actions import follow_up as follow_ups
 from smriti_backend.actions.access import restrict_action_points, restrict_editable
 from smriti_backend.actions.models import (
     Acceptance,
@@ -18,12 +21,14 @@ from smriti_backend.actions.models import (
     ActionStatus,
     AssigneeStatus,
     DeadlineSource,
+    StatusProposal,
 )
 from smriti_backend.actions.service import Loaded, load, refresh_status
 from smriti_backend.api.deps import DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
+from smriti_backend.conversations.models import Conversation
 from smriti_backend.guardrails.output import scrub_optional, scrub_text
 
 router = APIRouter(prefix="/action-points", tags=["action points"])
@@ -64,6 +69,20 @@ class MentionOut(BaseModel):
     segment_ids: list[str]
 
 
+class ProposalOut(BaseModel):
+    id: uuid.UUID
+    assignee_id: uuid.UUID | None
+    conversation_id: uuid.UUID
+    proposed_status: AssigneeStatus
+    quote: str
+    segment_ids: list[str]
+    # pending | confirmed | rejected
+    state: str
+    decided_by: uuid.UUID | None
+    decided_at: datetime | None
+    created_at: datetime
+
+
 class ActionPointOut(BaseModel):
     id: uuid.UUID
     title: str
@@ -78,6 +97,8 @@ class ActionPointOut(BaseModel):
     blocked_by: list[uuid.UUID]
     blocks: list[uuid.UUID]
     mentions: list[MentionOut]
+    # Status changes proposed from later meetings; a person confirms or rejects each.
+    proposals: list[ProposalOut] = []
     snapshot_id: uuid.UUID | None
     closed_by: uuid.UUID | None
     closed_at: datetime | None
@@ -88,6 +109,12 @@ class ActionPointOut(BaseModel):
 def _deadline(d: object) -> DeadlineOut:
     out = DeadlineOut.model_validate(d, from_attributes=True)
     out.quote = scrub_optional(out.quote)
+    return out
+
+
+def _proposal(p: StatusProposal) -> ProposalOut:
+    out = ProposalOut.model_validate(p, from_attributes=True)
+    out.quote = scrub_text(out.quote)[0]  # no PII leaves the app (6.4)
     return out
 
 
@@ -108,6 +135,7 @@ def to_out(x: Loaded) -> ActionPointOut:
         blocked_by=x.blocked_by,
         blocks=x.blocks,
         mentions=[MentionOut.model_validate(m, from_attributes=True) for m in x.mentions],
+        proposals=[_proposal(pr) for pr in x.proposals],
         snapshot_id=p.snapshot_id,
         closed_by=p.closed_by,
         closed_at=p.closed_at,
@@ -292,5 +320,59 @@ def change_deadline(
         source={"from": before.source.value if before else None, "to": row.source.value},
         reason=body.reason,
     )  # fmt: skip
+    db.commit()
+    return to_out(load(db, point))
+
+
+class ProposalDecisionIn(BaseModel):
+    decision: Literal["confirm", "reject"]
+
+
+def _may_decide(
+    db: DbSession, user: CurrentUser, point: ActionPoint, proposal: StatusProposal
+) -> bool:
+    """The assignee it is about (or, if about the whole action point, any confirmed
+    assignee), or an editor of the meeting it came from or of the origin meeting."""
+    if proposal.assignee_id is not None:
+        assignee = db.get(ActionPointAssignee, proposal.assignee_id)
+        if assignee is not None and assignee.user_id == user.id:
+            return True
+    elif _assignee_of(db, point, user):
+        return True
+    editable = accessible_conversation_ids(user, AccessLevel.EDITOR)
+    return (
+        db.scalars(
+            select(Conversation.id).where(
+                Conversation.id.in_([proposal.conversation_id, point.origin_conversation_id]),
+                Conversation.id.in_(editable),
+            )
+        ).first()
+        is not None
+    )
+
+
+@router.post("/proposals/{proposal_id}/decision", response_model=ActionPointOut)
+def decide_proposal(
+    proposal_id: uuid.UUID,
+    body: ProposalDecisionIn,
+    user: CurrentUser,
+    db: DbSession,
+    request: Request,
+) -> ActionPointOut:
+    """Confirm (the status changes now) or reject a status proposed from a later
+    meeting. Nothing changes status without this."""
+    proposal = db.get(StatusProposal, proposal_id)
+    if proposal is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="proposal not found")
+    point = visible(db, user, proposal.action_point_id)
+    if not _may_decide(db, user, point, proposal):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="only the assignee or an editor")
+    try:
+        follow_ups.decide(db, proposal, user, body.decision == "confirm")
+    except follow_ups.DecisionError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    _audit(db, user, request, AuditAction.EDIT, point.id, proposal_id=str(proposal.id),
+           proposal=body.decision, proposed_status=proposal.proposed_status.value,
+           from_meeting=str(proposal.conversation_id))  # fmt: skip
     db.commit()
     return to_out(load(db, point))

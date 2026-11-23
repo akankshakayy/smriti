@@ -24,6 +24,7 @@ def run_extraction(
     sessions: sessionmaker[Session],
     gateway: LLMGateway,
     settings: Settings,
+    queue: JobQueue | None = None,
 ) -> int | None:
     # Assignees only when named or the speaker is confirmed; else the owner is asked (10.4).
     return extract_actions(
@@ -33,6 +34,7 @@ def run_extraction(
         settings,
         assign_fn=assign_confirmed,
         after_store=_after_store,
+        queue=queue,
     )
 
 
@@ -62,4 +64,27 @@ def enqueue_missing(sessions: sessionmaker[Session], queue: JobQueue) -> list[uu
         )
         for conversation_id in ids:
             queue.enqueue(STAGE, {"conversation_id": str(conversation_id)}, session=session)
+    return ids
+
+
+def enqueue_missing_follow_ups(sessions: sessionmaker[Session], queue: JobQueue) -> list[uuid.UUID]:
+    """Queue `follow_up` for meetings whose current version has none yet."""
+    from smriti_backend.actions.models import ActionFollowUp
+
+    done = exists().where(ActionFollowUp.transcript_id == Transcript.id)
+    queued = exists().where(
+        Job.stage == "follow_up",
+        Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
+        Job.payload["conversation_id"].astext == func.cast(Transcript.conversation_id, String),
+    )
+    with sessions.begin() as session:
+        ids = list(
+            session.scalars(
+                select(Transcript.conversation_id)
+                .where(Transcript.id.in_(current_transcript_ids()), ~done, ~queued)
+                .distinct()
+            )
+        )
+        for conversation_id in ids:
+            queue.enqueue("follow_up", {"conversation_id": str(conversation_id)}, session=session)
     return ids

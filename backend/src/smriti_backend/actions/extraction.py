@@ -54,6 +54,7 @@ from smriti_backend.context.relevance import mentions, normalize
 from smriti_backend.context.transcript import TranscriptLine, load_transcript
 from smriti_backend.conversations.models import Conversation
 from smriti_backend.guardrails.output import OutputSchemaError, check_schema, scrub_text
+from smriti_backend.jobs import JobQueue
 from smriti_backend.llm import ContextItem, LLMGateway, get_prompt
 from smriti_backend.qa.claims import QAOutputError, parse_object, parse_verdicts
 from smriti_backend.settings import Settings
@@ -385,6 +386,7 @@ def extract_actions(
     *,
     assign_fn: AssignFn = assign,
     after_store: Callable[[Session, Conversation, list[ActionPoint], Log], None] | None = None,
+    queue: JobQueue | None = None,
 ) -> int | None:
     """Extract and store the meeting's action points. Returns how many were stored,
     or None if this transcript version was already processed."""
@@ -507,6 +509,9 @@ def extract_actions(
                 "dropped": len(log.dropped),
             },
         )
+        if queue is not None:
+            # Next: follow-up of open action points from earlier meetings (10.6).
+            queue.enqueue("follow_up", {"conversation_id": str(conversation_id)}, session=db)
     logger.info("conversation %s: %d action point(s), %d dropped", conversation_id,
                 len(stored), len(log.dropped))  # fmt: skip
     return len(stored)

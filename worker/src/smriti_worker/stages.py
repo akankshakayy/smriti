@@ -10,6 +10,7 @@ from collections.abc import Callable
 from typing import Any
 
 from smriti_backend.actions.extraction import ActionsInputError
+from smriti_backend.actions.follow_up import follow_up as run_follow_up
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.llm import LLMConfigError, PromptError, get_gateway
@@ -155,8 +156,28 @@ def screen(payload: dict[str, Any]) -> None:
 def extract_actions(payload: dict[str, Any]) -> None:
     """Action points with assignees, stated deadlines and dependencies, verified."""
     try:
-        run_extraction(_conversation_id(payload), get_sessionmaker(), get_gateway(), get_settings())
+        run_extraction(
+            _conversation_id(payload),
+            get_sessionmaker(),
+            get_gateway(),
+            get_settings(),
+            get_job_queue(),
+        )
     except (ActionsInputError, LLMConfigError, PromptError) as exc:
+        raise PermanentError(str(exc)) from exc
+
+
+def follow_up(payload: dict[str, Any]) -> None:
+    """Proposed status updates for open action points from earlier meetings."""
+    try:
+        run_follow_up(
+            _conversation_id(payload),
+            get_sessionmaker(),
+            get_gateway(),
+            get_settings(),
+            get_embedding_gateway(),
+        )
+    except (LLMConfigError, PromptError) as exc:
         raise PermanentError(str(exc)) from exc
 
 
@@ -168,5 +189,6 @@ HANDLERS: dict[str, Handler] = {
     "summarize": summarize,
     "index": index,
     "extract_actions": extract_actions,
+    "follow_up": follow_up,
     "answer_question": answer_question,
 }

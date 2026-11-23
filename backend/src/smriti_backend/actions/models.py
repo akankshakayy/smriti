@@ -236,3 +236,71 @@ class ActionExtraction(Base):
     dropped: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
     created_count: Mapped[int]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ProposalState(StrEnum):
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    REJECTED = "rejected"
+
+
+class StatusProposal(Base):
+    """A status change for an action point, proposed from what a later meeting said
+    (plan 10.6). The AI is the maker; a person (the assignee or an editor of the
+    meeting) is the checker: nothing changes status until they confirm."""
+
+    __tablename__ = "action_point_status_proposals"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    action_point_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("action_points.id", ondelete="CASCADE"), index=True
+    )
+    # The assignee it is about, when the lines say who; else the whole action point.
+    assignee_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("action_point_assignees.id", ondelete="SET NULL")
+    )
+    # The meeting whose lines are the evidence.
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    proposed_status: Mapped[AssigneeStatus] = mapped_column(
+        str_enum(AssigneeStatus, "assignee_status")
+    )
+    quote: Mapped[str] = mapped_column(Text)
+    segment_ids: Mapped[list[str]] = mapped_column(JSONB)
+    snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("llm_snapshots.id", ondelete="SET NULL")
+    )
+    verify_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("llm_snapshots.id", ondelete="SET NULL")
+    )
+    state: Mapped[ProposalState] = mapped_column(
+        str_enum(ProposalState, "proposal_state"), default=ProposalState.PENDING
+    )
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ActionFollowUp(Base):
+    """One follow-up pass per transcript version (plan 10.6): which action points
+    were considered and why, the LLM calls, and what was dropped."""
+
+    __tablename__ = "action_follow_ups"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    transcript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("transcripts.id", ondelete="CASCADE"), unique=True
+    )
+    candidates: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
+    calls: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
+    dropped: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
+    proposals: Mapped[int]
+    mentions: Mapped[int]
+    dependencies: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
