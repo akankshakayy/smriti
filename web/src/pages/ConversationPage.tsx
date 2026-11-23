@@ -21,6 +21,7 @@ import { SharePanel } from "../components/SharePanel";
 import { SummaryPanel } from "../components/SummaryPanel";
 import { TrackPlayer } from "../components/TrackPlayer";
 import { Transcript } from "../components/Transcript";
+import { MeetingActionPoints } from "../components/MeetingActionPoints";
 import { MeetingRecorder } from "../components/MeetingRecorder";
 import { UploadPanel } from "../components/UploadPanel";
 import { Empty, ErrorAlert, Loading, StatusPill } from "../components/ui";
@@ -200,6 +201,7 @@ export function ConversationPage() {
                   await summary.reload();
                 } : undefined}
               />
+              <MeetingActionPoints conversationId={c.id} />
             </>
           )}
 
