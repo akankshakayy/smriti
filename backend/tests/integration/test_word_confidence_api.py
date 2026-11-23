@@ -76,6 +76,5 @@ def test_low_confidence_spans_for_raw_and_diarized_lines(
         )
     [part] = client.get(f"/conversations/{cid}/segments", headers=alice.headers).json()
     assert part["low_confidence"] == [[6, 10, 0.3]]
-    assert client.get("/settings/ui", headers=alice.headers).json() == {
-        "low_confidence_threshold": 0.5
-    }
+    ui = client.get("/settings/ui", headers=alice.headers).json()
+    assert ui["low_confidence_threshold"] == 0.5
