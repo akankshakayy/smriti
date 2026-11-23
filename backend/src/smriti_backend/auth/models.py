@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
@@ -13,9 +13,18 @@ class Role(StrEnum):
     MEMBER = "member"
 
 
+class UiTheme(StrEnum):
+    LIGHT = "light"
+    DARK = "dark"
+    SYSTEM = "system"  # follow the operating system
+
+
 class User(Base):
     __tablename__ = "users"
-    __table_args__ = (UniqueConstraint("auth_provider", "external_subject"),)
+    __table_args__ = (
+        UniqueConstraint("auth_provider", "external_subject"),
+        CheckConstraint("ui_theme IN ('light', 'dark', 'system')", name="ui_theme_valid"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     # Stored lower-cased; see auth.service.normalize_username.
@@ -28,6 +37,10 @@ class User(Base):
     auth_provider: Mapped[str] = mapped_column(String(32), default="local")
     external_subject: Mapped[str | None] = mapped_column(String(255))
     password_hash: Mapped[str | None] = mapped_column(String(255))
+    # Light / dark / follow the OS, saved per user (the web app's header toggle).
+    ui_theme: Mapped[str] = mapped_column(
+        String(8), default=UiTheme.SYSTEM.value, server_default="system"
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

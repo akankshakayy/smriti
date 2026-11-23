@@ -495,7 +495,7 @@ mark {
   padding: 0 3px;
   border-radius: 6px;
   color: inherit;
-  background: linear-gradient(transparent 15%, rgba(255, 182, 72, 0.55) 15%);
+  background: linear-gradient(transparent 15%, var(--mark-bg) 15%);
 }
 
 /* Tracks + upload */
@@ -765,7 +765,7 @@ mark {
   font-size: 12px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
-  color: var(--violet-deep);
+  color: var(--accent-text);
   background: var(--violet-soft);
   cursor: pointer;
   transition: transform 0.25s var(--ease-squish);
@@ -785,11 +785,6 @@ mark {
   opacity: 0.6;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .cite {
-    color: #cbbcff;
-  }
-}
 
 /* ---------- Ask ---------- */
 
@@ -843,7 +838,7 @@ mark {
   font-size: 12px;
   font-weight: 850;
   text-decoration: none;
-  color: var(--violet-deep);
+  color: var(--accent-text);
   background: var(--violet-soft);
   vertical-align: 2px;
 }
@@ -937,7 +932,7 @@ mark {
 }
 
 .deadline.overdue {
-  color: var(--coral);
+  color: var(--danger-text);
 }
 
 .proposals {
@@ -994,7 +989,7 @@ mark {
   display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; padding: 12px; border-radius: var(--radius-sm);
   background: var(--surface-sunken);
 }
-.inbox-item.is-read { opacity: 0.7; }
+.inbox-item.is-read .inbox-text { color: var(--text-muted); font-weight: 600; }
 .inbox-text { font-weight: 700; overflow-wrap: anywhere; }
 .inbox-meta { font-size: 12px; margin-top: 4px; overflow-wrap: anywhere; }
 .inbox-none { margin: 0; font-size: 13px; font-weight: 700; }

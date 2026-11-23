@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet } from "react-router-dom";
 
 import { useAuth, useUser } from "../auth/AuthContext";
 import { initials } from "../lib/format";
+import { ThemeToggle } from "./ThemeToggle";
 import { Logo } from "./ui";
 
 export function Layout() {
@@ -44,6 +45,8 @@ export function Layout() {
         </nav>
 
         <div className="spacer" />
+
+        <ThemeToggle />
 
         <div className="user-chip clay-sunken">
           <div className="avatar">{initials(user.display_name || user.username)}</div>
