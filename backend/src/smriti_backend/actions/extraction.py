@@ -515,3 +515,28 @@ def extract_actions(
     logger.info("conversation %s: %d action point(s), %d dropped", conversation_id,
                 len(stored), len(log.dropped))  # fmt: skip
     return len(stored)
+
+
+def dry_run(
+    conversation_id: uuid.UUID,
+    sessions: sessionmaker[Session],
+    gateway: LLMGateway,
+    settings: Settings,
+) -> tuple[list[Candidate], dict[str, Line], Log]:
+    """Propose and verify, without storing anything (golden evaluation, drafts).
+    Returns the kept candidates, the lines by ref, and the log of drops."""
+    with sessions() as db:
+        conversation = db.get(Conversation, conversation_id)
+        if conversation is None:
+            raise ActionsInputError(f"conversation {conversation_id} not found")
+        owner = db.get(User, conversation.owner_id)
+        meeting = load_transcript(db, owner, conversation_id) if owner else None
+        if meeting is None:
+            raise ActionsInputError(f"conversation {conversation_id} has no transcript")
+        day = meeting_day(conversation, settings.local_timezone)
+    lines = [Line(f"S{i}", x) for i, x in enumerate(meeting.lines, start=1)]
+    by_ref = {x.ref: x for x in lines}
+    log = Log()
+    proposals = propose(lines, gateway, conversation_id, day, settings.summary_language,
+                        settings.summary_chunk_chars, log)  # fmt: skip
+    return verify(proposals, by_ref, gateway, conversation_id, log), by_ref, log

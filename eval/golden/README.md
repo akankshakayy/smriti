@@ -23,3 +23,7 @@ samples.
 |---|---|---|
 | `asr/<sample>/` | transcription + diarization samples | `asr/meta.schema.json`, and `eval/README.md` |
 | `qa/` | search questions with the segments that answer them | `qa/question.schema.json` |
+| `actions/meetings/` | the action points each meeting really contains | `actions/meeting.schema.json` |
+| `actions/followups/` | what a later meeting says about an earlier action point | `actions/followup.schema.json` |
+| `selected.txt` | meetings to draft golden packs for (one conversation id per line) | `make golden-pack` |
+| `pack/<id>/` | drafts to correct (transcript, summary, action points, 6 questions), each with a README | `make golden-pack` |
