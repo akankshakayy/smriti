@@ -36,6 +36,7 @@ export function ConversationPage() {
   const conversation = useAsync(() => api.getConversation(id), [id]);
   const tracks = useAsync(() => api.listTracks(id), [id]);
   const segments = useAsync(() => api.listSegments(id), [id]);
+  const uiSettings = useAsync(() => api.getUiSettings(), []);
   const summary = useAsync(() => api.getSummary(id), [id]);
   const jobs = useAsync(() => api.getStatus(id), [id]);
 
@@ -194,6 +195,7 @@ export function ConversationPage() {
                   activeId={activeId}
                   focusId={params.get("seg")}
                   onPlay={(s: Segment) => void player.playAt(s.source ?? "mic", s.start_ms)}
+                  lowConfidenceThreshold={uiSettings.data?.low_confidence_threshold}
                 />
               ) : (
                 <Empty icon={<FileText size={30} />} title="No speech found">

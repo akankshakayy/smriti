@@ -624,3 +624,11 @@
   padding: 18px;
   border-radius: var(--radius-md);
 }
+
+/* Words the speech recognizer was unsure of (plan 14.1). */
+.low-conf {
+  text-decoration: underline dotted var(--coral);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  cursor: help;
+}

@@ -9,6 +9,7 @@ python -m smriti_worker backfill-screen           # PII-screen current transcrip
 python -m smriti_worker backfill-actions          # extract action points where not yet extracted
 python -m smriti_worker backfill-follow-up        # follow up open action points in meetings
 python -m smriti_worker backfill-evaluate         # check summaries not evaluated yet
+python -m smriti_worker backfill-word-confidence  # per-word confidence from raw ASR output
 python -m smriti_worker mark-overdue              # store overdue statuses now (also daily)
 python -m smriti_worker retranscribe <conversation>  # new raw version (e.g. after an ASR fix)
 """
@@ -127,6 +128,9 @@ def main() -> None:
     commands.add_parser(
         "backfill-evaluate", help="enqueue evaluate_summary for summaries not evaluated yet"
     )
+    commands.add_parser(
+        "backfill-word-confidence", help="store per-word confidence from existing raw ASR output"
+    )
     commands.add_parser("mark-overdue", help="store overdue statuses now (normally daily)")
     commands.add_parser(
         "backfill-follow-up", help="enqueue follow_up where the current version has none"
@@ -155,6 +159,12 @@ def main() -> None:
         _run()
     elif args.command == "retranscribe":
         _retranscribe(args.conversation_id)
+    elif args.command == "backfill-word-confidence":
+        from smriti_backend.conversations.confidence import backfill_words
+        from smriti_backend.storage import get_storage
+
+        filled = backfill_words(get_sessionmaker(), get_storage())
+        print(f"word confidences stored for {filled} segment(s)")
     elif args.command == "mark-overdue":
         with get_sessionmaker().begin() as db:
             changed = mark_overdue(db)

@@ -128,6 +128,8 @@ class Settings(BaseSettings):
     context_engine_for_summaries: bool = False
     # Language the summary is written in (quotes stay as spoken).
     summary_language: str = "English"
+    # Words the recognizer was less sure of than this are highlighted (plan 14.1).
+    asr_low_confidence_threshold: float = Field(default=0.5, ge=0, le=1)
     # The organization's time zone: "by Friday", "today" and overdue are judged in it.
     local_timezone: str = "Asia/Kolkata"
     # Plan 10.5: when a meeting states no deadline, Smriti sets one this many days after

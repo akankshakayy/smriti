@@ -65,6 +65,10 @@ export interface Segment {
   redacted?: string[];
   /** Detector patterns when the line looks like an instruction to an AI. */
   instruction_flags?: string[];
+  /** [start, end, confidence] character spans of words the recognizer was unsure of. */
+  low_confidence?: [number, number, number][];
+  /** Word confidences exist for this line. */
+  confidence_known?: boolean;
 }
 
 export interface Track {
