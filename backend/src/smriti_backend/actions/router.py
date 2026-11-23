@@ -14,6 +14,7 @@ from smriti_backend.access.query import accessible_conversation_ids
 from smriti_backend.actions import deadlines as deadline_rules
 from smriti_backend.actions import follow_up as follow_ups
 from smriti_backend.actions.access import restrict_action_points, restrict_editable
+from smriti_backend.actions.alerts import on_status_change
 from smriti_backend.actions.models import (
     Acceptance,
     ActionPoint,
@@ -257,8 +258,9 @@ def close_action_point(
     ).first()
     if point is None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail="editor access to the meeting needed")
-    point.status = ActionStatus(body.status)
+    old, point.status = point.status, ActionStatus(body.status)
     point.closed_by, point.closed_at, point.close_reason = user.id, datetime.now(UTC), body.reason
+    on_status_change(db, point, old, point.status)  # dependency alerts (10.8)
     _audit(db, user, request, AuditAction.EDIT, point.id, closed=body.status, reason=body.reason)
     db.commit()
     return to_out(load(db, point))

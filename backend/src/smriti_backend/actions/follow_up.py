@@ -536,7 +536,10 @@ def decide(db: Session, proposal: StatusProposal, user: User, confirm: bool) -> 
     for t in targets:
         t.status = status
     if not targets and status == AssigneeStatus.DONE:
-        point.status = ActionStatus.DONE
+        from smriti_backend.actions.alerts import on_status_change
+
+        old, point.status = point.status, ActionStatus.DONE
+        on_status_change(db, point, old, ActionStatus.DONE)
         point.closed_by, point.closed_at = user.id, datetime.now(UTC)
         point.close_reason = f"confirmed from a later meeting: {proposal.quote[:200]}"
     proposal.state = ProposalState.CONFIRMED

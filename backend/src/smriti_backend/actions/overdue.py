@@ -14,6 +14,7 @@ from datetime import date
 from sqlalchemy import String, cast, select
 from sqlalchemy.orm import Session
 
+from smriti_backend.actions.alerts import on_status_change
 from smriti_backend.actions.models import ActionPoint, ActionStatus
 from smriti_backend.actions.service import load
 from smriti_backend.actions.status import derive_status, local_today
@@ -41,7 +42,8 @@ def mark_overdue(db: Session, today: date | None = None) -> list[Transition]:
         new = derive_status(point, loaded.assignees, loaded.deadline, today)
         if new != point.status:
             changed.append(Transition(point.id, point.status, new))
-            point.status = new
+            old, point.status = point.status, new
+            on_status_change(db, point, old, new)  # dependency alerts (10.8)
     record(
         db,
         actor_id=None,  # the pipeline, not a user

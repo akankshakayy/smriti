@@ -85,6 +85,11 @@ def load(db: Session, point: ActionPoint) -> Loaded:
 
 
 def refresh_status(db: Session, point: ActionPoint) -> None:
-    """Store the derived status (the caller commits)."""
+    """Store the derived status (the caller commits); a change to done or overdue
+    alerts the assignees of action points blocked by this one (plan 10.8)."""
+    from smriti_backend.actions.alerts import on_status_change
+
     db.flush()
+    old = point.status
     point.status = load(db, point).status
+    on_status_change(db, point, old, point.status)
