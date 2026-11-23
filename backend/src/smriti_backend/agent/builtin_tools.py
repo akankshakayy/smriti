@@ -19,7 +19,12 @@ from smriti_backend.guardrails.output import scrub_text
 from smriti_backend.llm.embeddings import EmbeddingGateway, get_embedding_gateway
 from smriti_backend.search.service import Filters, search
 from smriti_backend.settings import get_settings
-from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
+from smriti_backend.summaries.models import (
+    Summary,
+    SummaryCitation,
+    SummaryItem,
+    shown_to_employees,
+)
 
 
 class ToolPermissionError(Exception):
@@ -124,7 +129,7 @@ def get_summary(ctx: ToolContext, args: ConversationArgs) -> dict[str, object]:
     items = ctx.db.scalars(
         restrict_to_accessible(
             select(SummaryItem)
-            .where(SummaryItem.summary_id == summary.id)
+            .where(SummaryItem.summary_id == summary.id, shown_to_employees())
             .order_by(SummaryItem.position),
             ctx.user,
             SummaryItem.conversation_id,

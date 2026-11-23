@@ -42,6 +42,10 @@ class Summary(Base):
     # Storage key of the full LLM exchange: prompts, raw replies, dropped items.
     raw_output_key: Mapped[str] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # The evaluator (plan 9.2): share of items supported by their cited lines.
+    pass_rate: Mapped[float | None]
+    evaluated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    evaluator_prompt: Mapped[str | None] = mapped_column(String(50))
 
 
 class SummaryItem(Base):
@@ -61,6 +65,13 @@ class SummaryItem(Base):
     # Who is responsible / by when, as said in the cited segments; NULL means unknown.
     owner: Mapped[str | None] = mapped_column(String(200))
     due: Mapped[str | None] = mapped_column(String(200))
+    # The evaluator's verdict against the cited lines: supported | partial |
+    # unsupported (hidden from employees); NULL until evaluated.
+    verdict: Mapped[str | None] = mapped_column(String(16))
+    verdict_reason: Mapped[str | None] = mapped_column(Text)
+    evaluator_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("llm_snapshots.id", ondelete="SET NULL")
+    )
 
 
 class SummaryCitation(Base):
@@ -76,3 +87,10 @@ class SummaryCitation(Base):
     )
     # Order of citations within the item.
     position: Mapped[int]
+
+
+def shown_to_employees() -> object:
+    """SQL condition: items the evaluator did not find unsupported (plan 9.2)."""
+    from sqlalchemy import or_
+
+    return or_(SummaryItem.verdict.is_(None), SummaryItem.verdict != "unsupported")

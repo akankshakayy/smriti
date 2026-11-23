@@ -1,0 +1,191 @@
+"""The summary evaluator (plan 9.2), run by the worker's `evaluate_summary` stage
+right after `summarize`.
+
+A separate prompt, `summary.evaluate@1` (a worker never grades its own work),
+checks every item of the meeting's current summary against only the lines the
+item cites. It sees the redacted view, the same text the summary was written
+from. The verdicts:
+
+- supported: kept;
+- partial: shown with a "check this" marker;
+- unsupported: hidden from employees (summary API, agent tool, context engine),
+  kept in the database with the reason, and logged.
+
+Each item stores its verdict, the reason and the evaluator's snapshot. The summary
+stores its pass rate (supported / items) and when it was evaluated. An item the
+evaluator gives no verdict for counts as unsupported (no evidence of support).
+Evaluating an already evaluated summary does nothing.
+"""
+
+import logging
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+from xml.sax.saxutils import escape, quoteattr
+
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from smriti_backend.audit.logger import record
+from smriti_backend.audit.models import AuditAction
+from smriti_backend.conversations.models import TranscriptSegment
+from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.guardrails.output import OutputSchemaError, check_schema
+from smriti_backend.llm import ContextItem, LLMGateway, get_prompt
+from smriti_backend.pii.service import redacted_texts
+from smriti_backend.qa.claims import QAOutputError, parse_object
+from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
+
+logger = logging.getLogger(__name__)
+
+EVALUATE_PROMPT = ("summary.evaluate", 1)
+PROMPT_VERSION = f"{EVALUATE_PROMPT[0]}@{EVALUATE_PROMPT[1]}"
+VERDICTS = ("supported", "partial", "unsupported")
+BATCH = 15
+
+
+class EvaluationOutputError(Exception):
+    """The evaluator's reply is unusable (worth a retry)."""
+
+
+class _Reply(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    verdicts: list[Any] = []
+
+
+def _verdicts(reply: str, ids: list[str]) -> dict[str, tuple[str, str]]:
+    try:
+        data = parse_object(reply)
+        check_schema(_Reply, data)
+    except (QAOutputError, OutputSchemaError) as exc:
+        raise EvaluationOutputError(str(exc)) from exc
+    out: dict[str, tuple[str, str]] = {}
+    for entry in data.get("verdicts") or []:
+        if not isinstance(entry, dict):
+            continue
+        key = str(entry.get("item", "")).strip().strip("[]").upper()
+        verdict = str(entry.get("verdict", "")).strip().lower()
+        if key in ids and key not in out and verdict in VERDICTS:
+            out[key] = (verdict, " ".join(str(entry.get("reason") or "").split())[:500])
+    return out
+
+
+def evaluate_summary(
+    conversation_id: uuid.UUID, sessions: sessionmaker[Session], gateway: LLMGateway
+) -> float | None:
+    """Evaluate the current summary's items. Returns the pass rate, or None if there
+    is no summary, it has no items, or it was already evaluated."""
+    with sessions() as db:
+        summary = db.scalars(
+            select(Summary).where(
+                Summary.conversation_id == conversation_id,
+                Summary.transcript_id.in_(current_transcript_ids()),
+            )
+        ).first()
+        if summary is None or summary.evaluated_at is not None:
+            return None
+        items = list(
+            db.scalars(
+                select(SummaryItem)
+                .where(SummaryItem.summary_id == summary.id)
+                .order_by(SummaryItem.position)
+            )
+        )
+        cites: dict[uuid.UUID, list[uuid.UUID]] = {}
+        for item_id, segment_id in db.execute(
+            select(SummaryCitation.item_id, SummaryCitation.segment_id)
+            .where(SummaryCitation.item_id.in_([i.id for i in items]))
+            .order_by(SummaryCitation.position)
+        ):
+            cites.setdefault(item_id, []).append(segment_id)
+        segments = {
+            s.id: s
+            for s in db.scalars(
+                select(TranscriptSegment).where(
+                    TranscriptSegment.id.in_([s for ids in cites.values() for s in ids])
+                )
+            )
+        }
+        texts = redacted_texts(db, segments.values())
+        summary_id = summary.id
+        work = [(i.id, i.kind.value, i.text, i.owner, i.due, cites.get(i.id, [])) for i in items]
+    if not work:
+        return None
+
+    results: dict[uuid.UUID, tuple[str, str, uuid.UUID | None]] = {}
+    for start in range(0, len(work), BATCH):
+        batch = work[start : start + BATCH]
+        ids = [f"I{n}" for n in range(1, len(batch) + 1)]
+        blocks = []
+        for key, (_, kind, text, owner, due, segs) in zip(ids, batch, strict=True):
+            statement = (
+                text + (f" Owner: {owner}." if owner else "") + (f" Due: {due}." if due else "")
+            )
+            evidence = "\n".join(
+                f"<line>{escape(_line(segments[s], texts[s]))}</line>"
+                for s in segs
+                if s in segments
+            )
+            blocks.append(
+                f"<item id={quoteattr(key)} kind={quoteattr(kind)}>\n"
+                f"<statement>{escape(statement)}</statement>\n"
+                f"<evidence>\n{evidence or '(no lines)'}\n</evidence>\n</item>"
+            )
+        completion = gateway.complete_json(
+            get_prompt(*EVALUATE_PROMPT).render(items="\n".join(blocks)),
+            purpose="summary.evaluate",
+            conversation_id=conversation_id,
+            context=[
+                ContextItem("summary_item", str(b[0]), k) for k, b in zip(ids, batch, strict=True)
+            ],
+        )
+        verdicts = _verdicts(completion.text, ids)
+        for key, (item_id, *_rest) in zip(ids, batch, strict=True):
+            verdict, reason = verdicts.get(key, ("unsupported", "the evaluator gave no verdict"))
+            results[item_id] = (verdict, reason, completion.snapshot_id)
+
+    with sessions.begin() as db:
+        summary = db.get(Summary, summary_id, with_for_update=True)
+        if summary is None or summary.evaluated_at is not None:
+            return None
+        for item in db.scalars(select(SummaryItem).where(SummaryItem.summary_id == summary_id)):
+            verdict, reason, snapshot_id = results[item.id]
+            item.verdict, item.verdict_reason, item.evaluator_snapshot_id = (
+                verdict,
+                reason,
+                snapshot_id,
+            )
+        counts = {v: sum(1 for r in results.values() if r[0] == v) for v in VERDICTS}
+        summary.pass_rate = round(counts["supported"] / len(results), 4)
+        summary.evaluated_at = datetime.now(UTC)
+        summary.evaluator_prompt = PROMPT_VERSION
+        record(
+            db,
+            actor_id=None,  # the pipeline, not a user
+            action=AuditAction.EDIT,
+            resource_type="summary_evaluation",
+            resource_id=summary_id,
+            details={
+                "conversation_id": str(conversation_id),
+                "prompt": PROMPT_VERSION,
+                **counts,
+                "pass_rate": summary.pass_rate,
+                "hidden": [
+                    {"item_id": str(i), "reason": r[1]}
+                    for i, r in results.items()
+                    if r[0] == "unsupported"
+                ],
+            },
+        )
+        rate = summary.pass_rate
+    logger.info(
+        "conversation %s: summary evaluated, pass rate %.2f %s", conversation_id, rate, counts
+    )
+    return rate
+
+
+def _line(segment: TranscriptSegment, text: str) -> str:
+    seconds = segment.start_ms // 1000
+    who = segment.speaker_label or "unknown speaker"
+    return f"{seconds // 60:02d}:{seconds % 60:02d} {who}: {' '.join(text.split())}"

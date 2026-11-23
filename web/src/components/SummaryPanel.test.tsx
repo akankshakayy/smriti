@@ -61,4 +61,24 @@ describe("SummaryPanel", () => {
     rerender(<SummaryPanel summary={{ ...SUMMARY, items: [] }} segments={[]} pending={false} onCite={vi.fn()} />);
     expect(screen.getByText("Nothing to summarize")).toBeInTheDocument();
   });
+
+  it("marks partly supported points and says what the evaluator hid", () => {
+    const checked: Summary = {
+      ...SUMMARY, evaluated_at: "2026-11-23T10:00:00Z", pass_rate: 0.5, hidden_count: 1,
+      items: [
+        { ...SUMMARY.items[0], verdict: "supported" },
+        { ...SUMMARY.items[1], verdict: "partial", verdict_reason: "it was only proposed" },
+      ],
+    };
+    render(<SummaryPanel summary={checked} segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
+    const decision = screen.getByText("Launch in March.").closest("li")!;
+    expect(within(decision).getByText("check this")).toHaveAttribute("title", "it was only proposed");
+    expect(within(screen.getByText("The team planned the launch.").closest("li")!).queryByText("check this")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("1 point hidden for lack of support");
+  });
+
+  it("says when a summary is not checked yet", () => {
+    render(<SummaryPanel summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
+    expect(screen.getByText("Not yet checked against the transcript.")).toBeInTheDocument();
+  });
 });

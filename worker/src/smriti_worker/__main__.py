@@ -8,6 +8,7 @@ python -m smriti_worker backfill-index            # build search chunks where th
 python -m smriti_worker backfill-screen           # PII-screen current transcripts not yet screened
 python -m smriti_worker backfill-actions          # extract action points where not yet extracted
 python -m smriti_worker backfill-follow-up        # follow up open action points in meetings
+python -m smriti_worker backfill-evaluate         # check summaries not evaluated yet
 python -m smriti_worker mark-overdue              # store overdue statuses now (also daily)
 python -m smriti_worker retranscribe <conversation>  # new raw version (e.g. after an ASR fix)
 """
@@ -88,6 +89,7 @@ def _backfill(stage: str) -> None:
         "index": index,
         "actions": actions,
         "follow-up": SimpleNamespace(enqueue_missing=actions.enqueue_missing_follow_ups),
+        "evaluate": SimpleNamespace(enqueue_missing=actions.enqueue_missing_evaluations),
     }[stage]
     ids = module.enqueue_missing(get_sessionmaker(), get_job_queue())
     print(f"enqueued {stage} for {len(ids)} conversation(s)")
@@ -121,6 +123,9 @@ def main() -> None:
     )
     commands.add_parser(
         "backfill-index", help="enqueue index for meetings whose current transcript has no chunks"
+    )
+    commands.add_parser(
+        "backfill-evaluate", help="enqueue evaluate_summary for summaries not evaluated yet"
     )
     commands.add_parser("mark-overdue", help="store overdue statuses now (normally daily)")
     commands.add_parser(
@@ -161,6 +166,7 @@ def main() -> None:
         "backfill-index",
         "backfill-actions",
         "backfill-follow-up",
+        "backfill-evaluate",
     ):
         _backfill(args.command.removeprefix("backfill-"))
     else:

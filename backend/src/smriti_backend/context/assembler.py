@@ -55,7 +55,12 @@ from smriti_backend.llm import ContextItem
 from smriti_backend.pii.service import redacted_texts
 from smriti_backend.search.models import SearchChunk
 from smriti_backend.settings import Settings
-from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
+from smriti_backend.summaries.models import (
+    Summary,
+    SummaryCitation,
+    SummaryItem,
+    shown_to_employees,
+)
 
 # Retrieved items may take at most this share of the session budget.
 RETRIEVED_SHARE = 0.25
@@ -446,7 +451,9 @@ class Assembler:
             str(i.id): i
             for i in db.scalars(
                 restrict_to_accessible(
-                    select(SummaryItem).where(SummaryItem.id.in_([i for i in item_ids if i])),
+                    select(SummaryItem).where(
+                        SummaryItem.id.in_([i for i in item_ids if i]), shown_to_employees()
+                    ),
                     user,
                     SummaryItem.conversation_id,
                 )
@@ -709,6 +716,7 @@ class Assembler:
                     .where(
                         Summary.conversation_id == cid,
                         Summary.transcript_id.in_(current_transcript_ids()),
+                        shown_to_employees(),  # evaluator: unsupported items hidden (9.2)
                     )
                     .order_by(SummaryItem.position)
                     .limit(PINNED_SUMMARY_POINTS),

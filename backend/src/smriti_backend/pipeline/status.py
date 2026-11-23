@@ -35,6 +35,7 @@ STAGES = (
     "diarize",
     "screen",
     "summarize",
+    "evaluate_summary",
     "extract_actions",
     "follow_up",
     "index",
