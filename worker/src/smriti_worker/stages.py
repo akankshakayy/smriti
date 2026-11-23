@@ -12,6 +12,7 @@ from typing import Any
 from smriti_backend.actions import overdue
 from smriti_backend.actions.extraction import ActionsInputError
 from smriti_backend.actions.follow_up import follow_up as run_follow_up
+from smriti_backend.conversations.deletion import purge_files as purge_meeting_files
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.llm import LLMConfigError, PromptError, get_gateway
@@ -189,6 +190,14 @@ def mark_overdue(payload: dict[str, Any]) -> None:
         overdue.mark_overdue(db)
 
 
+def purge_files(payload: dict[str, Any]) -> None:
+    """Delete a deleted meeting's files from Storage (idempotent; plan 13.2.5)."""
+    try:
+        purge_meeting_files(str(payload["prefix"]))
+    except (KeyError, ValueError) as exc:
+        raise PermanentError(str(exc)) from exc
+
+
 def evaluate_summary(payload: dict[str, Any]) -> None:
     """The separate evaluator: each summary item against its cited lines (9.2)."""
     try:
@@ -209,4 +218,5 @@ HANDLERS: dict[str, Handler] = {
     "follow_up": follow_up,
     "mark_overdue": mark_overdue,
     "answer_question": answer_question,
+    "purge_files": purge_files,
 }

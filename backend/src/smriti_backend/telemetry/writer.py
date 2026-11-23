@@ -183,7 +183,20 @@ class TelemetryWriter:
     def _write(self, batch: list[Event]) -> int:
         with self._sessions.begin() as session:
             allowed = self._accessible(session, batch)
-            rows = [row_of(e) for e in batch if not e.check_access or allowed(e)]
+            # A meeting deleted since the event was buffered: drop the event (it
+            # would also fail the whole batch on the foreign key, forever).
+            mentioned = {e.conversation_id for e in batch if e.conversation_id is not None}
+            existing = (
+                set(session.scalars(select(Conversation.id).where(Conversation.id.in_(mentioned))))
+                if mentioned
+                else set()
+            )
+            rows = [
+                row_of(e)
+                for e in batch
+                if (not e.check_access or allowed(e))
+                and (e.conversation_id is None or e.conversation_id in existing)
+            ]
             self.stats.dropped_no_access += len(batch) - len(rows)
             if rows:
                 session.execute(insert(TelemetryEvent), rows)

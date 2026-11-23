@@ -15,6 +15,7 @@ from smriti_backend.auth.router import router as auth_router
 from smriti_backend.context.admin_router import router as context_admin_router
 from smriti_backend.context.router import router as workspaces_router
 from smriti_backend.conversations.corrections_api import router as corrections_router
+from smriti_backend.conversations.deletion_api import router as deletion_router
 from smriti_backend.conversations.router import router as conversations_router
 from smriti_backend.conversations.sources import router as sources_router
 from smriti_backend.conversations.speakers import router as speakers_router
@@ -52,6 +53,7 @@ def create_app() -> FastAPI:
     app.include_router(ai_switch_router)
     app.include_router(notifications_router)
     app.include_router(conversations_router)
+    app.include_router(deletion_router)
     app.include_router(speakers_router)
     app.include_router(sources_router)
     app.include_router(corrections_router)

@@ -216,3 +216,14 @@ export const listNotifications = () => request<AppNotification[]>("/notification
 
 export const markNotificationRead = (id: string) =>
   request<AppNotification>(`/notifications/${id}/read`, { method: "POST" });
+
+// Deleting a meeting (owner only, after typing its title; plan 13.2.5).
+export interface DeletionResult {
+  status: "deleted" | "pending_approval" | "none";
+  request_id: string | null;
+}
+
+export const getDeletionState = (id: string) => request<DeletionResult>(`/conversations/${id}/deletion`);
+
+export const deleteConversation = (id: string, confirmTitle: string) =>
+  request<DeletionResult>(`/conversations/${id}/delete`, { method: "POST", json: { confirm_title: confirmTitle } });

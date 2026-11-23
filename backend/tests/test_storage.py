@@ -91,3 +91,20 @@ def test_rejects_symlink_escape(storage: LocalFileStorage, tmp_path: Path) -> No
 
     with pytest.raises(InvalidKeyError):
         storage.save("link/file", b"x")
+
+
+def test_delete_prefix_removes_one_folder_only(storage: LocalFileStorage) -> None:
+    storage.save("conversations/a/audio/mic.wav", b"1")
+    storage.save("conversations/a/transcripts/t/raw_asr.json", b"2")
+    storage.save("conversations/ab/audio/mic.wav", b"3")
+
+    assert storage.delete_prefix("conversations/a/") == 2
+    assert not storage.exists("conversations/a/audio/mic.wav")
+    assert storage.exists("conversations/ab/audio/mic.wav")
+    assert storage.delete_prefix("conversations/a/") == 0  # safe to repeat
+
+
+def test_delete_prefix_refuses_bad_prefixes(storage: LocalFileStorage) -> None:
+    for bad in ("conversations/a", "../x/", "/abs/", "a/../../b/"):
+        with pytest.raises(InvalidKeyError):
+            storage.delete_prefix(bad)

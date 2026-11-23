@@ -17,6 +17,7 @@ import type { Segment, StageName, TrackSource } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { PipelineProblems } from "../components/PipelineProblems";
 import { PipelineStepper } from "../components/PipelineStepper";
+import { DeleteMeetingPanel } from "../components/DeleteMeetingPanel";
 import { SharePanel } from "../components/SharePanel";
 import { SummaryPanel } from "../components/SummaryPanel";
 import { TrackPlayer } from "../components/TrackPlayer";
@@ -268,6 +269,7 @@ export function ConversationPage() {
             </section>
           )}
           {c.owner_id === user.id && <SharePanel conversationId={c.id} ownerId={c.owner_id} />}
+          {c.owner_id === user.id && <DeleteMeetingPanel conversationId={c.id} title={c.title} />}
         </aside>
       </div>
     </>

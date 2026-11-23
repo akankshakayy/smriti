@@ -14,6 +14,7 @@ from smriti_backend.api.deps import DbSession, SessionFactory
 from smriti_backend.audit.logger import record, record_now
 from smriti_backend.audit.models import AuditAction, AuditOutcome
 from smriti_backend.auth.dependencies import AdminUser
+from smriti_backend.conversations import deletion  # noqa: F401  (registers "meeting_deletion")
 from smriti_backend.governance.models import ApprovalRequest, RequestStatus
 from smriti_backend.governance.workflow import DecisionError, SelfApprovalError, decide
 

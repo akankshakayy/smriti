@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     # Maker-checker for break-glass: a second admin must approve before access starts.
     # Off until a second approver is named (plan 0.6).
     break_glass_requires_approval: bool = False
+    # Maker-checker for deleting a meeting: the owner's request waits until a
+    # different person (an admin) approves it. Off until a second approver exists.
+    meeting_deletion_requires_approval: bool = False
     # Agent limits (plan 6.5): per run, steps (LLM + tool calls), wall-clock seconds and
     # tokens (prompt + completion, all LLM calls); per user, runs per rolling hour. A run
     # that hits one stops with status "stopped" and the limit as its reason.
