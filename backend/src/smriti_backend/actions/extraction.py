@@ -60,7 +60,8 @@ from smriti_backend.settings import Settings
 
 logger = logging.getLogger(__name__)
 
-EXTRACT_PROMPT = ("actions.extract", 1)
+# v2: neutral placeholders; v1's realistic example was copied by the model (Fix A).
+EXTRACT_PROMPT = ("actions.extract", 2)
 VERIFY_PROMPT = ("actions.verify", 1)
 PROMPT_VERSION = ";".join(f"{n}@{v}" for n, v in (EXTRACT_PROMPT, VERIFY_PROMPT))
 MAX_TITLE = 500
@@ -102,7 +103,8 @@ class _Point(_Lenient):
 
 
 class ActionsReply(_Lenient):
-    action_points: list[_Point | Any]
+    # {} means nothing to extract (a small model's way of saying "none").
+    action_points: list[_Point | Any] = []
 
 
 # --- candidates -----------------------------------------------------------------------
@@ -197,7 +199,7 @@ def parse_reply(
     by_ref = {x.ref: x for x in lines}
     known = set(by_ref)
     out: list[Candidate] = []
-    for i, entry in enumerate(data["action_points"]):
+    for i, entry in enumerate(data.get("action_points") or []):
         if not isinstance(entry, dict):
             log.drop("action point", "not an object", part=part, index=i)
             continue
