@@ -8,9 +8,12 @@ class EventType(StrEnum):
     SUMMARY_ACCEPTED = "summary_accepted"
     QUESTION_ASKED = "question_asked"
     APPROVAL_DECIDED = "approval_decided"
+    ACTION_POINT_EDITED = "action_point_edited"
     # The worker finished a job (properties: stage, outcome, attempt, duration_ms, ...).
     PIPELINE_STAGE_FINISHED = "pipeline_stage_finished"
 
 
 # Events that carry before/after text; their edit distance is computed.
-EDIT_EVENTS = frozenset({EventType.TRANSCRIPT_EDITED, EventType.SUMMARY_ITEM_EDITED})
+EDIT_EVENTS = frozenset(
+    {EventType.TRANSCRIPT_EDITED, EventType.SUMMARY_ITEM_EDITED, EventType.ACTION_POINT_EDITED}
+)

@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 
 import type { Segment } from "../api/types";
 import { HighlightedText, Transcript } from "./Transcript";
@@ -22,5 +23,30 @@ describe("Transcript confidence highlights", () => {
     const { container } = render(<HighlightedText text="short" spans={[[2, 50, 0.1]]} />);
     expect(container.textContent).toBe("short");
     expect(container.querySelector(".low-conf")).toBeNull();
+  });
+});
+
+describe("Transcript inline correction", () => {
+  it("lets editors correct a line from its unredacted text without playing it", async () => {
+    const onPlay = vi.fn();
+    const onCorrect = vi.fn(() => Promise.resolve());
+    const loadEditable = vi.fn(() => Promise.resolve("Priya will call 98765 today"));
+    render(<Transcript segments={[{ ...segment, text: "Priya will call [PHONE] today" }]} activeId={undefined}
+                       focusId={null} onPlay={onPlay} canEdit loadEditable={loadEditable} onCorrect={onCorrect} />);
+    await userEvent.click(screen.getByRole("button", { name: "Edit transcript line at 0:00" }));
+    const box = await screen.findByLabelText("transcript line at 0:00");
+    expect(box).toHaveValue("Priya will call 98765 today");
+    await userEvent.clear(box);
+    await userEvent.type(box, "Priya will call Ravi today ");
+    await userEvent.click(screen.getByRole("button", { name: /Save/ }));
+    expect(onCorrect).toHaveBeenCalledWith(expect.objectContaining({ id: "s1" }), "Priya will call Ravi today");
+    expect(onPlay).not.toHaveBeenCalled();
+  });
+
+  it("shows no pencil without edit rights, and marks corrected lines", () => {
+    render(<Transcript segments={[{ ...segment, edited: true }]} activeId={undefined} focusId={null} onPlay={() => {}}
+                       onCorrect={() => Promise.resolve()} />);
+    expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull();
+    expect(screen.getByText("corrected")).toBeInTheDocument();
   });
 });

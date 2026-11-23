@@ -32,6 +32,8 @@ from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import Conversation
 from smriti_backend.guardrails.output import scrub_optional, scrub_text
+from smriti_backend.telemetry import Event, EventType
+from smriti_backend.telemetry.router import Telemetry
 
 router = APIRouter(prefix="/action-points", tags=["action points"])
 
@@ -112,6 +114,8 @@ class ActionPointOut(BaseModel):
     closed_at: datetime | None
     close_reason: str | None
     created_at: datetime
+    # The caller may edit its title and close it (an editor of the origin meeting).
+    can_edit: bool = False
 
 
 def _deadline(d: object, names: dict[uuid.UUID, str]) -> DeadlineOut:
@@ -188,6 +192,21 @@ def visible(db: DbSession, user: CurrentUser, point_id: uuid.UUID) -> ActionPoin
     return row
 
 
+def _outs(db: DbSession, user: CurrentUser, points: list[ActionPoint]) -> list[ActionPointOut]:
+    """The output rows, each saying whether the caller may edit it."""
+    editable = set(
+        db.scalars(
+            restrict_editable(
+                select(ActionPoint.id).where(ActionPoint.id.in_([p.id for p in points])), user
+            )
+        )
+    )
+    outs = [to_out(load(db, p)) for p in points]
+    for o in outs:
+        o.can_edit = o.id in editable
+    return outs
+
+
 def _audit(
     db: DbSession,
     user: CurrentUser,
@@ -228,7 +247,7 @@ def list_action_points(
                 )
             )
         )
-    outs = [to_out(load(db, p)) for p in db.scalars(stmt.limit(500))]
+    outs = _outs(db, user, list(db.scalars(stmt.limit(500))))
     if action_status is not None:
         outs = [o for o in outs if o.status == action_status]  # derived, e.g. overdue
     _audit(
@@ -249,7 +268,7 @@ def list_action_points(
 def get_action_point(
     point_id: uuid.UUID, user: CurrentUser, db: DbSession, request: Request
 ) -> ActionPointOut:
-    out = to_out(load(db, visible(db, user, point_id)))
+    out = _outs(db, user, [visible(db, user, point_id)])[0]
     _audit(db, user, request, AuditAction.READ, point_id)
     db.commit()
     return out
@@ -300,12 +319,65 @@ def set_assignee_status(
         status={"from": before.value, "to": body.status.value},
     )
     db.commit()
-    return to_out(load(db, point))
+    return _outs(db, user, [point])[0]
 
 
 class CloseIn(BaseModel):
     status: Literal["done", "dropped"]
     reason: str = Field(min_length=3, max_length=2000)
+
+
+class TitleIn(BaseModel):
+    title: str = Field(min_length=1, max_length=500)
+
+
+@router.patch("/{point_id}", response_model=ActionPointOut)
+def edit_action_point(
+    point_id: uuid.UUID,
+    body: TitleIn,
+    user: CurrentUser,
+    db: DbSession,
+    request: Request,
+    telemetry: Telemetry,
+) -> ActionPointOut:
+    """Correct the title in place (plan 14.3). Editors of the origin meeting only;
+    audited (lengths only), with telemetry carrying before/after for edit distance."""
+    visible(db, user, point_id)
+    point = db.scalars(
+        restrict_editable(select(ActionPoint).where(ActionPoint.id == point_id), user)
+    ).first()
+    if point is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail="editor access to the meeting needed")
+    new = scrub_text(body.title.strip())[0]
+    if not new:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="title is empty")
+    old = point.title
+    if new != old:
+        point.title = new
+        _audit(
+            db,
+            user,
+            request,
+            AuditAction.EDIT,
+            point.id,
+            field="title",
+            before_chars=len(old),
+            after_chars=len(new),
+        )
+        db.commit()
+        telemetry.emit(
+            Event(
+                EventType.ACTION_POINT_EDITED,
+                user.id,
+                conversation_id=point.origin_conversation_id,
+                resource_type="action_point",
+                resource_id=str(point.id),
+                before=old,
+                after=new,
+                properties={"field": "title"},
+            )
+        )
+    return _outs(db, user, [point])[0]
 
 
 @router.post("/{point_id}/close", response_model=ActionPointOut)
@@ -325,7 +397,7 @@ def close_action_point(
     on_status_change(db, point, old, point.status)  # dependency alerts (10.8)
     _audit(db, user, request, AuditAction.EDIT, point.id, closed=body.status, reason=body.reason)
     db.commit()
-    return to_out(load(db, point))
+    return _outs(db, user, [point])[0]
 
 
 def _assignee_of(db: DbSession, point: ActionPoint, user: CurrentUser) -> bool:
@@ -365,7 +437,7 @@ def accept_deadline(
         due_date=str(row.due_date),
     )
     db.commit()
-    return to_out(load(db, point))
+    return _outs(db, user, [point])[0]
 
 
 class DeadlineIn(BaseModel):
@@ -397,7 +469,7 @@ def change_deadline(
         reason=body.reason,
     )
     db.commit()
-    return to_out(load(db, point))
+    return _outs(db, user, [point])[0]
 
 
 class ProposalDecisionIn(BaseModel):
@@ -459,4 +531,4 @@ def decide_proposal(
         from_meeting=str(proposal.conversation_id),
     )
     db.commit()
-    return to_out(load(db, point))
+    return _outs(db, user, [point])[0]

@@ -195,6 +195,10 @@ export function ConversationPage() {
                 onCite={showSegment}
                 onJump={jumpTo}
                 conversationId={c.id}
+                onEditItem={canEdit ? async (item, text) => {
+                  await api.editSummaryItem(c.id, item.id, text);
+                  await summary.reload();
+                } : undefined}
               />
             </>
           )}
@@ -222,6 +226,12 @@ export function ConversationPage() {
                   focusId={params.get("seg")}
                   onPlay={(s: Segment) => void player.playAt(s.source ?? "mic", s.start_ms)}
                   lowConfidenceThreshold={uiSettings.data?.low_confidence_threshold}
+                  canEdit={canEdit}
+                  loadEditable={async (s) => (await api.getEditableLine(c.id, s.id)).text}
+                  onCorrect={async (s, text) => {
+                    await api.correctLine(c.id, s.id, text);
+                    await segments.reload();
+                  }}
                 />
               ) : (
                 <Empty icon={<FileText size={30} />} title="No speech found">

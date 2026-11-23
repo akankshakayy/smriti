@@ -128,4 +128,20 @@ describe("ActionBoardPage", () => {
     expect(change.method).toBe("PUT");
     expect(JSON.parse(String(change.body))).toEqual({ due_date: "2026-11-05", reason: null });
   });
+
+  it("lets editors correct a title in place", async () => {
+    const calls = serve([{ ...POINTS[0], can_edit: true }, POINTS[1]]);
+    render(<MemoryRouter><ActionBoardPage /></MemoryRouter>);
+    const deck = await screen.findByRole("article", { name: "Send the deck" });
+    expect(screen.getByRole("article", { name: "Call the vendor" }).querySelector(".inline-edit-btn")).toBeNull();
+    await userEvent.click(within(deck).getByRole("button", { name: "Edit title of Send the deck" }));
+    const box = within(deck).getByLabelText("title of Send the deck");
+    await userEvent.clear(box);
+    await userEvent.type(box, "Send the final deck");
+    await userEvent.click(within(deck).getByRole("button", { name: /Save/ }));
+    const patch = calls.at(-1)!;
+    expect(patch.method).toBe("PATCH");
+    expect(patch.url).toMatch(/\/action-points\/p1$/);
+    expect(JSON.parse(String(patch.body))).toEqual({ title: "Send the final deck" });
+  });
 });

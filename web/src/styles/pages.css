@@ -969,3 +969,10 @@ mark {
 .source-line:hover, .source-line:focus-visible { background: var(--surface-raised, rgba(127, 127, 127, 0.12)); }
 .source-head { font-size: 12px; font-weight: 800; display: inline-flex; gap: 4px; align-items: center; }
 .source-text { font-size: 13px; overflow-wrap: anywhere; }
+
+/* Inline editing (plan 14.3) */
+.inline-edit { display: inline; }
+.inline-edit-btn { width: 24px; height: 24px; margin-left: 4px; vertical-align: middle; opacity: 0.6; }
+.inline-edit-btn:hover, .inline-edit-btn:focus-visible { opacity: 1; }
+.inline-editor { width: 100%; }
+.inline-editor textarea { width: 100%; resize: vertical; font: inherit; }

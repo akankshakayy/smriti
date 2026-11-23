@@ -2,11 +2,11 @@ import uuid
 from collections import defaultdict
 from datetime import datetime
 
-from fastapi import APIRouter, Request
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, HTTPException, Request, status
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from smriti_backend.access.dependencies import ViewableConversation
+from smriti_backend.access.dependencies import EditableConversation, ViewableConversation
 from smriti_backend.access.query import restrict_to_accessible
 from smriti_backend.api.deps import DbSession
 from smriti_backend.audit.logger import record
@@ -14,7 +14,16 @@ from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.guardrails.output import scrub_optional, scrub_text
-from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem, SummaryItemKind
+from smriti_backend.summaries.edits import SummaryItemEdit, edited_texts
+from smriti_backend.summaries.models import (
+    Summary,
+    SummaryCitation,
+    SummaryItem,
+    SummaryItemKind,
+    shown_to_employees,
+)
+from smriti_backend.telemetry import Event, EventType
+from smriti_backend.telemetry.router import Telemetry
 
 router = APIRouter(tags=["summaries"])
 
@@ -32,6 +41,8 @@ class SummaryItemOut(BaseModel):
     # (not evaluated yet). Unsupported items are never returned.
     verdict: str | None = None
     verdict_reason: str | None = None
+    # A person corrected the wording (plan 14.3); `text` is the corrected text.
+    edited: bool = False
 
 
 class SummaryOut(BaseModel):
@@ -89,13 +100,15 @@ def get_summary(
             citations[item_id].append(segment_id)
         hidden = [i for i in items if i.verdict == "unsupported"]
         items = [i for i in items if i.verdict != "unsupported"]
+        corrected = edited_texts(db, [i.id for i in items])
         out = SummaryOut.model_validate(summary)
         out.items = [
             SummaryItemOut(
                 id=item.id,
                 kind=item.kind,
                 # No PII in what leaves (plan 6.4; also covers older summaries).
-                text=scrub_text(item.text)[0],
+                text=scrub_text(corrected.get(item.id, item.text))[0],
+                edited=item.id in corrected,
                 owner=scrub_optional(item.owner),
                 due=scrub_optional(item.due),
                 citations=citations[item.id],
@@ -117,3 +130,83 @@ def get_summary(
     )
     db.commit()
     return out
+
+
+class ItemEditIn(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class ItemEditOut(BaseModel):
+    id: uuid.UUID
+    text: str
+    edited: bool
+    changed: bool
+
+
+@router.patch(
+    "/conversations/{conversation_id}/summary/items/{item_id}", response_model=ItemEditOut
+)
+def edit_summary_item(
+    conversation: EditableConversation,
+    item_id: uuid.UUID,
+    body: ItemEditIn,
+    user: CurrentUser,
+    db: DbSession,
+    request: Request,
+    telemetry: Telemetry,
+) -> ItemEditOut:
+    """Correct a summary item's wording in place (owner and editors; plan 14.3). The
+    item and its citations stay; the correction is kept with the text before it,
+    audited, and sent as `summary_item_edited` telemetry (edit distance)."""
+    item = db.scalars(
+        select(SummaryItem).where(
+            SummaryItem.id == item_id,
+            SummaryItem.conversation_id == conversation.id,
+            shown_to_employees(),
+        )
+    ).first()
+    if item is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="summary item not found")
+    before = scrub_text(edited_texts(db, [item.id]).get(item.id, item.text))[0]
+    text = scrub_text(body.text.strip())[0]  # no PII is stored in generated text (6.4)
+    if not text:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="the item is empty")
+    changed = text != before
+    if changed:
+        db.add(
+            SummaryItemEdit(
+                item_id=item.id,
+                conversation_id=conversation.id,
+                before_text=before,
+                text=text,
+                edited_by=user.id,
+            )
+        )
+        record(
+            db,
+            actor_id=user.id,
+            action=AuditAction.EDIT,
+            resource_type="summary_item",
+            resource_id=item.id,
+            details={
+                "conversation_id": str(conversation.id),
+                "before_chars": len(before),
+                "after_chars": len(text),
+            },
+            request=request,
+        )
+        db.commit()
+        telemetry.emit(
+            Event(
+                EventType.SUMMARY_ITEM_EDITED,
+                user.id,
+                conversation_id=conversation.id,
+                resource_type="summary_item",
+                resource_id=str(item.id),
+                before=before,
+                after=text,
+                properties={"kind": item.kind.value},
+            )
+        )
+    edited = changed or item.id in edited_texts(db, [item.id])
+    return ItemEditOut(id=item.id, text=text, edited=edited, changed=changed)

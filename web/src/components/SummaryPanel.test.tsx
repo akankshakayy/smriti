@@ -81,4 +81,22 @@ describe("SummaryPanel", () => {
     render(<SummaryPanel summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
     expect(screen.getByText("Not yet checked against the transcript.")).toBeInTheDocument();
   });
+
+  it("lets editors correct an item's wording in place and marks it corrected", async () => {
+    const onEditItem = vi.fn(() => Promise.resolve());
+    const { rerender } = render(
+      <SummaryPanel summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={vi.fn()} onEditItem={onEditItem} />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Edit summary item “Launch in March.”" }));
+    const box = screen.getByLabelText("summary item “Launch in March.”");
+    await userEvent.clear(box);
+    await userEvent.type(box, "Launch in April.");
+    await userEvent.click(screen.getByRole("button", { name: /Save/ }));
+    expect(onEditItem).toHaveBeenCalledWith(expect.objectContaining({ id: "i2" }), "Launch in April.");
+
+    rerender(<SummaryPanel summary={{ ...SUMMARY, items: [{ ...SUMMARY.items[1], text: "Launch in April.", edited: true }] }}
+                           segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
+    expect(screen.getByText("corrected")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull(); // no edit rights passed
+  });
 });

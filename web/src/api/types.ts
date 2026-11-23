@@ -69,6 +69,8 @@ export interface Segment {
   low_confidence?: [number, number, number][];
   /** Word confidences exist for this line. */
   confidence_known?: boolean;
+  /** A person corrected this line (plan 14.3). */
+  edited?: boolean;
 }
 
 export interface Track {
@@ -111,6 +113,8 @@ export interface SummaryItem {
   /** The evaluator's verdict: supported, partial ("check this"), or null (not checked yet). */
   verdict?: "supported" | "partial" | null;
   verdict_reason?: string | null;
+  /** A person corrected the wording (plan 14.3). */
+  edited?: boolean;
 }
 
 export interface Summary {
@@ -312,6 +316,8 @@ export interface ActionPoint {
   proposals: StatusProposal[];
   closed_at: string | null;
   created_at: string;
+  /** The caller may edit the title (an editor of the origin meeting). */
+  can_edit?: boolean;
 }
 
 /** A cited line behind a summary item, action point or answer (GET /sources). */

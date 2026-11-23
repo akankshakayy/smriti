@@ -19,6 +19,7 @@ from smriti_backend.guardrails.output import scrub_text
 from smriti_backend.llm.embeddings import EmbeddingGateway, get_embedding_gateway
 from smriti_backend.search.service import Filters, search
 from smriti_backend.settings import get_settings
+from smriti_backend.summaries.edits import edited_texts
 from smriti_backend.summaries.models import (
     Summary,
     SummaryCitation,
@@ -135,6 +136,7 @@ def get_summary(ctx: ToolContext, args: ConversationArgs) -> dict[str, object]:
             SummaryItem.conversation_id,
         )
     ).all()
+    corrected = edited_texts(ctx.db, [i.id for i in items])  # people's corrections (14.3)
     citations: dict[uuid.UUID, list[str]] = {}
     for item_id, segment_id in ctx.db.execute(
         select(SummaryCitation.item_id, SummaryCitation.segment_id)
@@ -155,7 +157,7 @@ def get_summary(ctx: ToolContext, args: ConversationArgs) -> dict[str, object]:
         "items": [
             {
                 "kind": i.kind.value,
-                "text": i.text,
+                "text": corrected.get(i.id, i.text),
                 "owner": i.owner or "unknown",
                 "due": i.due or "unknown",
                 "citations": citations.get(i.id, []),

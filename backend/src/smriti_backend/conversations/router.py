@@ -18,6 +18,7 @@ from smriti_backend.audit.models import AuditAction, AuditOutcome
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.confidence import low_confidence_spans, words_for
+from smriti_backend.conversations.corrections import corrected_texts
 from smriti_backend.conversations.models import (
     Conversation,
     MeetingType,
@@ -89,6 +90,8 @@ class SegmentOut(BaseModel):
     low_confidence: list[list[float]] = []
     # Whether word confidences exist for this line (older meetings: after backfill).
     confidence_known: bool = False
+    # A person corrected this line (plan 14.3); `text` is the corrected text.
+    edited: bool = False
 
 
 class ShareRequest(BaseModel):
@@ -268,7 +271,10 @@ def list_segments(
     )
     db.commit()
     flags = flagged_segments(db, [s.id for s in segments])
+    corrected = corrected_texts(db, [s.id for s in segments])
     words = words_for(db, segments)
+    for segment_id in corrected:  # the recognizer's confidence no longer applies
+        words.pop(segment_id, None)
     threshold = settings.asr_low_confidence_threshold
 
     def confidence(out: SegmentOut) -> SegmentOut:
@@ -281,6 +287,7 @@ def list_segments(
         raw = [SegmentOut.model_validate(s) for s in segments]
         for out in raw:
             out.instruction_flags = flags.get(out.id, [])
+            out.text, out.edited = corrected.get(out.id, out.text), out.id in corrected
             confidence(out)
         return raw
     texts = redacted_texts(db, segments)
@@ -289,6 +296,7 @@ def list_segments(
         out = SegmentOut.model_validate(s)
         out.instruction_flags = flags.get(s.id, [])
         out.text = texts[s.id]
+        out.edited = s.id in corrected
         out.redacted = [k.value for k in PiiKind if f"[{k.value.upper()}]" in out.text]
         outs.append(confidence(out))
     return outs
