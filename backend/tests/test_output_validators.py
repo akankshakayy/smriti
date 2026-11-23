@@ -68,6 +68,19 @@ def test_pii_is_scrubbed_from_text_and_payloads() -> None:
     assert sorted(kinds) == ["pan", "phone"]
 
 
+def test_ids_in_payloads_are_never_taken_for_pii() -> None:
+    # The grant id that once read as an Aadhaar number: 61693019-6119 is 12 digits
+    # with a valid Verhoeff check, but the whole string is an identifier.
+    grant = "61693019-6119-416f-8eb1-5c2488a8354a"
+    assert scrub_text(grant)[0].startswith("[AADHAAR]")  # free text still errs on caution
+    clean, kinds = scrub_payload({"grant_id": grant, "ids": [grant], "note": f"Aadhaar {AADHAAR}"})
+    assert clean == {"grant_id": grant, "ids": [grant], "note": "Aadhaar [AADHAAR]"}
+    assert kinds == ["aadhaar"]
+    for _ in range(2000):  # random ids pass through untouched
+        rid = str(uuid.uuid4())
+        assert scrub_payload({"id": rid})[0] == {"id": rid}
+
+
 def test_answer_claims_lose_pii_and_say_so() -> None:
     reply = f'{{"answer": [{{"text": "Her Aadhaar is {AADHAAR}.", "citations": ["R1"]}}]}}'
     parsed = parse_answer(reply, {"R1": ("seg-1",)}, 3)
