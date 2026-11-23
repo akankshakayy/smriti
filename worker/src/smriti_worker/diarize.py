@@ -443,6 +443,10 @@ def diarize_conversation(
                     conversation_id=conversation_id,
                     kind=TranscriptKind.DIARIZED,
                     derived_from_id=data.raw_transcript_id,
+                    # The text is the raw version's: same recognizer.
+                    provider=session.scalar(
+                        select(Transcript.provider).where(Transcript.id == data.raw_transcript_id)
+                    ),
                     model=diarizer.model_name,
                     raw_output_key=output_key,
                 )

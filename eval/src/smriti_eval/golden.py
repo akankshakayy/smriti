@@ -68,6 +68,9 @@ class Sample:
     tracks: list[Track]
     lines: list[Line]
     turns: list[Turn]
+    # The Smriti meeting it was drafted from (meta.json drafted_from), if known: a
+    # cloud recognizer may only score samples whose meeting is approved (rule 1).
+    conversation_id: str | None = None
 
     def text(self, source: str) -> str:
         return " ".join(line.text for line in self.lines if line.source == source)
@@ -162,6 +165,7 @@ def load_sample(path: Path) -> Sample:
         tracks=tracks,
         lines=parse_transcript(transcript.read_text(encoding="utf-8"), sources),
         turns=parse_turns(turns.read_text(encoding="utf-8"), sources) if turns.exists() else [],
+        conversation_id=(meta.get("drafted_from") or {}).get("conversation_id"),
     )
 
 

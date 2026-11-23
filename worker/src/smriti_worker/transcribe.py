@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from smriti_backend import cloud
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.conversations.confidence import words_rows
@@ -30,8 +31,9 @@ from smriti_backend.conversations.models import (
 )
 from smriti_backend.jobs import JobQueue
 from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.settings import Settings, get_settings
 from smriti_backend.storage import Storage
-from smriti_worker.asr import AsrResult, Transcriber
+from smriti_worker.asr import AsrResult, Transcriber, provider_of
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +111,7 @@ def transcribe_conversation(
     transcriber: Transcriber,
     queue: JobQueue,
     replaces: uuid.UUID | None = None,
+    settings: Settings | None = None,
 ) -> uuid.UUID | None:
     """Create a raw ASR transcript version and enqueue the `diarize` stage in the
     same transaction. With `replaces`, a new version next to that one. Returns its
@@ -117,6 +120,25 @@ def transcribe_conversation(
     if tracks is None:
         logger.info("conversation %s: raw transcript already done", conversation_id)
         return None
+
+    provider = provider_of(transcriber)
+    is_cloud = bool(getattr(transcriber, "is_cloud", False))
+    if is_cloud:
+        # Rule 1: a cloud recognizer only in development, only for approved
+        # recordings. Checked before any audio leaves; refusals are audited.
+        try:
+            cloud.check_allowed(
+                settings or get_settings(), {conversation_id}, what=f"ASR_PROVIDER={provider}"
+            )
+        except cloud.CloudNotAllowedError as exc:
+            cloud.audit_refusal(
+                sessions,
+                provider=provider,
+                purpose="transcribe",
+                conversation_ids={conversation_id},
+                reason=str(exc),
+            )
+            raise
 
     # No database transaction is held during recognition, which can take longer
     # than the meeting itself on a CPU.
@@ -132,6 +154,7 @@ def transcribe_conversation(
         "transcript_id": str(transcript_id),
         "conversation_id": str(conversation_id),
         "model": transcriber.model_name,
+        "provider": provider,
         "replaces": str(replaces) if replaces else None,
         "tracks": [
             {
@@ -156,6 +179,7 @@ def transcribe_conversation(
                     id=transcript_id,
                     conversation_id=conversation_id,
                     kind=TranscriptKind.RAW_ASR,
+                    provider=provider,
                     model=transcriber.model_name,
                     raw_output_key=raw_key,
                 )
@@ -196,10 +220,26 @@ def transcribe_conversation(
                     "conversation_id": str(conversation_id),
                     "kind": TranscriptKind.RAW_ASR.value,
                     "model": transcriber.model_name,
+                    "provider": provider,
                     "segment_count": len(segments),
                     "replaces": str(replaces) if replaces else None,
                 },
             )
+            if is_cloud:
+                # The audio went to a cloud provider: an export (rule 5).
+                record(
+                    session,
+                    actor_id=None,
+                    action=AuditAction.EXPORT,
+                    resource_type="cloud_provider",
+                    resource_id=transcript_id,
+                    details={
+                        "provider": provider,
+                        "purpose": "transcribe",
+                        "meeting_ids": [str(conversation_id)],
+                        "tracks": [str(track.id) for track, _ in results],
+                    },
+                )
     except BaseException:
         if storage.exists(raw_key):
             storage.delete(raw_key)

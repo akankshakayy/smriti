@@ -162,12 +162,13 @@ def git_info(cwd: Path) -> dict[str, Any]:
 
 def config_of(settings: Settings, transcriber: Transcriber, diarizer: Diarizer) -> dict[str, Any]:
     return {
+        "asr_provider": str(getattr(transcriber, "provider", "faster_whisper")),
         "transcriber": transcriber.model_name,
         "diarizer": diarizer.model_name,
         **{
             name: str(value)
             for name, value in settings.model_dump().items()
-            if name.startswith(("asr_", "diarization_"))
+            if name.startswith(("asr_", "diarization_", "sarvam_")) and name != "sarvam_api_key"
         },
     }
 
@@ -200,9 +201,30 @@ def run(
     }
     results_dir.mkdir(parents=True, exist_ok=True)
     commit = (git["commit"] or "nogit")[:8] + ("-dirty" if git["dirty"] else "")
-    path = results_dir / f"{started.strftime('%Y%m%dT%H%M%SZ')}-{commit}.json"
+    provider = str(getattr(transcriber, "provider", "faster_whisper"))
+    suffix = "" if provider == "faster_whisper" else f"-{provider}"
+    path = results_dir / f"{started.strftime('%Y%m%dT%H%M%SZ')}-{commit}{suffix}.json"
     path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     return result, path
+
+
+COMPARE = ["wer", "cer", "wer_basic", "missed_speech_s", "der", "asr_rtf"]
+
+
+def format_comparison(results: dict[str, dict[str, Any]]) -> str:
+    """Totals side by side, one row per ASR provider (same verified samples only
+    when they were scored on the same samples; the sample count is shown)."""
+
+    def cell(value: object) -> str:
+        return "-" if value is None else f"{value:.3f}" if isinstance(value, float) else str(value)
+
+    rows = [["provider", "samples", *COMPARE]]
+    rows += [
+        [name, str(len(r["samples"])), *(cell(r["totals"].get(c)) for c in COMPARE)]
+        for name, r in results.items()
+    ]
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    return "\n".join("  ".join(v.ljust(w) for v, w in zip(r, widths, strict=True)) for r in rows)
 
 
 def format_table(result: dict[str, Any]) -> str:

@@ -76,6 +76,7 @@ def corrected_version(db: Session, base: Transcript) -> Transcript:
         conversation_id=base.conversation_id,
         kind=TranscriptKind.CORRECTED,
         derived_from_id=base.id,
+        provider=base.provider,  # corrections by people over that recognizer's text
     )
     db.add(version)
     db.flush()

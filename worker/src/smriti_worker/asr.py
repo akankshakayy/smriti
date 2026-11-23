@@ -1,7 +1,9 @@
 """Speech recognition behind a small interface, so the engine can change without
-touching the pipeline. Today: faster-whisper, configured entirely from settings
-(model, device, compute type; CLAUDE.md rule 7). It runs locally; the model is
-downloaded once into ASR_MODEL_DIR.
+touching the pipeline. ASR_PROVIDER picks it: faster_whisper (default), configured
+entirely from settings (model, device, compute type; CLAUDE.md rule 7), runs
+locally and is downloaded once into ASR_MODEL_DIR; sarvam (`smriti_worker.sarvam`)
+is a cloud service, development only and only for CLOUD_ALLOWED_RECORDINGS
+(rule 1), checked by the transcribe stage before any audio is sent.
 
 Whisper emits at most 224 new tokens per decoding window (WINDOW_TOKEN_LIMIT;
 448 including any prompt). Its byte-level tokens cost about one token per
@@ -55,8 +57,11 @@ class AsrSegment:
     end_ms: int
     text: str
     language: str | None  # None when detected per segment (not reported)
-    avg_logprob: float
-    no_speech_prob: float
+    # Whisper's decoder scores; None from engines that report none (Sarvam).
+    avg_logprob: float | None
+    no_speech_prob: float | None
+    # Word timings and probabilities; empty from engines without them (Sarvam):
+    # diarization then labels the whole segment, and no confidence is shown.
     words: list[AsrWord] = field(default_factory=list)
     # Tokens the model emitted for it.
     token_count: int | None = None
@@ -74,12 +79,18 @@ class AsrResult:
     language_probability: float | None
     duration_ms: int
     segments: list[AsrSegment]
+    # The engine's own reply, unmodified, when it is not already the segments above
+    # (Sarvam's result JSON); kept in the raw output (rule 2).
+    provider_output: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
 
 
 class Transcriber(Protocol):
+    """Also optional: `provider` (str, recorded on the transcript; default
+    "faster_whisper") and `is_cloud` (bool: the stage checks rule 1 first)."""
+
     @property
     def model_name(self) -> str:
         """Identifies the engine and model, e.g. "faster-whisper:large-v3"."""
@@ -158,6 +169,9 @@ def to_segment(seg: "Segment", language: str | None, window_full: bool = False) 
 
 
 class FasterWhisperTranscriber:
+    provider = "faster_whisper"
+    is_cloud = False
+
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
         self._model: WhisperModel | None = None
@@ -220,6 +234,19 @@ class FasterWhisperTranscriber:
         )
 
 
+def build_transcriber(settings: Settings) -> Transcriber:
+    """The recognizer ASR_PROVIDER names."""
+    if settings.asr_provider == "sarvam":
+        from smriti_worker.sarvam import SarvamTranscriber
+
+        return SarvamTranscriber(settings)
+    return FasterWhisperTranscriber(settings)
+
+
+def provider_of(transcriber: Transcriber) -> str:
+    return str(getattr(transcriber, "provider", "faster_whisper"))
+
+
 @lru_cache
 def get_transcriber() -> Transcriber:
-    return FasterWhisperTranscriber(get_settings())
+    return build_transcriber(get_settings())

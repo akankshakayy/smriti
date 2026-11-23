@@ -83,6 +83,10 @@ class Transcript(Base):
     derived_from_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("transcripts.id", ondelete="CASCADE")
     )
+    # The speech recognizer whose text this version carries: faster_whisper (local)
+    # or sarvam (cloud, development only; CLAUDE.md rule 1). Diarized and corrected
+    # versions inherit their base's. NULL only where it could not be backfilled.
+    provider: Mapped[str | None] = mapped_column(String(40))
     # The model that produced it, e.g. "faster-whisper:large-v3".
     model: Mapped[str | None] = mapped_column(String(200))
     # Storage key of the full, unmodified model output (words, probabilities, ...).

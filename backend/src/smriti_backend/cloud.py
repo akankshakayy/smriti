@@ -52,9 +52,8 @@ def active_cloud_providers(settings: Settings) -> list[str]:
     if not is_development(settings):
         return []
     active = [settings.llm_provider] if llm_is_cloud(settings) else []
-    asr = getattr(settings, "asr_provider", None)
-    if asr in CLOUD_ASR_PROVIDERS:
-        active.append(asr)
+    if settings.asr_provider in CLOUD_ASR_PROVIDERS:
+        active.append(settings.asr_provider)
     return active
 
 
