@@ -63,6 +63,9 @@ class Filters:
     # Meetings pinned in this workspace (the user must be a member).
     workspace_id: uuid.UUID | None = None
     conversation_id: uuid.UUID | None = None
+    # Only these meetings (None: no such limit). The agent's search uses it when the
+    # LLM is a cloud provider: only CLOUD_ALLOWED_RECORDINGS (CLAUDE.md rule 1).
+    only_conversations: frozenset[uuid.UUID] | None = None
 
 
 @dataclass(frozen=True)
@@ -129,6 +132,8 @@ def _restrict(stmt: Select[Any], db: Session, user: User, filters: Filters) -> S
     stmt = restrict_to_accessible(stmt, user, SearchChunk.conversation_id)
     if filters.conversation_id is not None:
         stmt = stmt.where(SearchChunk.conversation_id == filters.conversation_id)
+    if filters.only_conversations is not None:
+        stmt = stmt.where(SearchChunk.conversation_id.in_(list(filters.only_conversations)))
     if filters.date_from is not None:
         stmt = stmt.where(
             SearchChunk.meeting_date >= datetime.combine(filters.date_from, time(), UTC)

@@ -83,6 +83,8 @@ class EmbeddingGateway:
             conversation_id=conversation_id,
             template_name=TEMPLATE,
             template_version=0,
+            # Embeddings always run on premises (the OpenAI-compatible endpoint).
+            provider=str(getattr(self._client, "provider", "openai_compatible")),
             model=self._client.model_name,
             endpoint=self._client.endpoint,
             params={"dimensions": self._client.dimensions},

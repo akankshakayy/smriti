@@ -49,7 +49,8 @@ def world(client: TestClient, make_actor: MakeActor, sessions: sessionmaker[Sess
     with sessions.begin() as db:
         common = dict(
             purpose="summarize.extract", template_name="summary.extract", template_version=2,
-            model="qwen2.5:7b", endpoint="http://llm.local/v1", params={}, context=[],
+            provider="ollama", model="qwen2.5:7b", endpoint="http://llm.local/v1",
+            params={}, context=[],
             prompt_tokens=120, completion_tokens=30, latency_ms=900,
         )  # fmt: skip
         db.add(

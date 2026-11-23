@@ -4,18 +4,25 @@ Values come from environment variables, falling back to a `.env` file in the
 working directory. Every variable here must also appear in `.env.example`.
 """
 
+import uuid
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_env: Literal["dev", "test", "prod"] = "dev"
+    # Where this install runs (CLAUDE.md rule 1). Only "development" may use a cloud
+    # provider, and only for CLOUD_ALLOWED_RECORDINGS. Missing = production (fail closed).
+    environment: Literal["development", "pilot", "production"] = "production"
+    # Conversation ids the project lead approved for cloud providers (development
+    # only), comma-separated. Everything else stays on premises.
+    cloud_allowed_recordings: Annotated[frozenset[uuid.UUID], NoDecode] = frozenset()
     log_level: str = "INFO"
 
     postgres_host: str = "localhost"
@@ -96,6 +103,19 @@ class Settings(BaseSettings):
     llm_api_key: SecretStr | None = None
     llm_timeout_seconds: float = Field(default=600.0, gt=0)
     llm_temperature: float = Field(default=0.0, ge=0, le=2)
+    # Which LLM the gateway uses. ollama / vllm: the OpenAI-compatible endpoint above
+    # (on premises). claude_cli: the locally installed Claude Code in headless mode,
+    # a cloud model, development only and only for CLOUD_ALLOWED_RECORDINGS.
+    llm_provider: Literal["ollama", "vllm", "claude_cli"] = "ollama"
+    # claude_cli: the command, the model (an alias such as "sonnet" or a full name),
+    # seconds per call, agentic turns per call (structured output takes 2), and
+    # whose credentials: "login" = your Claude Code login (ANTHROPIC_API_KEY and
+    # ANTHROPIC_AUTH_TOKEN are removed from its environment), "env" = keep them.
+    llm_claude_command: str = "claude"
+    llm_claude_model: str = "sonnet"
+    llm_claude_timeout_seconds: float = Field(default=300.0, gt=0)
+    llm_claude_max_turns: int = Field(default=4, ge=2)
+    llm_claude_auth: Literal["login", "env"] = "login"
     # Embeddings for search: an OpenAI-compatible /embeddings endpoint on premises (the
     # server's Ollama through `make llm-tunnel`). Empty base URL: the LLM's.
     embedding_base_url: str | None = None
@@ -167,6 +187,22 @@ class Settings(BaseSettings):
     telemetry_batch_size: int = Field(default=200, ge=1)
     # Events beyond this while the database is unreachable are dropped, never waited for.
     telemetry_max_buffer: int = Field(default=10_000, ge=1)
+
+    @field_validator("cloud_allowed_recordings", mode="before")
+    @classmethod
+    def _comma_separated_ids(cls, value: object) -> object:
+        if isinstance(value, str):
+            return frozenset(uuid.UUID(v.strip()) for v in value.split(",") if v.strip())
+        return value
+
+    @model_validator(mode="after")
+    def _cloud_providers_only_in_development(self) -> "Settings":
+        if self.llm_provider == "claude_cli" and self.environment != "development":
+            raise ValueError(
+                "LLM_PROVIDER=claude_cli is a cloud provider: allowed only with "
+                "ENVIRONMENT=development (CLAUDE.md rule 1)"
+            )
+        return self
 
     @field_validator("asr_language", mode="before")
     @classmethod

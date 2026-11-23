@@ -176,6 +176,8 @@ class SnapshotSummaryOut(BaseModel):
     conversation_id: uuid.UUID | None
     template_name: str
     template_version: int
+    # ollama / vllm on premises; claude_cli (cloud, development only; rule 1).
+    provider: str
     model: str
     prompt_tokens: int | None
     completion_tokens: int | None
@@ -207,6 +209,7 @@ def list_snapshots(
     purpose: str | None = None,
     template_name: str | None = None,
     conversation_id: uuid.UUID | None = None,
+    provider: str | None = None,
     snapshot_status: Annotated[SnapshotStatus | None, Query(alias="status")] = None,
     before: datetime | None = None,
     limit: Limit = 100,
@@ -219,6 +222,8 @@ def list_snapshots(
         stmt = stmt.where(LLMSnapshot.template_name == template_name)
     if conversation_id is not None:
         stmt = stmt.where(LLMSnapshot.conversation_id == conversation_id)
+    if provider is not None:
+        stmt = stmt.where(LLMSnapshot.provider == provider)
     if snapshot_status is not None:
         stmt = stmt.where(LLMSnapshot.status == snapshot_status)
     if before is not None:

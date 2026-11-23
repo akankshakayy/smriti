@@ -87,6 +87,7 @@ def run(
     settings: Settings,
     *,
     model: str,
+    provider: str | None = None,
     results_dir: Path = RESULTS_DIR,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> tuple[dict[str, Any], Path]:
@@ -129,6 +130,7 @@ def run(
         "run_at": started.isoformat(),
         "git": git,
         "config": {
+            "provider": provider or settings.llm_provider,
             "model": model,
             "prompts": QAConfig.from_settings(settings).prompt_version,
             **{

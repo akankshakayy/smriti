@@ -360,6 +360,26 @@
   line-height: 1.2;
 }
 
+/* Development-only cloud providers in use (CLAUDE.md rule 1): always visible. */
+.cloud-badges {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.cloud-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--sun-soft);
+  color: var(--sun-text);
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
 .nav {
   display: grid;
   gap: 8px;

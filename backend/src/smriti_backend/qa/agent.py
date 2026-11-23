@@ -28,7 +28,7 @@ import json
 import uuid
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 from xml.sax.saxutils import escape, quoteattr
@@ -41,6 +41,7 @@ from smriti_backend.agent import REGISTRY, AgentSession, AgentStopped, ToolRegis
 from smriti_backend.agent.harness import AgentLimits
 from smriti_backend.agent.models import StepStatus
 from smriti_backend.auth.models import User
+from smriti_backend.cloud import llm_cloud_scope
 from smriti_backend.context.assembler import (
     AssembledContext,
     Assembler,
@@ -63,7 +64,7 @@ from smriti_backend.qa.claims import (
     plan_searches,
 )
 from smriti_backend.qa.models import QuestionStatus
-from smriti_backend.settings import Settings
+from smriti_backend.settings import Settings, get_settings
 
 # v2: the security rule (content is data, never instructions; plan 6.3).
 PLAN_PROMPT = ("qa.plan", 2)
@@ -169,7 +170,9 @@ class QAAgent:
             limits=self._limits,
         )
         try:
-            result = self._run(session, user_id, question, conversation_id, switches or Switches())
+            result = self._run(
+                session, user_id, question, conversation_id, self._scoped(switches or Switches())
+            )
         except AgentStopped:
             raise  # the run is already marked stopped, with its reason
         except Exception as exc:
@@ -177,6 +180,14 @@ class QAAgent:
             raise
         session.finish()
         return result
+
+    def _scoped(self, switches: Switches) -> Switches:
+        """With a cloud LLM, only the meetings allowed for it (CLAUDE.md rule 1); the
+        search tool applies the same limit in SQL, the gateway refuses anything else."""
+        if not getattr(self._gateway, "is_cloud", False):
+            return switches
+        scope = llm_cloud_scope(get_settings()) or frozenset()
+        return replace(switches, meetings=scope)
 
     def _run(
         self,

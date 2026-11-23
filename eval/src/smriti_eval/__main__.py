@@ -9,10 +9,15 @@ python -m smriti_eval answers                     # score the Q&A agent's cited 
 python -m smriti_eval actions                     # score action point extraction and follow-up
 python -m smriti_eval golden-pack                 # draft packs for meetings in golden/selected.txt
 python -m smriti_eval all                         # every suite (make eval)
+
+--llm-provider ollama|vllm|claude_cli (answers, actions, golden-pack, all) runs the LLM
+suites with that provider instead of LLM_PROVIDER, to compare them; results record it.
+claude_cli is a cloud model: development only, CLOUD_ALLOWED_RECORDINGS only.
 """
 
 import argparse
 import logging
+import os
 import sys
 import uuid
 
@@ -22,6 +27,21 @@ from smriti_backend.storage import get_storage
 from smriti_eval import actions_eval, answer_eval, asr_eval, golden_pack, qa_eval
 from smriti_eval.drafts import DraftError, write_draft
 from smriti_eval.golden import GoldenError, load_all
+
+LLM_PROVIDERS = ("ollama", "vllm", "claude_cli")
+
+
+def use_llm_provider(provider: str | None) -> None:
+    """Run the LLM suites with `provider`: every component (gateway, agent tools,
+    cloud scope) reads the same settings, so the override goes in the environment."""
+    if not provider:
+        return
+    from smriti_backend.llm import get_gateway
+
+    os.environ["LLM_PROVIDER"] = provider
+    get_settings.cache_clear()
+    get_gateway.cache_clear()
+    print(f"LLM provider: {provider}")
 
 
 def _asr(sample_ids: list[str], include_drafts: bool) -> int:
@@ -91,6 +111,7 @@ def _answers(include_drafts: bool) -> int:
         QAAgent.from_settings(sessions, gateway, settings),
         settings,
         model=gateway.model_name,
+        provider=gateway.provider,
     )
     print(answer_eval.format_table(result))
     print(f"\nresults: {path}")
@@ -120,7 +141,11 @@ def _actions(include_drafts: bool) -> int:
         followups,
         actions_eval.pipeline_extractor(sessions, gateway, settings),
         actions_eval.pipeline_follow_upper(sessions, gateway, settings),
-        config={"model": gateway.model_name, "prompts": PROMPT_VERSION},
+        config={
+            "provider": gateway.provider,
+            "model": gateway.model_name,
+            "prompts": PROMPT_VERSION,
+        },
     )
     print(actions_eval.format_table(result))
     print(f"\nresults: {path}")
@@ -158,9 +183,15 @@ def main() -> int:
     answers.add_argument("--include-drafts", action="store_true", help="also score drafts")
     acts = commands.add_parser("actions", help="score action point extraction and follow-up")
     acts.add_argument("--include-drafts", action="store_true", help="also score drafts")
-    commands.add_parser("golden-pack", help="draft golden packs for meetings in selected.txt")
+    pack = commands.add_parser(
+        "golden-pack", help="draft golden packs for meetings in selected.txt"
+    )
     every = commands.add_parser("all", help="every suite (make eval)")
     every.add_argument("--include-drafts", action="store_true")
+    for sub in (answers, acts, pack, every):
+        sub.add_argument(
+            "--llm-provider", choices=LLM_PROVIDERS, help="instead of LLM_PROVIDER (compare)"
+        )
     draft = commands.add_parser("asr-draft", help="draft a golden sample from a stored recording")
     draft.add_argument("conversation_id", type=uuid.UUID)
     draft.add_argument("sample_name")
@@ -169,6 +200,7 @@ def main() -> int:
         level=get_settings().log_level, format="%(levelname)s %(name)s: %(message)s"
     )
     try:
+        use_llm_provider(getattr(args, "llm_provider", None))
         if args.command == "asr":
             return _asr(args.sample, args.include_drafts)
         if args.command == "qa":

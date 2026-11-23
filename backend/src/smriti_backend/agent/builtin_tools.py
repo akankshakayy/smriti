@@ -13,6 +13,7 @@ from smriti_backend.access.query import restrict_to_accessible
 from smriti_backend.agent.tools import RiskLevel, ToolContext, tool
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
+from smriti_backend.cloud import llm_cloud_scope
 from smriti_backend.conversations.models import Conversation
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.guardrails.output import scrub_text
@@ -61,7 +62,15 @@ def _embeddings() -> EmbeddingGateway | None:
 def search_transcripts(ctx: ToolContext, args: SearchArgs) -> list[dict[str, object]]:
     settings = get_settings()
     filters = Filters(
-        args.date_from, args.date_to, args.speaker, None, args.workspace_id, args.conversation_id
+        args.date_from,
+        args.date_to,
+        args.speaker,
+        None,
+        args.workspace_id,
+        args.conversation_id,
+        # What this tool finds goes to the agent's LLM: with a cloud LLM, only the
+        # meetings allowed for it (CLAUDE.md rule 1), as a SQL condition.
+        only_conversations=llm_cloud_scope(settings),
     )
     results = search(
         ctx.db,
@@ -121,6 +130,9 @@ def get_summary(ctx: ToolContext, args: ConversationArgs) -> dict[str, object]:
         Summary.conversation_id == args.conversation_id,
         Summary.transcript_id.in_(current_transcript_ids()),
     )
+    scope = llm_cloud_scope(get_settings())
+    if scope is not None:  # a cloud LLM sees only allowed meetings (rule 1)
+        stmt = stmt.where(Summary.conversation_id.in_(list(scope)))
     summary = ctx.db.scalars(
         restrict_to_accessible(stmt, ctx.user, Summary.conversation_id)
     ).first()

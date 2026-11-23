@@ -1,9 +1,10 @@
 """HTTP client for the on-premises LLM. Only the gateway may use it.
 
 Reached through an OpenAI-compatible `/chat/completions` endpoint configured by
-LLM_* env vars: Ollama in dev, vLLM in production. Never a cloud API (CLAUDE.md
-rule 1). Everything else calls `smriti_backend.llm.gateway.LLMGateway`, which
-records a context snapshot of every call.
+LLM_* env vars: Ollama in dev, vLLM in production (LLM_PROVIDER ollama / vllm).
+The one cloud client, development only, is `llm.claude_cli` (CLAUDE.md rule 1).
+Everything else calls `smriti_backend.llm.gateway.LLMGateway`, which records a
+context snapshot of every call.
 """
 
 from dataclasses import dataclass
@@ -36,9 +37,15 @@ class ChatResult:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     finish_reason: str | None = None
+    # The exact model that answered, when the provider says (e.g. an alias resolved).
+    model: str | None = None
 
 
 class ChatClient(Protocol):
+    """Also optional: `provider` (str, for the snapshot), `is_cloud` (bool: the
+    gateway's cloud guard applies) and `supports_json_schema` (bool: complete_json
+    takes `json_schema=`, the template's reply schema)."""
+
     model_name: str
     # Where the model is served, for the snapshot (no credentials).
     endpoint: str
@@ -55,7 +62,11 @@ def _int_or_none(value: object) -> int | None:
 
 
 class OpenAICompatibleChat:
+    is_cloud = False
+
     def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None) -> None:
+        # ollama or vllm: the same API, on premises.
+        self.provider = settings.llm_provider if settings.llm_provider != "claude_cli" else "ollama"
         self.model_name = settings.llm_model
         self.endpoint = settings.llm_base_url.rstrip("/")
         self.params: dict[str, Any] = {
@@ -126,6 +137,7 @@ class OpenAICompatibleEmbeddings:
     """POST /embeddings on the on-prem endpoint (Ollama's or vLLM's)."""
 
     def __init__(self, settings: Settings, transport: httpx.BaseTransport | None = None) -> None:
+        self.provider = settings.llm_provider if settings.llm_provider != "claude_cli" else "ollama"
         self.model_name = settings.embedding_model
         self.endpoint = (settings.embedding_base_url or settings.llm_base_url).rstrip("/")
         self.dimensions = settings.embedding_dimensions

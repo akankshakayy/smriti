@@ -114,12 +114,22 @@ class Switches:
     workspaces: frozenset[uuid.UUID] | None = None
     # Single items by id: a term, person, note, workspace, meeting, segment, ...
     exclude_ids: frozenset[str] = frozenset()
+    # Only these meetings (None: any the user may see). Set when the LLM is a cloud
+    # provider: only CLOUD_ALLOWED_RECORDINGS (CLAUDE.md rule 1).
+    meetings: frozenset[uuid.UUID] | None = None
 
     def on(self, source: Source) -> bool:
         return LAYER_OF[source] in self.layers and source not in self.exclude
 
     def allows(self, *ids: object) -> bool:
         return not any(str(i) in self.exclude_ids for i in ids if i is not None)
+
+    def allows_meeting(self, conversation_id: uuid.UUID | None) -> bool:
+        if conversation_id is None:
+            return True
+        return self.allows(conversation_id) and (
+            self.meetings is None or conversation_id in self.meetings
+        )
 
 
 @dataclass(frozen=True)
@@ -328,7 +338,7 @@ class Assembler:
         transcript_ok = (
             session.conversation_id is not None
             and switches.on(Source.TRANSCRIPT)
-            and switches.allows(session.conversation_id)
+            and switches.allows_meeting(session.conversation_id)
         )
         lines: list[TranscriptLine] = []
         if transcript_ok and session.verbatim is None:
@@ -497,13 +507,13 @@ class Assembler:
             if (
                 r.kind == "transcript_segment"
                 and (s := segments.get(r.id))
-                and switches.allows(s.conversation_id)
+                and switches.allows_meeting(s.conversation_id)
             ):
                 body, cites = segment_texts[s.id], (r.id,)
             elif (
                 r.kind == "search_chunk"
                 and (found := search_chunks.get(r.id))
-                and switches.allows(found[0].conversation_id)
+                and switches.allows_meeting(found[0].conversation_id)
             ):
                 chunk, title = found
                 ref = f"R{len(blocks) + 1}"
@@ -531,7 +541,7 @@ class Assembler:
             elif (
                 r.kind == "summary_item"
                 and (i := items.get(r.id))
-                and switches.allows(i.conversation_id)
+                and switches.allows_meeting(i.conversation_id)
             ):
                 body, cites = item_texts.get(i.id, i.text), tuple(citations.get(r.id, ()))
             elif (
@@ -699,7 +709,7 @@ class Assembler:
         ids = [
             u for p in pins if p.item_type == PinnedItemType.CONVERSATION if (u := _uuid(p.item_id))
         ]
-        ids = [i for i in ids if i != session.conversation_id and switches.allows(i)]
+        ids = [i for i in ids if i != session.conversation_id and switches.allows_meeting(i)]
         conversations = db.scalars(
             restrict_to_accessible(
                 select(Conversation).where(Conversation.id.in_(ids)), user, Conversation.id
