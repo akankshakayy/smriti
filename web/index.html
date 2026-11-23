@@ -6,6 +6,15 @@
     <meta name="theme-color" content="#e8e1ff" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>Smriti</title>
+    <script>
+      // Set the theme before the first paint (lib/theme.ts takes over once loaded).
+      (function () {
+        var c = "system";
+        try { c = localStorage.getItem("smriti.theme") || "system"; } catch (e) {}
+        var dark = c === "dark" || (c !== "light" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { tokens } from "../api/client";
 import * as api from "../api/endpoints";
 import type { User } from "../api/types";
+import { applyTheme } from "../lib/theme";
 
 type AuthState =
   | { status: "loading" }
@@ -13,6 +14,8 @@ interface AuthValue {
   state: AuthState;
   signIn: (username: string, password: string) => Promise<void>;
   signOut: () => void;
+  /** Replace the signed-in user (e.g. after saving preferences). */
+  updateUser: (user: User) => void;
 }
 
 const AuthContext = createContext<AuthValue | null>(null);
@@ -22,7 +25,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loadUser = useCallback(async () => {
     try {
-      setState({ status: "signed_in", user: await api.me() });
+      const user = await api.me();
+      applyTheme(user.ui_theme ?? "system"); // the account's choice wins over the local cache
+      setState({ status: "signed_in", user });
     } catch {
       setState({ status: "signed_out" });
     }
@@ -55,8 +60,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(() => tokens.clear(), []);
+  const updateUser = useCallback(
+    (user: User) => setState((prev) => (prev.status === "signed_in" ? { status: "signed_in", user } : prev)),
+    [],
+  );
 
-  return <AuthContext.Provider value={{ state, signIn, signOut }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ state, signIn, signOut, updateUser }}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthValue {

@@ -19,6 +19,7 @@ export interface User {
   role: Role;
   is_active: boolean;
   auth_provider: string;
+  ui_theme?: "light" | "dark" | "system";
 }
 
 export interface DirectoryUser {

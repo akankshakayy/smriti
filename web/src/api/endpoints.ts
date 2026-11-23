@@ -35,6 +35,9 @@ export async function login(username: string, password: string): Promise<void> {
 
 export const me = () => request<User>("/auth/me");
 
+export const savePreferences = (prefs: { ui_theme: "light" | "dark" | "system" }) =>
+  request<User>("/auth/me/preferences", { method: "PUT", json: prefs });
+
 export const listConversations = () => request<Conversation[]>("/conversations");
 
 export const getConversation = (id: string) => request<Conversation>(`/conversations/${id}`);

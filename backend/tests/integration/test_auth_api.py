@@ -39,6 +39,27 @@ def test_login_and_me(client: TestClient, make_actor: MakeActor) -> None:
     assert "password_hash" not in body
 
 
+def test_theme_preference_is_saved_per_user_and_audited(
+    client: TestClient, make_actor: MakeActor, sessions: sessionmaker[Session]
+) -> None:
+    alice, bob = make_actor("alice"), make_actor("bob")
+    assert client.get("/auth/me", headers=alice.headers).json()["ui_theme"] == "system"
+
+    r = client.put("/auth/me/preferences", json={"ui_theme": "dark"}, headers=alice.headers)
+    assert r.status_code == 200 and r.json()["ui_theme"] == "dark"
+    assert client.get("/auth/me", headers=alice.headers).json()["ui_theme"] == "dark"
+    assert client.get("/auth/me", headers=bob.headers).json()["ui_theme"] == "system"
+
+    bad = client.put("/auth/me/preferences", json={"ui_theme": "neon"}, headers=alice.headers)
+    assert bad.status_code == 422
+    (entry,) = [
+        e
+        for e in audit_entries(sessions, AuditAction.EDIT)
+        if e.resource_type == "user_preferences"
+    ]
+    assert entry.details == {"ui_theme": {"from": "system", "to": "dark"}}
+
+
 def test_username_is_case_insensitive(client: TestClient, make_actor: MakeActor) -> None:
     make_actor("alice")
 
