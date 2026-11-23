@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import * as api from "../api/endpoints";
 import type { AnswerSource, Citation, Question, SwitchableSource } from "../api/types";
+import { SourcesButton } from "../components/SourcesButton";
 import { ErrorAlert, Loading } from "../components/ui";
 import { formatDateTime, formatTimestamp } from "../lib/format";
 import { useAsync, useInterval } from "../lib/useAsync";
@@ -225,6 +226,7 @@ function AnswerCard({ question: q }: { question: Question }) {
                     <Quote key={c.segment_id} citation={c} />
                   ))}
                 </div>
+                <SourcesButton segmentIds={claim.citations.map((c) => c.segment_id)} />
               </li>
             ))}
           </ol>

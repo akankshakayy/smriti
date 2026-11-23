@@ -1,5 +1,6 @@
 import { rawRequest, request, tokens, upload } from "./client";
 import type {
+  SourceLine,
   ActionPoint,
   ActionStatus,
   AssigneeStatus,
@@ -41,6 +42,10 @@ export const createConversation = (title: string, meeting_type: MeetingType) =>
 export const listSegments = (id: string) => request<Segment[]>(`/conversations/${id}/segments`);
 
 /** The current transcript version's summary; null until the worker has written it. */
+/** The cited lines the caller may see, in the order asked (plan 14.2). */
+export const getSources = (segmentIds: string[]) =>
+  request<SourceLine[]>(`/sources?${segmentIds.map((id) => `segment_ids=${encodeURIComponent(id)}`).join("&")}`);
+
 export const getSummary = (id: string) => request<Summary | null>(`/conversations/${id}/summary`);
 
 /** Hybrid search (keyword across scripts + meaning) over meetings you can access. */

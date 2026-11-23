@@ -12,8 +12,9 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { Segment, Summary, SummaryItem, SummaryItemKind } from "../api/types";
+import type { Segment, SourceLine, Summary, SummaryItem, SummaryItemKind } from "../api/types";
 import { formatTimestamp } from "../lib/format";
+import { SourcesButton } from "./SourcesButton";
 import { Empty } from "./ui";
 
 interface Props {
@@ -25,6 +26,9 @@ interface Props {
   /** Writing it failed (the error and a Retry button are shown above). */
   failed?: boolean;
   onCite: (segmentId: string) => void;
+  /** Play a cited line in this meeting's player (the Sources control). */
+  onJump?: (line: SourceLine) => void;
+  conversationId?: string;
 }
 
 const SECTIONS: { kind: SummaryItemKind; title: string; icon: ReactNode; none: string }[] = [
@@ -35,7 +39,7 @@ const SECTIONS: { kind: SummaryItemKind; title: string; icon: ReactNode; none: s
 
 /** What the meeting covered, decided and promised. Every item links to the transcript
  *  lines it rests on; an owner or deadline the transcript doesn't state shows as "unknown". */
-export function SummaryPanel({ summary, segments, pending, failed = false, onCite }: Props) {
+export function SummaryPanel({ summary, segments, pending, failed = false, onCite, onJump, conversationId }: Props) {
   if (!summary) {
     return (
       <section className="clay card rise">
@@ -82,7 +86,7 @@ export function SummaryPanel({ summary, segments, pending, failed = false, onCit
           {points.length > 0 ? (
             <ul className="summary-list">
               {points.map((item) => (
-                <ItemRow key={item.id} item={item} byId={byId} onCite={onCite} />
+                <ItemRow key={item.id} item={item} byId={byId} onCite={onCite} onJump={onJump} conversationId={conversationId} />
               ))}
             </ul>
           ) : (
@@ -100,7 +104,7 @@ export function SummaryPanel({ summary, segments, pending, failed = false, onCit
                 {items.length > 0 ? (
                   <ul className="summary-list">
                     {items.map((item) => (
-                      <ItemRow key={item.id} item={item} byId={byId} onCite={onCite} />
+                      <ItemRow key={item.id} item={item} byId={byId} onCite={onCite} onJump={onJump} conversationId={conversationId} />
                     ))}
                   </ul>
                 ) : (
@@ -122,10 +126,14 @@ function ItemRow({
   item,
   byId,
   onCite,
+  onJump,
+  conversationId,
 }: {
   item: SummaryItem;
   byId: Map<string, Segment>;
   onCite: (segmentId: string) => void;
+  onJump?: (line: SourceLine) => void;
+  conversationId?: string;
 }) {
   const assignable = item.kind === "commitment" || item.kind === "action_item";
   return (
@@ -165,6 +173,7 @@ function ItemRow({
           );
         })}
       </div>
+      <SourcesButton segmentIds={item.citations} onJump={onJump} conversationId={conversationId} />
     </li>
   );
 }

@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import * as api from "../api/endpoints";
 import type { ActionDeadline, ActionPoint, ActionStatus, AssigneeStatus } from "../api/types";
 import { useUser } from "../auth/AuthContext";
+import { SourcesButton } from "../components/SourcesButton";
 import { Empty, ErrorAlert, Loading } from "../components/ui";
 import { formatDate } from "../lib/format";
 import { useAsync } from "../lib/useAsync";
@@ -145,6 +146,7 @@ function ActionCard({ point: p, act }: { point: ActionPoint; act: (run: () => Pr
           <Link className="faint action-source" to={momentUrl(p.origin_conversation_id, p.evidence_segment_ids[0])}>
             <Link2 size={13} /> From “{p.origin_conversation_title ?? "a meeting"}”: hear where it was said
           </Link>
+          <SourcesButton segmentIds={p.evidence_segment_ids} />
         </div>
         <span className={STATUS_TONE[p.status]} data-status={p.status}>{STATUS_LABEL[p.status]}</span>
       </div>

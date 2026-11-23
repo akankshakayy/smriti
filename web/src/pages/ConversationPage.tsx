@@ -75,11 +75,35 @@ export function ConversationPage() {
   const failed = (stage: StageName) => stageOf(jobs.data, stage)?.state === "failed";
 
   const player = useTrackAudio(id);
+  const { playAt } = player;
   const activeId = useMemo(() => {
     if (!player.position) return undefined;
     const { source, ms } = player.position;
     return segments.data?.find((s) => s.source === source && s.start_ms <= ms && ms < s.end_ms)?.id;
   }, [player.position, segments.data]);
+
+  // A Sources line: show it and play the recording from that moment.
+  const jumpTo = useCallback(
+    (line: { segment_id: string; source: TrackSource | null; start_ms: number }) => {
+      showSegment(line.segment_id);
+      void playAt(line.source ?? "mic", line.start_ms);
+    },
+    [showSegment, playAt],
+  );
+
+  // Arrived from a Sources link elsewhere (?seg=…&play=1): start at that line once.
+  const segParam = params.get("seg");
+  const wantsPlay = params.get("play") === "1";
+  useEffect(() => {
+    if (!wantsPlay || !segParam || !segments.data) return;
+    const line = segments.data.find((s) => s.id === segParam);
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete("play");
+      return next;
+    }, { replace: true });
+    if (line) jumpTo({ segment_id: line.id, source: line.source, start_ms: line.start_ms });
+  }, [wantsPlay, segParam, segments.data, jumpTo, setParams]);
 
   if (conversation.error) {
     return (
@@ -169,6 +193,8 @@ export function ConversationPage() {
                 pending={status === "summarizing" && running}
                 failed={!summary.data && failed("summarize")}
                 onCite={showSegment}
+                onJump={jumpTo}
+                conversationId={c.id}
               />
             </>
           )}

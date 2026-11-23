@@ -313,3 +313,15 @@ export interface ActionPoint {
   closed_at: string | null;
   created_at: string;
 }
+
+/** A cited line behind a summary item, action point or answer (GET /sources). */
+export interface SourceLine {
+  segment_id: string;
+  conversation_id: string;
+  conversation_title: string;
+  start_ms: number;
+  end_ms: number;
+  speaker: string | null;
+  source: TrackSource | null;
+  text: string;
+}
