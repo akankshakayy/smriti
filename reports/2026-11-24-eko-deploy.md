@@ -96,5 +96,6 @@
 
 - **Password in my session output.** Your `.env` writes the server login as `Username = … / Password = …`. During the first read-only server check, my filter didn't hide that form, and the SSH password appeared in my tool output in that session (on your laptop, nowhere else). Since you want credentials never printed, consider changing it and moving to an SSH key.
 - **One step out of order.** `docs/eko-deploy-report` was deployed (as r0003) before its merge gate, because the live release needed the manifest fix to apply the allow-list. It differs from `main` only in that manifest line and in docs. The gate ran before the merge.
+- **Tests now ignore cloud settings in `.env`.** The merge gate for this report first failed (17 tests): your local `.env` now selects `claude_cli`, `sarvam` and `development`, and the tests read `.env`. Every test now starts on premises (an autouse fixture in `conftest.py`); tests about the cloud providers set them explicitly. Nothing was merged red.
 - **Restores need a server admin.** eko-deploy gives users no shell inside containers. The commands are in `docs/deployment.md`.
 - **The deployment is `ENVIRONMENT=development`** with cloud providers for allow-listed recordings only, as rule 1 requires. The sidebar shows the "dev only" badges.

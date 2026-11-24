@@ -75,3 +75,18 @@ def _no_real_embedding_calls(monkeypatch: pytest.MonkeyPatch) -> None:
         raise RuntimeError("a test called the real embedding endpoint; use a fake gateway")
 
     monkeypatch.setattr(OpenAICompatibleEmbeddings, "embed", refuse)
+
+
+@pytest.fixture(autouse=True)
+def _on_premises_providers(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Every test starts on premises, whatever a developer's .env selects (e.g.
+    LLM_PROVIDER=claude_cli for local trials): environment variables win over .env.
+    Tests about the cloud providers set them explicitly (monkeypatch, model_copy)."""
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("ASR_PROVIDER", "faster_whisper")
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "openai_compatible")
+    monkeypatch.setenv("CLOUD_ALLOWED_RECORDINGS", "")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
