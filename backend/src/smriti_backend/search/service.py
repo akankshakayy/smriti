@@ -256,7 +256,11 @@ def search(
     vector: list[uuid.UUID] = []
     if mode in (Mode.HYBRID, Mode.KEYWORD):
         keyword = keyword_ranking(db, user, query, filters, candidates)
-    if mode in (Mode.HYBRID, Mode.VECTOR):
+    if mode == Mode.HYBRID and embeddings is None:
+        # EMBEDDING_PROVIDER=none: keyword search by configuration, not an outage.
+        results.mode = Mode.KEYWORD
+        results.note = "keyword search only (no embedding model configured)"
+    elif mode in (Mode.HYBRID, Mode.VECTOR):
         try:
             if embeddings is None:
                 raise LLMConfigError("no embedding gateway configured")

@@ -2,6 +2,7 @@
 
     python -m smriti_backend.cli create-admin --username alice [--display-name "Alice"]
     python -m smriti_backend.cli token-gap    # token counters vs real counts in llm_snapshots
+    python -m smriti_backend.cli bootstrap-admin   # deployment start: ADMIN_BOOTSTRAP_* (once)
 
 The password is read from an interactive prompt, or from stdin with --password-stdin.
 """
@@ -47,6 +48,36 @@ def create_admin(username: str, display_name: str | None, password: str) -> None
         print(f"created admin {user.username!r} ({user.id})")
 
 
+def bootstrap_admin() -> int:
+    """Create the deployment's first admin from ADMIN_BOOTSTRAP_USERNAME / _PASSWORD
+    (a write-only secret). Does nothing when unset or when the user exists: an
+    existing account is never changed, so leaving the secret set cannot reset it."""
+    from sqlalchemy import select
+
+    from smriti_backend.auth.models import User
+    from smriti_backend.settings import get_settings
+
+    s = get_settings()
+    if not s.admin_bootstrap_username or s.admin_bootstrap_password is None:
+        return 0
+    with get_sessionmaker()() as session:
+        exists = session.scalar(select(User.id).where(User.username == s.admin_bootstrap_username))
+    if exists is not None:
+        print(
+            f"admin bootstrap: {s.admin_bootstrap_username!r} exists, nothing changed "
+            "(remove ADMIN_BOOTSTRAP_PASSWORD)"
+        )
+        return 0
+    try:
+        create_admin(
+            s.admin_bootstrap_username, None, s.admin_bootstrap_password.get_secret_value()
+        )
+    except (UsernameTakenError, InvalidUsernameError, WeakPasswordError) as exc:
+        print(f"admin bootstrap failed: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def token_gap_report() -> int:
     """How far the context engine's token counts are from the model's real ones."""
     from smriti_backend.context.tokens import EstimatingCounter, get_token_counter, token_gap
@@ -75,9 +106,12 @@ def main(argv: list[str] | None = None) -> int:
     admin.add_argument("--display-name")
     admin.add_argument("--password-stdin", action="store_true", help="read password from stdin")
     commands.add_parser("token-gap", help="token counters against real counts in llm_snapshots")
+    commands.add_parser("bootstrap-admin", help="create the first admin from ADMIN_BOOTSTRAP_*")
     args = parser.parse_args(argv)
     if args.command == "token-gap":
         return token_gap_report()
+    if args.command == "bootstrap-admin":
+        return bootstrap_admin()
 
     try:
         create_admin(args.username, args.display_name, _read_password(args.password_stdin))

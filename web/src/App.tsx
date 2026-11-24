@@ -5,6 +5,7 @@ import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { Layout } from "./components/Layout";
 import { Backdrop, Empty, Loading } from "./components/ui";
+import { AdminStatusPage } from "./pages/AdminStatusPage";
 import { AdminUsersPage } from "./pages/AdminUsersPage";
 import { ActionBoardPage } from "./pages/ActionBoardPage";
 import { InboxPage } from "./pages/InboxPage";
@@ -47,7 +48,7 @@ export function App() {
   return (
     <AuthProvider>
       <Backdrop />
-      <BrowserRouter>
+      <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "") || undefined}>
         <Gate>
           <Routes>
             <Route element={<Layout />}>
@@ -57,6 +58,14 @@ export function App() {
               <Route path="ask" element={<AskPage />} />
               <Route path="actions" element={<ActionBoardPage />} />
               <Route path="inbox" element={<InboxPage />} />
+              <Route
+                path="admin/status"
+                element={
+                  <AdminOnly>
+                    <AdminStatusPage />
+                  </AdminOnly>
+                }
+              />
               <Route
                 path="admin/users"
                 element={

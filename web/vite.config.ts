@@ -8,6 +8,9 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, ".", "");
   const apiUrl = env.SMRITI_API_URL || "http://127.0.0.1:8000";
   return {
+    // A deployment serves the app under a path (eko-deploy: /<project>/); VITE_BASE_PATH
+    // sets it at build time, e.g. VITE_BASE_PATH=/smriti/ npm run build. Default: /.
+    base: env.VITE_BASE_PATH || "/",
     plugins: [react()],
     server: {
       port: Number(env.WEB_PORT || 5173),

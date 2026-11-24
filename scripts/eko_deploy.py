@@ -1,0 +1,134 @@
+"""Deploy Smriti to the R730 with eko-deploy, from this laptop (docs/deployment.md).
+
+    python scripts/eko_deploy.py upload    # committed HEAD -> ~/conversational_intelligence/smriti
+    python scripts/eko_deploy.py init      # register the project (first time only)
+    python scripts/eko_deploy.py secrets   # generate POSTGRES_PASSWORD / JWT_SECRET if missing;
+                                           # SARVAM_API_KEY, CLAUDE_CODE_OAUTH_TOKEN and
+                                           # CLOUD_ALLOWED_RECORDINGS from .env
+    python scripts/eko_deploy.py admin-password   # you type the first admin's password
+    python scripts/eko_deploy.py deploy    # build, verify, publish (eko-deploy deploy smriti)
+    python scripts/eko_deploy.py status | logs [--service postgres] | restart | history
+    python scripts/eko_deploy.py run <eko-deploy args...>   # anything else
+
+The server login comes from .env (LLM_SERVER_* or hostname/port/Username/Password),
+as for `make llm-tunnel`; the password reaches ssh only through SSH_ASKPASS. Secret
+values go from .env (or the generator) straight into `eko-deploy secret set --stdin`
+over ssh: they are never printed, never on a command line, never in a file on the
+server outside eko-deploy's own store.
+"""
+
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from llm_tunnel import ENV_FILE, load_server, parse_env, ssh_env  # noqa: E402
+
+SLUG = "smriti"
+REMOTE_DIR = "conversational_intelligence/smriti"  # below the home directory
+GENERATED = {  # created once on the server, never copied from the laptop
+    "POSTGRES_PASSWORD": lambda: secrets.token_urlsafe(32),
+    "JWT_SECRET": lambda: secrets.token_urlsafe(48),
+}
+FROM_ENV = ("SARVAM_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLOUD_ALLOWED_RECORDINGS")
+
+
+def env_values() -> dict[str, str]:
+    """.env as KEY -> value (keys upper-case as written)."""
+    return {k.upper(): v for k, v in parse_env(ENV_FILE.read_text()).items()}
+
+
+def ssh(
+    command: str, *, stdin: bytes | None = None, tty: bool = False, capture: bool = False
+) -> subprocess.CompletedProcess[bytes]:
+    server = load_server(ENV_FILE.read_text())
+    env = ssh_env(server)
+    env.setdefault("DISPLAY", ":0")
+    argv = ["ssh", "-p", str(server.port), "-o", "ConnectTimeout=20"]
+    if tty:
+        argv.append("-t")
+    argv += [f"{server.user}@{server.host}", command]
+    return subprocess.run(argv, input=stdin, env=env, check=False, capture_output=capture)
+
+
+def upload() -> int:
+    """The committed HEAD (git archive: tracked files only, no .env, no data)."""
+    if subprocess.run(["git", "diff", "--quiet", "HEAD"], cwd=ROOT).returncode != 0:
+        print("note: uncommitted changes are NOT uploaded (git archive HEAD)")
+    archive = subprocess.run(
+        ["git", "archive", "--format=tar", "HEAD"], cwd=ROOT, capture_output=True, check=True
+    ).stdout
+    commit = subprocess.run(
+        ["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True
+    ).stdout.strip()
+    return ssh(
+        f'set -e; d=~/{REMOTE_DIR}; rm -rf "$d.new"; mkdir -p "$d.new"; '
+        f'tar -x -C "$d.new"; echo {commit} > "$d.new/DEPLOYED_COMMIT"; '
+        f'rm -rf "$d.old"; if [ -d "$d" ]; then mv "$d" "$d.old"; fi; mv "$d.new" "$d"; '
+        f'rm -rf "$d.old"; echo uploaded {commit} to "$d"',
+        stdin=archive,
+    ).returncode
+
+
+def set_secret(name: str, value: str) -> int:
+    return ssh(f"eko-deploy secret set --stdin {SLUG} {name}", stdin=value.encode()).returncode
+
+
+def push_secrets() -> int:
+    env = env_values()
+    listed = ssh(f"eko-deploy secret list {SLUG}", capture=True).stdout.decode()
+    failures = 0
+    for name, make in GENERATED.items():
+        if name in listed:
+            print(f"{name}: already set on the server (kept)")
+            continue
+        failures += ssh(
+            f"eko-deploy secret set --stdin {SLUG} {name}", stdin=make().encode()
+        ).returncode
+        print(f"{name}: generated and set")
+    for name in FROM_ENV:
+        value = env.get(name)
+        if not value:
+            print(f"{name}: not in .env, skipped")
+            continue
+        failures += ssh(
+            f"eko-deploy secret set --stdin {SLUG} {name}", stdin=value.encode()
+        ).returncode
+        print(f"{name}: set from .env")
+    print(
+        "ADMIN_BOOTSTRAP_PASSWORD is never taken from a file: type it yourself with\n"
+        "  python scripts/eko_deploy.py admin-password"
+    )
+    return 1 if failures else 0
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        print(__doc__)
+        return 2
+    cmd, rest = argv[0], argv[1:]
+    if cmd == "upload":
+        return upload()
+    if cmd == "init":
+        return ssh(f"eko-deploy init {SLUG} --dir ~/{REMOTE_DIR}").returncode
+    if cmd == "secrets":
+        return push_secrets()
+    if cmd == "admin-password":
+        # eko-deploy's own hidden prompt, on your terminal.
+        return ssh(f"eko-deploy secret set {SLUG} ADMIN_BOOTSTRAP_PASSWORD", tty=True).returncode
+    if cmd == "deploy":
+        return ssh(f"cd ~/{REMOTE_DIR} && eko-deploy deploy --no-prompt {SLUG}").returncode
+    if cmd in ("status", "restart", "history"):
+        return ssh(f"eko-deploy {cmd} {SLUG}").returncode
+    if cmd == "logs":
+        return ssh("eko-deploy logs " + " ".join([*rest, SLUG])).returncode
+    if cmd == "run":
+        return ssh("eko-deploy " + " ".join(rest)).returncode
+    print(f"unknown command {cmd!r}\n{__doc__}")
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

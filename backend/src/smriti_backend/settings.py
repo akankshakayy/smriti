@@ -54,6 +54,22 @@ class Settings(BaseSettings):
 
     # Relative paths resolve against the working directory (the repo root via make).
     storage_dir: Path = Path("data/storage")
+    # Deployment (`smriti_backend.serve`): the built web app to serve at / (empty: API
+    # only, as in development where Vite serves the web app).
+    web_dist_dir: Path | None = None
+    # First start of a deployment: create this admin if no user has the name. The
+    # password comes only from a write-only secret typed at a hidden prompt; an
+    # existing user is never changed. Remove both once the admin exists.
+    admin_bootstrap_username: str | None = None
+    admin_bootstrap_password: SecretStr | None = None
+    # Backups (deployment): nightly Postgres dump + storage copy into BACKUP_DIR at
+    # BACKUP_HOUR (LOCAL_TIMEZONE), kept BACKUP_KEEP_DAYS, each dump restore-tested
+    # into a scratch database. Empty BACKUP_DIR: no backups (development).
+    backup_dir: Path | None = None
+    backup_hour: int = Field(default=2, ge=0, le=23)
+    backup_keep_days: int = Field(default=14, ge=1)
+    # The deployment's own /health check: seconds between checks (failures are logged).
+    health_check_interval_seconds: float = Field(default=300.0, gt=0)
     # Largest accepted audio track upload. A 3-hour 48 kHz stereo WAV is about 2 GiB.
     max_upload_bytes: int = Field(default=4 * 1024**3, gt=0)
 
@@ -135,6 +151,10 @@ class Settings(BaseSettings):
     # Embeddings for search: an OpenAI-compatible /embeddings endpoint on premises (the
     # server's Ollama through `make llm-tunnel`). Empty base URL: the LLM's.
     embedding_base_url: str | None = None
+    # openai_compatible: the endpoint above (bge-m3 on Ollama). none: no embedding model
+    # (e.g. a deployment that cannot reach Ollama): chunks are indexed without vectors
+    # and search uses keyword matching only (full-text, typos, glossary spellings).
+    embedding_provider: Literal["openai_compatible", "none"] = "openai_compatible"
     embedding_model: str = "bge-m3"
     # Must match the model and the search_chunks.embedding column (bge-m3: 1024).
     embedding_dimensions: int = Field(default=1024, ge=1)
@@ -235,7 +255,15 @@ class Settings(BaseSettings):
     def _empty_means_llm_endpoint(cls, value: object) -> object:
         return None if value == "" else value
 
-    @field_validator("llm_api_key", "sarvam_api_key", mode="before")
+    @field_validator(
+        "llm_api_key",
+        "sarvam_api_key",
+        "admin_bootstrap_password",
+        "web_dist_dir",
+        "backup_dir",
+        "admin_bootstrap_username",
+        mode="before",
+    )
     @classmethod
     def _empty_means_no_key(cls, value: object) -> object:
         return None if value == "" else value

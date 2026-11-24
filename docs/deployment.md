@@ -1,0 +1,154 @@
+# Deploying Smriti (eko-deploy on the R730)
+
+Smriti runs on the EKO R730 (`indev.eko.in`) through **eko-deploy**, the server's
+self-service platform: it builds the image, runs the containers behind nginx at
+
+**https://indev.eko.in/smriti/** (Let's Encrypt TLS; Smriti login required)
+
+and keeps releases, secrets, logs and rollback. Everything below runs from your
+laptop with `scripts/eko_deploy.py`, which logs in to the server with the details in
+your `.env` (`hostname`, `port`, `Username`, `Password`, or `LLM_SERVER_*`) and
+never prints them.
+
+## What runs
+
+| Container | What | Limits |
+|---|---|---|
+| `web` (image from `deploy/Dockerfile`) | `python -m smriti_backend.ops.supervisor`: migrations, first admin, API + web app (`smriti_backend.serve`, port 8080; API under `/api`), the worker, the nightly backup, `/health` checks | 2 GB, 2 CPUs |
+| `postgres` (`pgvector/pgvector:0.8.0-pg16`) | the database, only on the project's private network (never published) | 768 MB, 1 CPU |
+
+Volumes (kept across releases and rollbacks): `pgdata` (database), `storage`
+(`/data`: recordings, transcripts' raw output, temporary files), `backups`
+(`/backups`). eko-deploy restarts a container that stops (`unless-stopped`), also
+after a reboot, and rotates container logs (10 MB × 3 per container).
+
+**Configuration** (`eko-deploy.toml`): `ENVIRONMENT=development`, Claude Code for
+every LLM call (`LLM_PROVIDER=claude_cli`), Sarvam for speech-to-text
+(`ASR_PROVIDER=sarvam`), **keyword-only search** (`EMBEDDING_PROVIDER=none`: the
+containers cannot reach the server's Ollama), diarization on the container's CPU.
+
+**Rule 1 (CLAUDE.md):** Claude and Sarvam are cloud services. They only process
+recordings whose ids are in the `CLOUD_ALLOWED_RECORDINGS` secret. A new recording
+is refused at transcription (job failed, audited) until its id is added; then
+restart and retry the stage (see below). The sidebar shows "Claude (cloud) – dev
+only" and "Sarvam (cloud) – dev only".
+
+## Secrets (write-only, eko-deploy's store; never in a file of the repo)
+
+| Secret | Where it comes from |
+|---|---|
+| `POSTGRES_PASSWORD`, `JWT_SECRET` | generated once by `eko_deploy.py secrets` (never copied from the laptop) |
+| `SARVAM_API_KEY` | your `.env` → `eko_deploy.py secrets` |
+| `CLAUDE_CODE_OAUTH_TOKEN` | run `claude setup-token` on your laptop, put the token in `.env` → `eko_deploy.py secrets` |
+| `CLOUD_ALLOWED_RECORDINGS` | comma-separated conversation ids in your `.env` → `eko_deploy.py secrets` |
+| `ADMIN_BOOTSTRAP_PASSWORD` | you type it: `eko_deploy.py admin-password` (hidden prompt) |
+
+The first admin (`ADMIN_BOOTSTRAP_USERNAME=akanksha`) is created on the first start
+if no such user exists; an existing account is never changed. Once you have logged
+in, remove the password: `python scripts/eko_deploy.py run secret unset smriti ADMIN_BOOTSTRAP_PASSWORD`.
+
+## First deployment
+
+```
+python scripts/eko_deploy.py upload           # committed main -> ~/conversational_intelligence/smriti
+python scripts/eko_deploy.py init             # register project "smriti" (once)
+python scripts/eko_deploy.py secrets          # generated + from .env
+python scripts/eko_deploy.py admin-password   # type the admin password
+python scripts/eko_deploy.py deploy           # build (≈10 min the first time), verify, publish
+python scripts/eko_deploy.py status
+```
+
+## Update to a new version
+
+Merge to `main` as usual, then:
+
+```
+python scripts/eko_deploy.py upload && python scripts/eko_deploy.py deploy
+```
+
+eko-deploy builds the new release next to the running one (blue/green), waits until
+`/api/health` answers, then switches the route. Migrations run on start. The
+Postgres sidecar is not recreated (its data volume stays); after changing its
+settings in `eko-deploy.toml`, run `python scripts/eko_deploy.py run recreate-service smriti postgres` first.
+
+**Roll back:** `python scripts/eko_deploy.py run rollback smriti` (data volumes are
+untouched; a release whose migrations changed the database cannot always run on the
+newer schema: check the migration before rolling back across one).
+
+## Allow a recording for Claude and Sarvam
+
+1. Upload it in the app; copy its id from the address bar (`/conversations/<id>`).
+2. Add it to `CLOUD_ALLOWED_RECORDINGS` in your `.env` (comma-separated).
+3. `python scripts/eko_deploy.py secrets && python scripts/eko_deploy.py restart`
+4. On the meeting page, retry the failed stage (or `POST /conversations/{id}/stages/transcribe/retry`).
+
+## Restart
+
+```
+python scripts/eko_deploy.py restart                         # the app (API + worker)
+python scripts/eko_deploy.py run restart --service postgres smriti
+```
+
+## Logs
+
+```
+python scripts/eko_deploy.py logs                        # app: API, worker, backups, health
+python scripts/eko_deploy.py logs --service postgres
+python scripts/eko_deploy.py run logs --release r0003 --build smriti   # a build log
+```
+
+What to look for: `HEALTH FAILED` / `HEALTH RECOVERED` (the supervisor's own
+`/api/health` check every 5 minutes), `BACKUP FAILED` / `backup ok`, `job ... failed`
+(a pipeline stage), `CloudNotAllowedError` (a recording not on the allow-list),
+`ClaudeNotLoggedInError` (the Claude token expired or is missing),
+`SarvamConfigError` (key or audio problem). eko-deploy keeps the last 30 MB per
+container; the app logs no meeting text.
+
+## Monitoring
+
+- **Status page** (admins): sidebar → *Status*, or `GET /api/admin/status`: health
+  checks, jobs waiting / running / failed in 24 h, the last backup and its restore
+  test, free disk, providers, release.
+- `eko-deploy status smriti` (`python scripts/eko_deploy.py status`): containers,
+  health, CPU and memory.
+- eko-deploy's own verification (`python scripts/eko_deploy.py run verify smriti`).
+
+Alerts by email or Teams come later.
+
+## Backups and restore
+
+Nightly at 02:00 IST the app writes into the `backups` volume:
+`db/smriti-<time>.dump` (pg_dump custom format) and
+`storage/storage-<time>.tar.gz`, keeps 14 days, and **restores every dump into a
+scratch database** (`smriti_restore_test`), compares tables, migration and row
+counts with the live database, and drops it. The result is `last.json`, shown on
+the status page; failures log `BACKUP FAILED`.
+
+The backups are on the same physical disk as the data (the server has one disk):
+they protect against mistakes and corruption, not against losing the disk. Ask IT
+for a second disk or a NAS path to copy them to.
+
+**Restore** (into the live database; stop using the app first). eko-deploy has no
+shell into containers, so restoring is an administrator task on the server:
+
+```
+# on the server, as an eko-deploy admin (or ask one):
+docker exec eko-smriti-web ls /backups/db                         # pick a dump
+docker exec eko-smriti-web sh -c 'PGPASSWORD=$POSTGRES_PASSWORD pg_restore --clean --if-exists --no-owner \
+  -h postgres -U smriti -d smriti /backups/db/smriti-<time>.dump'
+docker exec eko-smriti-web sh -c 'cd /data && tar -xzf /backups/storage/storage-<time>.tar.gz --strip-components=1'
+python scripts/eko_deploy.py restart
+```
+
+(The container names follow `eko-<project>-<service>`; check them with
+`python scripts/eko_deploy.py status`.)
+
+## Local check of the image (before deploying)
+
+```
+docker build -f deploy/Dockerfile -t smriti-local:test .
+```
+
+The report `reports/2026-11-24-eko-deploy.md` shows how it was smoke-tested under
+the same restrictions (read-only filesystem, non-root user, tmpfs, volumes, a
+pgvector sidecar).

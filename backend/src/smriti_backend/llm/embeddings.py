@@ -109,8 +109,12 @@ class EmbeddingGateway:
 
 
 @lru_cache
-def get_embedding_gateway() -> EmbeddingGateway:
+def get_embedding_gateway() -> EmbeddingGateway | None:
+    """None with EMBEDDING_PROVIDER=none: callers index without vectors and search by
+    keyword only."""
     s = get_settings()
+    if s.embedding_provider == "none":
+        return None
     sessions = get_sessionmaker()
     return EmbeddingGateway(
         OpenAICompatibleEmbeddings(s),

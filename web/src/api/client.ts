@@ -4,7 +4,9 @@
 
 import type { TokenResponse } from "./types";
 
-export const API_BASE = "/api";
+// "/api" in development (the Vite proxy); "<base path>api" in a deployment served
+// under a path, e.g. /smriti/api (smriti_backend.serve mounts the API at /api).
+export const API_BASE = `${import.meta.env.BASE_URL}api`;
 const REFRESH_KEY = "smriti.refresh";
 
 export class ApiError extends Error {
