@@ -18,13 +18,20 @@ const STATUS = {
     restore_test_ok: true, restore_test_seconds: 4.2,
   },
   disk: { total_bytes: 1.8e12, free_bytes: 2.8e11 },
+  asr: {
+    chain: ["sarvam", "faster_whisper"], sarvam_today_hours: 0.5, sarvam_month_hours: 8.4,
+    sarvam_budget_hours: 10, sarvam_budget_percent: 84, fallback_meetings: 1,
+  },
 };  // prettier-ignore
 
 describe("AdminStatusPage", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("shows health, processing, the backup with its restore test, and the deployment", async () => {
-    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(new Response(JSON.stringify(STATUS), { status: 200 }))));
+    const FALLBACKS = [{ conversation_id: "abcdef12-0000-0000-0000-000000000000", provider: "faster_whisper", fallback_reason: "credits_exhausted", transcribed_at: "2026-11-24T09:00:00Z", allowed_for_cloud: true }];  // prettier-ignore
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) =>
+      Promise.resolve(new Response(JSON.stringify(String(input).endsWith("/admin/fallback-meetings") ? FALLBACKS : STATUS), { status: 200 })),
+    ));  // prettier-ignore
     render(<AdminStatusPage />);
     expect(await screen.findByText("Healthy")).toBeInTheDocument();
     expect(screen.getByText("database: ok")).toBeInTheDocument();
@@ -34,5 +41,10 @@ describe("AdminStatusPage", () => {
     expect(screen.getByText(/restore test passed/)).toBeInTheDocument();
     expect(screen.getByText(/LLM: claude_cli · Speech: sarvam · Search embeddings: none/)).toBeInTheDocument();
     expect(screen.getByText(/2 recording\(s\) allowed/)).toBeInTheDocument();
+    expect(screen.getByText("Order: sarvam → faster_whisper")).toBeInTheDocument();
+    expect(screen.getByText(/this month: 8.40 h of 10 h/)).toBeInTheDocument();
+    expect(screen.getByText("84% of the monthly budget")).toBeInTheDocument();
+    expect(await screen.findByText(/Sarvam had no credits left/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Re-transcribe all with Sarvam/ })).toBeInTheDocument();
   });
 });

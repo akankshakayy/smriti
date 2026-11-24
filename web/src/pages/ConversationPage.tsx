@@ -15,6 +15,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import * as api from "../api/endpoints";
 import type { Segment, StageName, TrackSource } from "../api/types";
 import { useUser } from "../auth/AuthContext";
+import { FallbackBanner } from "../components/FallbackBanner";
 import { PipelineProblems } from "../components/PipelineProblems";
 import { PipelineStepper } from "../components/PipelineStepper";
 import { DeleteMeetingPanel } from "../components/DeleteMeetingPanel";
@@ -155,6 +156,14 @@ export function ConversationPage() {
         <div className="stack" style={{ gap: 24 }}>
           <ErrorAlert error={jobs.error} />
           <PipelineProblems status={jobs.data} canRetry={canEdit} onRetry={retry} />
+          <FallbackBanner
+            conversation={c}
+            canRetranscribe={
+              (c.owner_id === user.id || user.role === "admin") &&
+              (uiSettings.data?.cloud_providers ?? []).includes("sarvam")
+            }
+            onQueued={() => void reloadAll()}
+          />
 
           {status !== "awaiting_audio" && jobs.data?.state === "idle" && status !== "summarized" && (
             <div className="clay rise">

@@ -89,6 +89,35 @@ newer schema: check the migration before rolling back across one).
 
 Best done **before** pressing *Start processing*: then nothing has to be retried.
 
+## Transcription fallback and the Sarvam credit meter (plan 4.11)
+
+`ASR_PROVIDERS="sarvam,faster_whisper"`: Sarvam first; **Whisper on the app's own CPU**
+takes over when
+
+- Sarvam has **no credits** (402 `insufficient_quota_error`, or 429
+  `seat_budget_exhausted_error`): at once;
+- Sarvam keeps **rate-limiting** (429) after `SARVAM_RATE_LIMIT_RETRIES` (5) retries with
+  backoff (1, 2, 4, 8, 16 s);
+- Sarvam is **down** (5xx, network, a job stuck past `SARVAM_JOB_TIMEOUT_SECONDS`) for longer
+  than `SARVAM_FALLBACK_AFTER_SECONDS` (600 s);
+- the meeting is **not in `CLOUD_ALLOWED_RECORDINGS`** (Whisper is on premises, so any
+  meeting may use it; no alert for this case).
+
+A **rejected key** (403 `invalid_api_key_error`) does not fall back: the job fails and every
+admin gets an Inbox notification "Sarvam rejected its API key". A real fallback also
+notifies admins, and the meeting page shows "Transcribed with fallback (Whisper)" with the
+reason.
+
+**Credit meter:** the app counts the audio seconds it sends to Sarvam (Sarvam has no
+balance API) per day and month; the Status page shows today, this month and
+`SARVAM_MONTHLY_BUDGET_HOURS`; admins are notified once a month at 80% and at 100%. Top
+up credits on Sarvam's dashboard (Settings → Billing); the meter does not stop Sarvam.
+
+**Re-transcribe with Sarvam** (after topping up): on the meeting page (owner) or on the
+Status page (admins: one meeting or *Re-transcribe all with Sarvam*). It adds a new raw
+version (nothing is overwritten) and the later steps rerun on it. Only for meetings in
+`CLOUD_ALLOWED_RECORDINGS`.
+
 ## Restart
 
 A restart keeps the container's environment: **after changing a secret, deploy**

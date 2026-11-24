@@ -1,8 +1,9 @@
 import { Activity, CheckCircle2, RefreshCw, XCircle } from "lucide-react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import * as api from "../api/endpoints";
 import { CLOUD_LABELS } from "../components/CloudBadge";
+import { FALLBACK_REASONS } from "../components/FallbackBanner";
 import { ErrorAlert, Loading } from "../components/ui";
 import { useAsync } from "../lib/useAsync";
 
@@ -96,6 +97,8 @@ export function AdminStatusPage() {
             )}
           </section>
 
+          {s.asr && <SpeechCard asr={s.asr} />}
+
           <section className="clay card" aria-label="Deployment">
             <h2 className="card-title">Deployment</h2>
             <p>
@@ -118,5 +121,72 @@ export function AdminStatusPage() {
         </div>
       ) : null}
     </>
+  );
+}
+
+/** Speech recognition: the provider chain, the Sarvam credit meter, and meetings
+ *  transcribed by a fallback, which admins can re-transcribe with Sarvam (4.11). */
+function SpeechCard({ asr }: { asr: NonNullable<api.SystemStatus["asr"]> }) {
+  const fallbacks = useAsync(api.listFallbackMeetings, []);
+  const [results, setResults] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const pct = asr.sarvam_budget_percent;
+
+  async function run(ids: string[] | null) {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const out = await api.retranscribeMany(ids);
+      setResults((prev) => ({
+        ...prev,
+        ...Object.fromEntries(out.map((r) => [r.conversation_id, r.queued ? "queued" : (r.reason ?? "skipped")])),
+      }));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="clay card" aria-label="Speech recognition">
+      <h2 className="card-title">Speech recognition</h2>
+      <p>Order: {asr.chain.join(" → ")}</p>
+      <p>
+        Sarvam today: {asr.sarvam_today_hours.toFixed(2)} h · this month: {asr.sarvam_month_hours.toFixed(2)} h
+        {asr.sarvam_budget_hours ? ` of ${asr.sarvam_budget_hours} h` : ""}
+      </p>
+      {pct != null && (
+        <p>
+          <State ok={pct < 80}>{pct}% of the monthly budget</State>
+        </p>
+      )}
+      <p className={asr.fallback_meetings ? "danger-text" : "muted"}>
+        {asr.fallback_meetings} meeting(s) transcribed by a fallback
+      </p>
+      <ErrorAlert error={error ?? fallbacks.error} />
+      {(fallbacks.data ?? []).length > 0 && (
+        <>
+          <ul className="fallback-list">
+            {(fallbacks.data ?? []).map((m) => (
+              <li key={m.conversation_id}>
+                <code>{m.conversation_id.slice(0, 8)}</code> · {FALLBACK_REASONS[m.fallback_reason] ?? m.fallback_reason}
+                {results[m.conversation_id] ? (
+                  <span className="muted"> · {results[m.conversation_id]}</span>
+                ) : (
+                  <button type="button" className="btn btn-sm" disabled={busy} onClick={() => run([m.conversation_id])}>
+                    Re-transcribe with Sarvam
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="btn btn-sm btn-primary" disabled={busy} onClick={() => run(null)}>
+            <RefreshCw size={14} /> Re-transcribe all with Sarvam
+          </button>
+        </>
+      )}
+    </section>
   );
 }

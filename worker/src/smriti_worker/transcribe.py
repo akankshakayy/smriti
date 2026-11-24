@@ -13,12 +13,14 @@ later stages follow the newest one. `python -m smriti_worker retranscribe <id>`.
 import json
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend import cloud
+from smriti_backend.asr_usage import record_usage
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.conversations.confidence import words_rows
@@ -30,10 +32,11 @@ from smriti_backend.conversations.models import (
     TranscriptSegment,
 )
 from smriti_backend.jobs import JobQueue
+from smriti_backend.notifications.admins import notify_admins
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.settings import Settings, get_settings
 from smriti_backend.storage import Storage
-from smriti_worker.asr import AsrResult, Transcriber, provider_of
+from smriti_worker.asr import AsrResult, ProviderUnavailable, Transcriber, provider_of
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +115,7 @@ def transcribe_conversation(
     queue: JobQueue,
     replaces: uuid.UUID | None = None,
     settings: Settings | None = None,
+    fallbacks: Sequence[Transcriber] = (),
 ) -> uuid.UUID | None:
     """Create a raw ASR transcript version and enqueue the `diarize` stage in the
     same transaction. With `replaces`, a new version next to that one. Returns its
@@ -121,32 +125,68 @@ def transcribe_conversation(
         logger.info("conversation %s: raw transcript already done", conversation_id)
         return None
 
-    provider = provider_of(transcriber)
-    is_cloud = bool(getattr(transcriber, "is_cloud", False))
-    if is_cloud:
-        # Rule 1: a cloud recognizer only in development, only for approved
-        # recordings. Checked before any audio leaves; refusals are audited.
-        try:
-            cloud.check_allowed(
-                settings or get_settings(), {conversation_id}, what=f"ASR_PROVIDER={provider}"
-            )
-        except cloud.CloudNotAllowedError as exc:
-            cloud.audit_refusal(
-                sessions,
-                provider=provider,
-                purpose="transcribe",
-                conversation_ids={conversation_id},
-                reason=str(exc),
-            )
-            raise
-
-    # No database transaction is held during recognition, which can take longer
-    # than the meeting itself on a CPU.
+    settings = settings or get_settings()
+    chain = [transcriber, *fallbacks]
+    attempts: list[dict[str, str]] = []
     results: list[tuple[_Track, AsrResult]] = []
-    for track in tracks:
-        logger.info("transcribing %s track of %s", track.source.value, conversation_id)
-        with storage.open(track.storage_key) as audio:
-            results.append((track, transcriber.transcribe(audio)))
+    used: Transcriber | None = None
+    for position, candidate in enumerate(chain):
+        last = position == len(chain) - 1
+        name = provider_of(candidate)
+        if getattr(candidate, "is_cloud", False):
+            # Rule 1: a cloud recognizer only in development, only for approved
+            # recordings. Checked before any audio leaves; refusals are audited. An
+            # on-prem provider later in the chain may still transcribe the meeting.
+            try:
+                cloud.check_allowed(settings, {conversation_id}, what=f"ASR_PROVIDER={name}")
+            except cloud.CloudNotAllowedError as exc:
+                cloud.audit_refusal(
+                    sessions,
+                    provider=name,
+                    purpose="transcribe",
+                    conversation_ids={conversation_id},
+                    reason=str(exc),
+                )
+                if last:
+                    raise
+                attempts.append(
+                    {"provider": name, "outcome": "skipped", "reason": "not_allowed_for_cloud"}
+                )
+                continue
+        # No database transaction is held during recognition, which can take longer
+        # than the meeting itself on a CPU.
+        try:
+            results = []
+            for track in tracks:
+                logger.info(
+                    "transcribing %s track of %s with %s", track.source.value, conversation_id, name
+                )
+                with storage.open(track.storage_key) as audio:
+                    results.append((track, candidate.transcribe(audio)))
+        except ProviderUnavailable as exc:
+            attempts.append(
+                {
+                    "provider": name,
+                    "outcome": "unavailable",
+                    "reason": exc.reason,
+                    "error": str(exc)[:500],
+                }
+            )
+            logger.warning(
+                "conversation %s: %s unavailable (%s): %s", conversation_id, name, exc.reason, exc
+            )
+            if last:
+                raise
+            continue
+        used = candidate
+        break
+    assert used is not None  # every path without a result raised
+    transcriber = used
+    provider = provider_of(used)
+    attempts.append({"provider": provider, "outcome": "used"})
+    # Why the first provider did not make it (None: it did).
+    fallback_reason = next((a["reason"] for a in attempts if a["outcome"] != "used"), None)
+    billed = sum(r.billed_seconds or 0.0 for _, r in results)
 
     transcript_id = uuid.uuid4()
     raw_key = f"conversations/{conversation_id}/transcripts/{transcript_id}/raw_asr.json"
@@ -155,6 +195,9 @@ def transcribe_conversation(
         "conversation_id": str(conversation_id),
         "model": transcriber.model_name,
         "provider": provider,
+        # Every provider tried, in order, and why it was skipped or not used (4.11).
+        "attempts": attempts,
+        "fallback_reason": fallback_reason,
         "replaces": str(replaces) if replaces else None,
         "tracks": [
             {
@@ -180,6 +223,7 @@ def transcribe_conversation(
                     conversation_id=conversation_id,
                     kind=TranscriptKind.RAW_ASR,
                     provider=provider,
+                    fallback_reason=fallback_reason,
                     model=transcriber.model_name,
                     raw_output_key=raw_key,
                 )
@@ -225,7 +269,26 @@ def transcribe_conversation(
                     "replaces": str(replaces) if replaces else None,
                 },
             )
-            if is_cloud:
+            if fallback_reason is not None and fallback_reason != "not_allowed_for_cloud":
+                # A provider failed and another one took over: admins should know
+                # (credits, rate limits, an outage). Ids and reasons only.
+                notify_admins(
+                    session,
+                    "asr_fallback",
+                    {
+                        "conversation_id": str(conversation_id),
+                        "transcript_id": str(transcript_id),
+                        "from": attempts[0]["provider"],
+                        "to": provider,
+                        "reason": fallback_reason,
+                    },
+                    conversation_id=conversation_id,
+                )
+            if billed and getattr(used, "is_cloud", False):
+                record_usage(
+                    session, settings, billed, provider=provider, conversation_id=conversation_id
+                )
+            if getattr(used, "is_cloud", False):
                 # The audio went to a cloud provider: an export (rule 5).
                 record(
                     session,

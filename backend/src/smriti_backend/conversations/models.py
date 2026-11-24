@@ -87,6 +87,10 @@ class Transcript(Base):
     # or sarvam (cloud, development only; CLAUDE.md rule 1). Diarized and corrected
     # versions inherit their base's. NULL only where it could not be backfilled.
     provider: Mapped[str | None] = mapped_column(String(40))
+    # Set when the first provider in ASR_PROVIDERS did not make it (plan 4.11):
+    # credits_exhausted | rate_limited | outage | not_allowed_for_cloud | not_configured.
+    # Diarized and corrected versions inherit it.
+    fallback_reason: Mapped[str | None] = mapped_column(String(40))
     # The model that produced it, e.g. "faster-whisper:large-v3".
     model: Mapped[str | None] = mapped_column(String(200))
     # Storage key of the full, unmodified model output (words, probabilities, ...).

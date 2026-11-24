@@ -18,18 +18,19 @@ from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.llm import LLMConfigError, PromptError, get_gateway
 from smriti_backend.llm.embeddings import get_embedding_gateway
+from smriti_backend.notifications.admins import notify_admins
 from smriti_backend.qa.agent import QAAgent
 from smriti_backend.qa.service import run_question
 from smriti_backend.settings import get_settings
 from smriti_backend.storage import get_storage
 from smriti_backend.summaries.evaluator import evaluate_summary as run_evaluation
 from smriti_worker.actions import run_extraction
-from smriti_worker.asr import UnreadableAudioError, get_transcriber
+from smriti_worker.asr import ProviderUnavailable, UnreadableAudioError, build_chain
 from smriti_worker.diarization import DiarizationModelMissingError, get_diarizer
 from smriti_worker.diarize import DiarizationInputError, diarize_conversation
 from smriti_worker.echo import EchoConfig
 from smriti_worker.index import IndexInputError, index_conversation
-from smriti_worker.sarvam import SarvamConfigError
+from smriti_worker.sarvam import SarvamAuthError, SarvamConfigError
 from smriti_worker.screen import ScreenInputError, screen_conversation
 from smriti_worker.summarize import SummaryInputError, summarize_conversation
 from smriti_worker.summary_context import ContextPromptBuilder
@@ -67,16 +68,42 @@ def _optional_id(payload: dict[str, Any], key: str) -> uuid.UUID | None:
 
 
 def transcribe(payload: dict[str, Any]) -> None:
-    """Speech recognition for every track of a completed recording."""
+    """Speech recognition for every track of a completed recording, by the first
+    provider of the chain that can (ASR_PROVIDERS, or payload["providers"] for an
+    explicit request such as re-transcribing with Sarvam; plan 4.11)."""
+    settings = get_settings()
+    names = payload.get("providers")
+    if names is not None and (
+        not isinstance(names, list) or not all(isinstance(n, str) for n in names)
+    ):
+        raise PermanentError("providers must be a list of provider names")
+    primary, *fallbacks = build_chain(settings, names)
+    conversation_id = _conversation_id(payload)
     try:
         transcribe_conversation(
-            _conversation_id(payload),
+            conversation_id,
             get_sessionmaker(),
             get_storage(),
-            get_transcriber(),
+            primary,
             get_job_queue(),
             replaces=_optional_id(payload, "replaces"),
+            settings=settings,
+            fallbacks=fallbacks,
         )
+    except SarvamAuthError as exc:
+        # A wrong key never falls back silently: fail and tell the admins.
+        with get_sessionmaker().begin() as db:
+            notify_admins(
+                db,
+                "asr_auth_failed",
+                {"conversation_id": str(conversation_id), "provider": "sarvam"},
+                conversation_id=conversation_id,
+            )
+        raise PermanentError(str(exc)) from exc
+    except ProviderUnavailable as exc:
+        if exc.reason in ("credits_exhausted", "not_configured"):
+            raise PermanentError(str(exc)) from exc  # a retry cannot fix it
+        raise  # rate limits / outage with nothing to fall back to: retry later
     except (
         TranscriptionInputError,
         UnreadableAudioError,

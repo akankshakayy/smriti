@@ -25,6 +25,7 @@ diarize stage labels each phrase as a whole, and no low-confidence highlights
 are shown. The full reply is kept unmodified in the raw output (rule 2).
 """
 
+import io
 import logging
 import mimetypes
 import time
@@ -35,7 +36,7 @@ from typing import Any, BinaryIO
 import httpx
 
 from smriti_backend.settings import Settings
-from smriti_worker.asr import AsrResult, AsrSegment, UnreadableAudioError
+from smriti_worker.asr import AsrResult, AsrSegment, ProviderUnavailable, UnreadableAudioError
 
 logger = logging.getLogger(__name__)
 
@@ -44,19 +45,73 @@ DONE_STATES = {"Completed", "PartiallyCompleted"}
 FAILED_STATES = {"Failed"}
 
 
+# Sarvam's documented error codes (docs.sarvam.ai, "Errors & troubleshooting"):
+# {"error": {"message": ..., "code": ...}}. Credits: 402 insufficient_quota_error
+# ("No credits available.", per organisation, do not retry); a seat's spend budget:
+# 429 seat_budget_exhausted_error. Rate limits: 429 rate_limit_exceeded_error (also
+# 503), model_rate_limit_exceeded_error, audio_duration_busy_error. Outages: 500
+# internal_server_error, 502 model_call_failed, 503 model_overloaded. Key: 403
+# invalid_api_key_error (Sarvam uses 403, not 401).
+CREDIT_CODES = {"insufficient_quota_error", "seat_budget_exhausted_error"}
+RATE_LIMIT_CODES = {
+    "rate_limit_exceeded_error",
+    "model_rate_limit_exceeded_error",
+    "audio_duration_busy_error",
+}
+MAX_BACKOFF_SECONDS = 60.0
+
+
 class SarvamError(Exception):
-    """A Sarvam call failed in a way a retry may fix (network, 5xx, 429, a job timeout)."""
+    """A Sarvam call failed in a way a later retry may fix."""
 
 
 class SarvamConfigError(Exception):
-    """Retrying will not help: no or invalid key, a rejected request, a failed file."""
+    """Retrying will not help: a rejected request, a failed file, no key."""
+
+
+class SarvamAuthError(SarvamConfigError):
+    """Sarvam rejected the API key (403 invalid_api_key_error). Never falls back
+    silently: the job fails and admins are told (plan 4.11)."""
+
+
+class SarvamUnavailable(ProviderUnavailable, SarvamError):
+    """Credits exhausted, rate limits that outlasted the retries, or an outage longer
+    than SARVAM_FALLBACK_AFTER_SECONDS: the next provider may take over."""
+
+
+def error_code(response: httpx.Response) -> str | None:
+    try:
+        error = response.json().get("error")
+    except (ValueError, AttributeError):
+        return None
+    code = error.get("code") if isinstance(error, dict) else None
+    return code if isinstance(code, str) else None
 
 
 def _ms(seconds: object) -> int | None:
     return round(float(seconds) * 1000) if isinstance(seconds, int | float) else None
 
 
-def to_result(reply: dict[str, Any]) -> AsrResult:
+def audio_seconds(data: bytes) -> float | None:
+    """The audio's length, by demuxing (browser WebM files often carry no duration
+    in their header). None if it cannot be read."""
+    import av
+
+    try:
+        with av.open(io.BytesIO(data)) as container:
+            if container.duration:
+                return container.duration / 1_000_000
+            stream = container.streams.audio[0]
+            end = 0.0
+            for packet in container.demux(stream):
+                if packet.pts is not None and packet.time_base is not None:
+                    end = max(end, float((packet.pts + (packet.duration or 0)) * packet.time_base))
+            return end or None
+    except Exception:  # unreadable here: Sarvam's own timestamps are used instead
+        return None
+
+
+def to_result(reply: dict[str, Any], billed_seconds: float | None = None) -> AsrResult:
     """Our record of one Sarvam result JSON (phrase-level timestamps, no words)."""
     transcript = str(reply.get("transcript") or "").strip()
     language = reply.get("language_code") if isinstance(reply.get("language_code"), str) else None
@@ -84,6 +139,9 @@ def to_result(reply: dict[str, Any]) -> AsrResult:
         duration_ms=max((s.end_ms for s in segments), default=0),
         segments=segments,
         provider_output=reply,
+        billed_seconds=billed_seconds
+        if billed_seconds is not None
+        else max((s.end_ms for s in segments), default=0) / 1000,
     )
 
 
@@ -118,6 +176,8 @@ class SarvamTranscriber:
 
     def transcribe(self, audio: BinaryIO) -> AsrResult:
         name = "audio" + (Path(str(getattr(audio, "name", ""))).suffix or ".wav")
+        data = audio.read()
+        seconds = audio_seconds(data)
         s = self._settings
         job = self._post(
             JOB_PATH,
@@ -135,66 +195,99 @@ class SarvamTranscriber:
         job_id = _field(job, "job_id")
         upload = self._post(f"{JOB_PATH}/upload-files", {"job_id": job_id, "files": [name]})
         url = _presigned(upload, "upload_urls", name)
-        self._put(url, audio, name)
+        self._put(url, data, name)
         self._post(f"{JOB_PATH}/{job_id}/start", None)
         status = self._wait(job_id)
         output = _output_name(status)
         download = self._post(f"{JOB_PATH}/download-files", {"job_id": job_id, "files": [output]})
         reply = self._get_json(_presigned(download, "download_urls", output))
         reply.setdefault("job_id", job_id)
-        return to_result(reply)
+        return to_result(reply, seconds)
 
     # --- HTTP -------------------------------------------------------------------
 
-    def _check(self, response: httpx.Response, what: str) -> None:
-        code = response.status_code
-        if code < 400:
-            return
-        body = response.text[:300]
-        if code in (401, 403):
-            raise SarvamConfigError(f"Sarvam refused the API key ({code}) on {what}: {body}")
-        if code == 429 or code >= 500:
-            raise SarvamError(f"Sarvam {what} failed ({code}), will retry: {body}")
-        if code in (400, 422) and "audio" in body.lower():
+    def _classify(self, response: httpx.Response, what: str) -> str | None:
+        """None when it worked; "rate_limit" / "outage" when worth retrying; raises
+        for everything a retry cannot fix."""
+        status = response.status_code
+        if status < 400:
+            return None
+        code, body = error_code(response), response.text[:300]
+        if status == 402 or code in CREDIT_CODES:
+            raise SarvamUnavailable(
+                "credits_exhausted", f"Sarvam has no credits left ({status} {code}): {body}"
+            )
+        if status in (401, 403):
+            raise SarvamAuthError(f"Sarvam rejected the API key ({status} {code}) on {what}")
+        if status == 429 or code in RATE_LIMIT_CODES:
+            return "rate_limit"
+        if status >= 500:
+            return "outage"
+        if status in (400, 422) and "audio" in body.lower():
             raise UnreadableAudioError(f"Sarvam could not read the audio: {body}")
-        raise SarvamConfigError(f"Sarvam rejected {what} ({code}): {body}")
+        raise SarvamConfigError(f"Sarvam rejected {what} ({status} {code}): {body}")
+
+    def _send(self, what: str, call: Callable[[], httpx.Response]) -> httpx.Response:
+        """One request, retried in place: rate limits up to SARVAM_RATE_LIMIT_RETRIES
+        times, outages (5xx, network) until SARVAM_FALLBACK_AFTER_SECONDS, with
+        exponential backoff (1 s doubling, 60 s cap). Then SarvamUnavailable."""
+        s = self._settings
+        rate_limited, outage_since, delay = 0, None, 1.0
+        while True:
+            try:
+                response = call()
+                problem, detail = self._classify(response, what), response.text[:200]
+            except httpx.HTTPError as exc:
+                problem, detail = "outage", f"unreachable: {type(exc).__name__}: {exc}"
+            if problem is None:
+                return response
+            if problem == "rate_limit":
+                rate_limited += 1
+                if rate_limited > s.sarvam_rate_limit_retries:
+                    raise SarvamUnavailable(
+                        "rate_limited",
+                        f"Sarvam kept rate-limiting {what} after {s.sarvam_rate_limit_retries} "
+                        f"retries: {detail}",
+                    )
+            else:
+                now = self._clock()
+                outage_since = now if outage_since is None else outage_since
+                if now - outage_since >= s.sarvam_fallback_after_seconds:
+                    raise SarvamUnavailable(
+                        "outage",
+                        f"Sarvam unavailable for {now - outage_since:.0f} s on {what} "
+                        f"(SARVAM_FALLBACK_AFTER_SECONDS): {detail}",
+                    )
+            logger.warning("Sarvam %s: %s; retrying in %.0f s", what, problem, delay)
+            self._sleep(delay)
+            delay = min(delay * 2, MAX_BACKOFF_SECONDS)
 
     def _post(self, path: str, body: dict[str, Any] | None) -> dict[str, Any]:
-        try:
-            response = self._api.post(path, json=body) if body else self._api.post(path)
-        except httpx.HTTPError as exc:
-            raise SarvamError(f"Sarvam unreachable ({path}): {exc}") from exc
-        self._check(response, path)
+        response = self._send(
+            path, lambda: self._api.post(path, json=body) if body else self._api.post(path)
+        )
         return _json(response, path)
 
-    def _put(self, url: str, audio: BinaryIO, name: str) -> None:
+    def _put(self, url: str, data: bytes, name: str) -> None:
         content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"
-        try:
-            response = self._blob.put(
+        self._send(
+            "the audio upload",
+            lambda: self._blob.put(
                 url,
-                content=audio.read(),
+                content=data,
                 headers={"x-ms-blob-type": "BlockBlob", "Content-Type": content_type},
-            )
-        except httpx.HTTPError as exc:
-            raise SarvamError(f"audio upload to Sarvam failed: {exc}") from exc
-        self._check(response, "the audio upload")
+            ),
+        )
 
     def _get_json(self, url: str) -> dict[str, Any]:
-        try:
-            response = self._blob.get(url)
-        except httpx.HTTPError as exc:
-            raise SarvamError(f"downloading the Sarvam result failed: {exc}") from exc
-        self._check(response, "the result download")
-        return _json(response, "the result")
+        return _json(self._send("the result download", lambda: self._blob.get(url)), "the result")
 
     def _wait(self, job_id: str) -> dict[str, Any]:
         deadline = self._clock() + self._settings.sarvam_job_timeout_seconds
         while True:
-            try:
-                response = self._api.get(f"{JOB_PATH}/{job_id}/status")
-            except httpx.HTTPError as exc:
-                raise SarvamError(f"Sarvam unreachable (job status): {exc}") from exc
-            self._check(response, "job status")
+            response = self._send(
+                "job status", lambda: self._api.get(f"{JOB_PATH}/{job_id}/status")
+            )
             status = _json(response, "job status")
             state = status.get("job_state")
             if state in DONE_STATES:
@@ -204,9 +297,10 @@ class SarvamTranscriber:
                 raise SarvamConfigError(f"Sarvam job {job_id} failed: {reason}")
             if self._clock() >= deadline:
                 limit = self._settings.sarvam_job_timeout_seconds
-                raise SarvamError(
+                raise SarvamUnavailable(
+                    "outage",
                     f"Sarvam job {job_id} still {state} after {limit:.0f} s "
-                    "(SARVAM_JOB_TIMEOUT_SECONDS)"
+                    "(SARVAM_JOB_TIMEOUT_SECONDS)",
                 )
             self._sleep(self._settings.sarvam_poll_seconds)
 

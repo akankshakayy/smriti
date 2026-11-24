@@ -49,6 +49,9 @@ export interface Conversation {
   my_access?: AccessLevel | null;
   /** When a processing stage last finished successfully (freshness, plan 14.5). */
   processed_at?: string | null;
+  // Who transcribed the current version and, after a fallback, why (plan 4.11).
+  transcribed_with?: string | null;
+  transcription_fallback?: string | null;
 }
 
 export interface Segment {
