@@ -79,7 +79,8 @@ test-integration: .env
 
 # Golden sets: transcription (WER, CER, missed speech, DER, RTF) and search (recall@5,
 # recall@10, MRR). Results go to eval/results/<suite>/<time>-<commit>.json.
-# Compare LLM providers (development): make eval EVAL_ARGS="--llm-provider claude_cli"
+# Compare providers (development): make eval EVAL_ARGS="--llm-provider claude_cli"
+#   make eval EVAL_ARGS="--asr-provider faster_whisper --asr-provider sarvam"
 eval: .env
 	uv run python -m smriti_eval all $(EVAL_ARGS)
 

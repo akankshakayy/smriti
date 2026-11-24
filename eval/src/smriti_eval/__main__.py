@@ -12,7 +12,10 @@ python -m smriti_eval all                         # every suite (make eval)
 
 --llm-provider ollama|vllm|claude_cli (answers, actions, golden-pack, all) runs the LLM
 suites with that provider instead of LLM_PROVIDER, to compare them; results record it.
-claude_cli is a cloud model: development only, CLOUD_ALLOWED_RECORDINGS only.
+--asr-provider faster_whisper --asr-provider sarvam (asr, all) scores each recognizer on
+the same samples and prints the totals side by side (WER, CER, missed speech, RTF).
+claude_cli and sarvam are cloud services: development only, CLOUD_ALLOWED_RECORDINGS only
+(sarvam scores only samples drafted from an allowed meeting).
 """
 
 import argparse
@@ -44,8 +47,29 @@ def use_llm_provider(provider: str | None) -> None:
     print(f"LLM provider: {provider}")
 
 
-def _asr(sample_ids: list[str], include_drafts: bool) -> int:
-    from smriti_worker.asr import get_transcriber
+ASR_PROVIDERS = ("faster_whisper", "sarvam")
+
+
+def cloud_samples(samples: list, settings: object) -> tuple[list, str | None]:  # type: ignore[type-arg]
+    """The samples a cloud recognizer may hear (rule 1): development only, and only
+    samples drafted from a meeting in CLOUD_ALLOWED_RECORDINGS."""
+    from smriti_backend import cloud
+
+    if not cloud.is_development(settings):  # type: ignore[arg-type]
+        return [], "cloud providers need ENVIRONMENT=development"
+    allowed = {str(c) for c in settings.cloud_allowed_recordings}  # type: ignore[attr-defined]
+    kept = [s for s in samples if s.conversation_id in allowed]
+    left_out = [s.id for s in samples if s.conversation_id not in allowed]
+    note = (
+        f"not in CLOUD_ALLOWED_RECORDINGS (or no drafted_from meeting): {', '.join(left_out)}"
+        if left_out
+        else None
+    )
+    return kept, note
+
+
+def _asr(sample_ids: list[str], include_drafts: bool, providers: list[str] | None = None) -> int:
+    from smriti_worker.asr import build_transcriber
     from smriti_worker.diarization import get_diarizer
 
     samples = load_all()
@@ -64,9 +88,27 @@ def _asr(sample_ids: list[str], include_drafts: bool) -> int:
         return 0
     if include_drafts and drafts:
         print("WARNING: drafts are the pipeline's own output; their scores mean nothing yet.")
-    result, path = asr_eval.run(samples, get_transcriber(), get_diarizer(), get_settings())
-    print(asr_eval.format_table(result))
-    print(f"\nresults: {path}")
+    base = get_settings()
+    results = {}
+    for provider in providers or [base.asr_provider]:
+        settings = base.model_copy(update={"asr_provider": provider})
+        transcriber = build_transcriber(settings)
+        scored = samples
+        if getattr(transcriber, "is_cloud", False):
+            scored, note = cloud_samples(samples, settings)
+            if note:
+                print(f"{provider}: skipping samples {note}")
+            if not scored:
+                print(f"{provider}: no sample may be sent to it; skipped")
+                continue
+        result, path = asr_eval.run(scored, transcriber, get_diarizer(), settings)
+        print(f"\n== {provider} ({transcriber.model_name})")
+        print(asr_eval.format_table(result))
+        print(f"results: {path}")
+        results[provider] = result
+    if len(results) > 1:
+        print("\n== comparison (totals)")
+        print(asr_eval.format_comparison(results))
     return 0
 
 
@@ -177,6 +219,12 @@ def main() -> int:
     asr = commands.add_parser("asr", help="score transcription and diarization on the golden set")
     asr.add_argument("--sample", action="append", default=[], help="only this sample (repeatable)")
     asr.add_argument("--include-drafts", action="store_true", help="also score uncorrected drafts")
+    asr.add_argument(
+        "--asr-provider",
+        action="append",
+        choices=ASR_PROVIDERS,
+        help="score with this recognizer (repeat to compare; default ASR_PROVIDER)",
+    )
     qa = commands.add_parser("qa", help="score search on the question golden set (recall@k, MRR)")
     qa.add_argument("--include-drafts", action="store_true", help="also score unchecked drafts")
     answers = commands.add_parser("answers", help="score the Q&A agent's cited answers")
@@ -188,6 +236,7 @@ def main() -> int:
     )
     every = commands.add_parser("all", help="every suite (make eval)")
     every.add_argument("--include-drafts", action="store_true")
+    every.add_argument("--asr-provider", action="append", choices=ASR_PROVIDERS)
     for sub in (answers, acts, pack, every):
         sub.add_argument(
             "--llm-provider", choices=LLM_PROVIDERS, help="instead of LLM_PROVIDER (compare)"
@@ -202,7 +251,7 @@ def main() -> int:
     try:
         use_llm_provider(getattr(args, "llm_provider", None))
         if args.command == "asr":
-            return _asr(args.sample, args.include_drafts)
+            return _asr(args.sample, args.include_drafts, args.asr_provider)
         if args.command == "qa":
             return _qa(args.include_drafts)
         if args.command == "answers":
@@ -213,7 +262,7 @@ def main() -> int:
             return _golden_pack()
         if args.command == "all":
             return (
-                _asr([], args.include_drafts)
+                _asr([], args.include_drafts, args.asr_provider)
                 or _qa(args.include_drafts)
                 or _answers(args.include_drafts)
                 or _actions(args.include_drafts)

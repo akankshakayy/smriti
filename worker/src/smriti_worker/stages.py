@@ -12,6 +12,7 @@ from typing import Any
 from smriti_backend.actions import overdue
 from smriti_backend.actions.extraction import ActionsInputError
 from smriti_backend.actions.follow_up import follow_up as run_follow_up
+from smriti_backend.cloud import CloudNotAllowedError
 from smriti_backend.conversations.deletion import purge_files as purge_meeting_files
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
@@ -28,6 +29,7 @@ from smriti_worker.diarization import DiarizationModelMissingError, get_diarizer
 from smriti_worker.diarize import DiarizationInputError, diarize_conversation
 from smriti_worker.echo import EchoConfig
 from smriti_worker.index import IndexInputError, index_conversation
+from smriti_worker.sarvam import SarvamConfigError
 from smriti_worker.screen import ScreenInputError, screen_conversation
 from smriti_worker.summarize import SummaryInputError, summarize_conversation
 from smriti_worker.summary_context import ContextPromptBuilder
@@ -75,7 +77,12 @@ def transcribe(payload: dict[str, Any]) -> None:
             get_job_queue(),
             replaces=_optional_id(payload, "replaces"),
         )
-    except (TranscriptionInputError, UnreadableAudioError) as exc:
+    except (
+        TranscriptionInputError,
+        UnreadableAudioError,
+        CloudNotAllowedError,
+        SarvamConfigError,
+    ) as exc:
         raise PermanentError(str(exc)) from exc
 
 

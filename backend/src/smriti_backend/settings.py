@@ -65,6 +65,22 @@ class Settings(BaseSettings):
     asr_compute_type: str = "int8"
     # Force one language ("hi", "en"); empty means detect it per segment (Hinglish).
     asr_language: str | None = None
+    # Which speech recognizer the transcribe stage uses. faster_whisper: local (above).
+    # sarvam: Sarvam's Saaras through its batch API, a CLOUD service, development only
+    # and only for CLOUD_ALLOWED_RECORDINGS (CLAUDE.md rule 1).
+    asr_provider: Literal["faster_whisper", "sarvam"] = "faster_whisper"
+    # sarvam: the API key (git-ignored .env, like every secret), base URL, model and
+    # mode (codemix: English words in Roman, Hindi in Devanagari), language code
+    # ("unknown" = detect), seconds between status polls, the most seconds one track
+    # may take end to end, and seconds per HTTP request.
+    sarvam_api_key: SecretStr | None = None
+    sarvam_base_url: str = "https://api.sarvam.ai"
+    sarvam_model: str = "saaras:v4"
+    sarvam_mode: Literal["transcribe", "translate", "verbatim", "translit", "codemix"] = "codemix"
+    sarvam_language_code: str = "unknown"
+    sarvam_poll_seconds: float = Field(default=5.0, gt=0)
+    sarvam_job_timeout_seconds: float = Field(default=3600.0, gt=0)
+    sarvam_http_timeout_seconds: float = Field(default=120.0, gt=0)
     asr_beam_size: int = Field(default=5, ge=1)
     # Seconds of audio per Whisper decoding window. The model emits at most 224 tokens per
     # window and fast Hindi needs ~19 a second, so 30 s windows get cut off. Padded to 30 s.
@@ -202,6 +218,11 @@ class Settings(BaseSettings):
                 "LLM_PROVIDER=claude_cli is a cloud provider: allowed only with "
                 "ENVIRONMENT=development (CLAUDE.md rule 1)"
             )
+        if self.asr_provider == "sarvam" and self.environment != "development":
+            raise ValueError(
+                "ASR_PROVIDER=sarvam is a cloud provider: allowed only with "
+                "ENVIRONMENT=development (CLAUDE.md rule 1)"
+            )
         return self
 
     @field_validator("asr_language", mode="before")
@@ -214,7 +235,7 @@ class Settings(BaseSettings):
     def _empty_means_llm_endpoint(cls, value: object) -> object:
         return None if value == "" else value
 
-    @field_validator("llm_api_key", mode="before")
+    @field_validator("llm_api_key", "sarvam_api_key", mode="before")
     @classmethod
     def _empty_means_no_key(cls, value: object) -> object:
         return None if value == "" else value
