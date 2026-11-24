@@ -21,7 +21,7 @@ stop_timeout = 60
 [[service]]
 name = "postgres"
 image = "pgvector/pgvector:0.8.0-pg16"
-user = "999"
+user = "10001"   # eko-deploy allows uids >= 1000; the image runs fine as any uid
 env = { POSTGRES_DB = "smriti", POSTGRES_USER = "smriti", PGDATA = "/var/lib/postgresql/data/pgdata" }
 secrets = ["POSTGRES_PASSWORD"]
 resources = { memory = "768m", cpus = 1.0, pids = 256 }
