@@ -66,6 +66,10 @@ class ConversationOut(BaseModel):
     processed_at: datetime | None = None
     # The caller's own access; filled in only by GET /conversations/{id}.
     my_access: AccessLevel | None = None
+    # Who transcribed the current version (faster_whisper, sarvam) and, if it was not
+    # the first provider in ASR_PROVIDERS, why (plan 4.11); GET /conversations/{id} only.
+    transcribed_with: str | None = None
+    transcription_fallback: str | None = None
 
 
 class SegmentOut(BaseModel):
@@ -220,6 +224,18 @@ def get_conversation(
         conversation, bool(kinds), TranscriptKind.DIARIZED in kinds, has_summary
     )
     out.my_access = access_level(db, user, conversation)
+    current = db.execute(
+        restrict_to_accessible(
+            select(Transcript.provider, Transcript.fallback_reason).where(
+                Transcript.conversation_id == conversation.id,
+                Transcript.id.in_(current_transcript_ids()),
+            ),
+            user,
+            Transcript.conversation_id,
+        )
+    ).first()
+    if current is not None:
+        out.transcribed_with, out.transcription_fallback = current
     out.pipeline_state = pipeline_states(db, user, [conversation])[conversation.id]
     out.processed_at = processed_at(db, user, [conversation])[conversation.id]
     return out

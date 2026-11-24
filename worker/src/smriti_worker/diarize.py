@@ -437,16 +437,20 @@ def diarize_conversation(
                 # Lost a race with another run; keep the first one.
                 storage.delete(output_key)
                 return None
+            raw_provider, raw_fallback = session.execute(
+                select(Transcript.provider, Transcript.fallback_reason).where(
+                    Transcript.id == data.raw_transcript_id
+                )
+            ).one()
             session.add(
                 Transcript(
                     id=transcript_id,
                     conversation_id=conversation_id,
                     kind=TranscriptKind.DIARIZED,
                     derived_from_id=data.raw_transcript_id,
-                    # The text is the raw version's: same recognizer.
-                    provider=session.scalar(
-                        select(Transcript.provider).where(Transcript.id == data.raw_transcript_id)
-                    ),
+                    # The text is the raw version's: same recognizer (and fallback).
+                    provider=raw_provider,
+                    fallback_reason=raw_fallback,
                     model=diarizer.model_name,
                     raw_output_key=output_key,
                 )

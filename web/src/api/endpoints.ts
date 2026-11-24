@@ -160,7 +160,39 @@ export interface SystemStatus {
     restore_test_seconds: number | null;
   } | null;
   disk: { total_bytes: number; free_bytes: number } | null;
+  asr?: {
+    chain: string[];
+    sarvam_today_hours: number;
+    sarvam_month_hours: number;
+    sarvam_budget_hours: number | null;
+    sarvam_budget_percent: number | null;
+    fallback_meetings: number;
+  };
 }
+
+// Re-transcribe with Sarvam (owner or admin; plan 4.11).
+export interface RetranscribeResult {
+  conversation_id: string;
+  queued: boolean;
+  job_id: string | null;
+  reason: string | null;
+}
+
+export const retranscribeWithSarvam = (id: string) =>
+  request<RetranscribeResult>(`/conversations/${id}/retranscribe`, { method: "POST", json: { provider: "sarvam" } });
+
+export interface FallbackMeeting {
+  conversation_id: string;
+  provider: string | null;
+  fallback_reason: string;
+  transcribed_at: string;
+  allowed_for_cloud: boolean;
+}
+
+export const listFallbackMeetings = () => request<FallbackMeeting[]>("/admin/fallback-meetings");
+
+export const retranscribeMany = (ids: string[] | null) =>
+  request<RetranscribeResult[]>("/admin/retranscribe", { method: "POST", json: { conversation_ids: ids } });
 
 export const getSystemStatus = () => request<SystemStatus>("/admin/status");
 

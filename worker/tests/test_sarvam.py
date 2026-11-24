@@ -12,7 +12,13 @@ import pytest
 
 from smriti_backend.settings import Settings
 from smriti_worker.asr import build_transcriber
-from smriti_worker.sarvam import SarvamConfigError, SarvamError, SarvamTranscriber, to_result
+from smriti_worker.sarvam import (
+    SarvamConfigError,
+    SarvamError,
+    SarvamTranscriber,
+    SarvamUnavailable,
+    to_result,
+)
 
 KEY = "sk-test-not-a-real-key"
 UPLOAD = "https://blob.example.net/in/audio.wav?sig=up"
@@ -178,8 +184,8 @@ FILE_FAILED = {
     ("path", "response", "error", "words"),
     [
         (JOB, httpx.Response(403, json={"error": "invalid key"}), SarvamConfigError, "API key"),
-        (JOB, httpx.Response(503, text="busy"), SarvamError, "will retry"),
-        ("/upload-files", httpx.Response(429, text="slow down"), SarvamError, "will retry"),
+        (JOB, httpx.Response(503, text="busy"), SarvamUnavailable, "SARVAM_FALLBACK_AFTER"),
+        ("/upload-files", httpx.Response(429, text="slow down"), SarvamUnavailable, "rate-limit"),
         ("/status", httpx.Response(200, json=FAILED), SarvamConfigError, "bad audio"),
         ("/status", httpx.Response(200, json=FILE_FAILED), SarvamConfigError, "too long"),
     ],

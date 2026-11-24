@@ -1004,3 +1004,10 @@ mark {
 .status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
 .status-grid .card p { margin: 0 0 8px; font-weight: 700; }
 .status-grid .danger-text { color: var(--danger-text); }
+
+/* Transcription fallback (plan 4.11) */
+.fallback-banner { display: grid; gap: 8px; }
+.fallback-title { margin: 0; display: flex; align-items: center; gap: 8px; font-weight: 800; color: var(--sun-text); }
+.fallback-note { margin: 0; font-size: 13px; font-weight: 700; }
+.fallback-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; font-size: 13px; font-weight: 700; }
+.fallback-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

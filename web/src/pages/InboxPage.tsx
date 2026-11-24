@@ -232,5 +232,14 @@ export function notificationText(n: AppNotification): string {
   if (n.kind === "dependency_update") {
     return `${String(p.message ?? "A blocking action point changed")} (“${String(p.blocker_title ?? "")}” → “${String(p.dependent_title ?? "")}”)`;
   }
+  if (n.kind === "asr_fallback") {
+    return `Transcription fell back from ${String(p.from ?? "the first provider")} to ${String(p.to ?? "another")} (${String(p.reason ?? "").replace(/_/g, " ")}) for meeting ${String(p.conversation_id ?? "")}.`;
+  }
+  if (n.kind === "asr_auth_failed") {
+    return `Sarvam rejected its API key: transcription of meeting ${String(p.conversation_id ?? "")} failed (no fallback). Check SARVAM_API_KEY.`;
+  }
+  if (n.kind === "sarvam_budget") {
+    return `Sarvam usage reached ${String(p.threshold_percent ?? "")}% of this month's budget: ${String(p.used_hours ?? "")} of ${String(p.budget_hours ?? "")} hours (${String(p.month ?? "")}).`;
+  }
   return typeof p.message === "string" ? p.message : n.kind.replace(/_/g, " ");
 }

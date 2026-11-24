@@ -52,8 +52,7 @@ def active_cloud_providers(settings: Settings) -> list[str]:
     if not is_development(settings):
         return []
     active = [settings.llm_provider] if llm_is_cloud(settings) else []
-    if settings.asr_provider in CLOUD_ASR_PROVIDERS:
-        active.append(settings.asr_provider)
+    active += [p for p in settings.asr_chain if p in CLOUD_ASR_PROVIDERS]
     return active
 
 

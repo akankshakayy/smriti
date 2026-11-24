@@ -18,7 +18,7 @@ left by a split character is removed and counted instead of stored as text.
 import logging
 import threading
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, BinaryIO, Protocol
@@ -41,6 +41,16 @@ WINDOW_TOKEN_MARGIN = 4
 
 class UnreadableAudioError(ValueError):
     """The audio could not be decoded; retrying will not help."""
+
+
+class ProviderUnavailable(Exception):
+    """This provider cannot transcribe right now (plan 4.11); the next one in
+    ASR_PROVIDERS may take over. `reason`: credits_exhausted | rate_limited | outage |
+    not_configured."""
+
+    def __init__(self, reason: str, message: str) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -82,6 +92,9 @@ class AsrResult:
     # The engine's own reply, unmodified, when it is not already the segments above
     # (Sarvam's result JSON); kept in the raw output (rule 2).
     provider_output: dict[str, Any] | None = None
+    # Audio seconds a paid provider bills for this track (Sarvam: per second), for
+    # the credit meter; None for local engines.
+    billed_seconds: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -241,6 +254,36 @@ def build_transcriber(settings: Settings) -> Transcriber:
 
         return SarvamTranscriber(settings)
     return FasterWhisperTranscriber(settings)
+
+
+class UnconfiguredTranscriber:
+    """A provider in the chain that could not be set up (e.g. Sarvam without a key):
+    it reports itself unavailable, so the next provider takes over."""
+
+    is_cloud = False
+
+    def __init__(self, provider: str, error: str) -> None:
+        self.provider, self.error = provider, error
+
+    @property
+    def model_name(self) -> str:
+        return f"{self.provider}:unconfigured"
+
+    def transcribe(self, audio: BinaryIO) -> AsrResult:
+        raise ProviderUnavailable("not_configured", self.error)
+
+
+def build_chain(settings: Settings, names: Sequence[str] | None = None) -> list[Transcriber]:
+    """The recognizers to try in order: `names` (an explicit request, e.g.
+    re-transcribe with Sarvam) or ASR_PROVIDERS (plan 4.11)."""
+    chain: list[Transcriber] = []
+    for name in names or settings.asr_chain:
+        try:
+            chain.append(build_transcriber(settings.model_copy(update={"asr_provider": name})))
+        except Exception as exc:  # e.g. SarvamConfigError: no key
+            logger.error("ASR provider %s is not usable: %s", name, exc)
+            chain.append(UnconfiguredTranscriber(name, f"{type(exc).__name__}: {exc}"))
+    return chain
 
 
 def provider_of(transcriber: Transcriber) -> str:

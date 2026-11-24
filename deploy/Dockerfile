@@ -56,6 +56,14 @@ COPY scripts/download_diarization_models.py scripts/download_diarization_models.
 RUN uv sync --frozen --no-dev --package smriti-worker \
  && .venv/bin/python scripts/download_diarization_models.py
 
+# The on-prem fallback recognizer (plan 4.11): faster-whisper, baked into the image
+# (the filesystem is read-only; HF_HUB_OFFLINE=1 at run time). `small` is the largest
+# model that fits the app container's 2 GB (medium and large-v3-turbo were killed
+# for memory in the benchmark on this server, reports/2026-11-24-asr-fallback.md).
+ARG ASR_FALLBACK_MODEL=small
+RUN .venv/bin/python -c "from faster_whisper import download_model; download_model('${ASR_FALLBACK_MODEL}', cache_dir='data/models')" \
+ && chmod -R a+rX data/models
+
 COPY --from=web /web/dist /app/web-dist
 
 # Writable places: the volumes (initialised with this ownership) and tmpfs.
@@ -68,6 +76,7 @@ ENV PATH=/app/.venv/bin:${PATH} \
     HOME=/home/app \
     TMPDIR=/data/tmp \
     DISABLE_AUTOUPDATER=1 \
+    HF_HUB_OFFLINE=1 \
     PORT=8080
 USER 10001
 EXPOSE 8080

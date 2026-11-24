@@ -85,6 +85,13 @@ class Settings(BaseSettings):
     # sarvam: Sarvam's Saaras through its batch API, a CLOUD service, development only
     # and only for CLOUD_ALLOWED_RECORDINGS (CLAUDE.md rule 1).
     asr_provider: Literal["faster_whisper", "sarvam"] = "faster_whisper"
+    # An ordered chain (plan 4.11), e.g. "sarvam,faster_whisper": the first provider
+    # that can transcribe the meeting does. A later one takes over when an earlier
+    # one is unavailable (credits exhausted, rate limits that persist after retries,
+    # an outage longer than SARVAM_FALLBACK_AFTER_SECONDS) or not allowed for the
+    # meeting (rule 1). A rejected key never falls back: the job fails and admins
+    # are told. Empty: just ASR_PROVIDER.
+    asr_providers: Annotated[tuple[Literal["faster_whisper", "sarvam"], ...], NoDecode] = ()
     # sarvam: the API key (git-ignored .env, like every secret), base URL, model and
     # mode (codemix: English words in Roman, Hindi in Devanagari), language code
     # ("unknown" = detect), seconds between status polls, the most seconds one track
@@ -97,6 +104,15 @@ class Settings(BaseSettings):
     sarvam_poll_seconds: float = Field(default=5.0, gt=0)
     sarvam_job_timeout_seconds: float = Field(default=3600.0, gt=0)
     sarvam_http_timeout_seconds: float = Field(default=120.0, gt=0)
+    # Fallback (plan 4.11): an outage (5xx, network) shorter than this is retried in
+    # place; longer, the next provider in ASR_PROVIDERS takes over. Rate limits (429)
+    # are retried this many times with exponential backoff (1 s doubling, 60 s cap,
+    # as Sarvam's docs advise) before falling back.
+    sarvam_fallback_after_seconds: float = Field(default=600.0, gt=0)
+    sarvam_rate_limit_retries: int = Field(default=5, ge=0)
+    # Credit meter: Sarvam audio hours per month; admins are told at 80% and 100%.
+    # Empty or 0: usage is still counted, no alerts.
+    sarvam_monthly_budget_hours: float | None = Field(default=None, ge=0)
     asr_beam_size: int = Field(default=5, ge=1)
     # Seconds of audio per Whisper decoding window. The model emits at most 224 tokens per
     # window and fast Hindi needs ~19 a second, so 30 s windows get cut off. Padded to 30 s.
@@ -224,6 +240,18 @@ class Settings(BaseSettings):
     # Events beyond this while the database is unreachable are dropped, never waited for.
     telemetry_max_buffer: int = Field(default=10_000, ge=1)
 
+    @property
+    def asr_chain(self) -> tuple[str, ...]:
+        """The ASR providers in order (ASR_PROVIDERS, else just ASR_PROVIDER)."""
+        return self.asr_providers or (self.asr_provider,)
+
+    @field_validator("asr_providers", mode="before")
+    @classmethod
+    def _comma_separated_providers(cls, value: object) -> object:
+        if isinstance(value, str):
+            return tuple(v.strip() for v in value.split(",") if v.strip())
+        return value
+
     @field_validator("cloud_allowed_recordings", mode="before")
     @classmethod
     def _comma_separated_ids(cls, value: object) -> object:
@@ -238,7 +266,7 @@ class Settings(BaseSettings):
                 "LLM_PROVIDER=claude_cli is a cloud provider: allowed only with "
                 "ENVIRONMENT=development (CLAUDE.md rule 1)"
             )
-        if self.asr_provider == "sarvam" and self.environment != "development":
+        if "sarvam" in self.asr_chain and self.environment != "development":
             raise ValueError(
                 "ASR_PROVIDER=sarvam is a cloud provider: allowed only with "
                 "ENVIRONMENT=development (CLAUDE.md rule 1)"
@@ -262,6 +290,7 @@ class Settings(BaseSettings):
         "web_dist_dir",
         "backup_dir",
         "admin_bootstrap_username",
+        "sarvam_monthly_budget_hours",
         mode="before",
     )
     @classmethod

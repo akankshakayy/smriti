@@ -18,10 +18,13 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 
 from smriti_backend.api.deps import AppSettings, DbSession
+from smriti_backend.asr_usage import usage as sarvam_usage
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import AdminUser
 from smriti_backend.cloud import active_cloud_providers
+from smriti_backend.conversations.models import Transcript
+from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.health import default_checks
 from smriti_backend.jobs.models import Job
 from smriti_backend.jobs.states import JobStatus
@@ -42,6 +45,9 @@ class StatusOut(BaseModel):
     jobs: dict[str, Any]
     backup: dict[str, Any] | None
     disk: dict[str, int] | None
+    # Speech recognition (plan 4.11): the provider chain, the Sarvam credit meter and
+    # how many meetings' current transcript came from a fallback.
+    asr: dict[str, Any] = {}
 
 
 @router.get("/status", response_model=StatusOut)
@@ -94,6 +100,21 @@ def status(admin: AdminUser, db: DbSession, settings: AppSettings, request: Requ
     except OSError:
         pass
 
+    meter = sarvam_usage(db, settings)
+    fallbacks = db.scalar(
+        select(func.count()).where(
+            Transcript.id.in_(current_transcript_ids()), Transcript.fallback_reason.is_not(None)
+        )
+    )
+    asr = {
+        "chain": list(settings.asr_chain),
+        "sarvam_today_hours": meter.today_hours,
+        "sarvam_month_hours": meter.month_hours,
+        "sarvam_budget_hours": meter.budget_hours,
+        "sarvam_budget_percent": meter.percent,
+        "fallback_meetings": fallbacks or 0,
+    }
+
     healthy = all(v == "ok" for v in checks.values()) and (backup is None or bool(backup["ok"]))
     record(
         db,
@@ -120,4 +141,5 @@ def status(admin: AdminUser, db: DbSession, settings: AppSettings, request: Requ
         jobs=jobs,
         backup=backup,
         disk=disk,
+        asr=asr,
     )
