@@ -39,6 +39,9 @@ class LLMSnapshot(Base):
     )
     template_name: Mapped[str] = mapped_column(String(100))
     template_version: Mapped[int]
+    # Who answered: ollama / vllm (on premises), claude_cli (cloud, development
+    # only; CLAUDE.md rule 1). "openai_compatible" for calls before it was recorded.
+    provider: Mapped[str] = mapped_column(String(40), index=True)
     model: Mapped[str] = mapped_column(String(200))
     endpoint: Mapped[str] = mapped_column(String(500))
     # Sampling parameters (temperature, response format, ...).

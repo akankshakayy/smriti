@@ -15,6 +15,8 @@ from smriti_backend.llm.models import LLMSnapshot
 class ScriptedChatClient:
     """Replies with the given replies in order (objects are sent as JSON)."""
 
+    provider = "fake"
+    is_cloud = False
     model_name = "fake-llm:test"
     endpoint = "http://fake-llm.local/v1"
     params: dict[str, Any] = {"temperature": 0.0}

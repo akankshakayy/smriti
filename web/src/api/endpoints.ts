@@ -129,7 +129,13 @@ export const decideProposal = (proposalId: string, decision: "confirm" | "reject
   request<ActionPoint>(`/action-points/proposals/${proposalId}/decision`, { method: "POST", json: { decision } });
 
 /** Settings the app needs to explain what it shows (e.g. the confidence threshold). */
-export const getUiSettings = () => request<{ low_confidence_threshold: number }>("/settings/ui");
+export interface UiSettings {
+  low_confidence_threshold: number;
+  // Development-only cloud providers in use (e.g. "claude_cli"); empty on premises.
+  cloud_providers?: string[];
+}
+
+export const getUiSettings = () => request<UiSettings>("/settings/ui");
 
 export const listTracks = (id: string) => request<Track[]>(`/conversations/${id}/tracks`);
 

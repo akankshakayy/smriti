@@ -222,7 +222,7 @@ def test_admin_console_lists_events_and_snapshots(
         session.add(
             LLMSnapshot(
                 id=snapshot_id, purpose="summarize.extract", template_name="summary.extract",
-                template_version=2, model="qwen2.5:7b", endpoint="http://127.0.0.1:11434/v1",
+                template_version=2, provider="ollama", model="qwen2.5:7b", endpoint="http://127.0.0.1:11434/v1",
                 params={}, messages=[{"role": "user", "content": "hi"}], context=[],
                 latency_ms=1200, status=SnapshotStatus.OK, output="{}",
             )

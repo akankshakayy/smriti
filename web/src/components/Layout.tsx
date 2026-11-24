@@ -3,6 +3,7 @@ import { Link, NavLink, Outlet } from "react-router-dom";
 
 import { useAuth, useUser } from "../auth/AuthContext";
 import { initials } from "../lib/format";
+import { CloudBadge } from "./CloudBadge";
 import { ThemeToggle } from "./ThemeToggle";
 import { Logo } from "./ui";
 
@@ -20,6 +21,8 @@ export function Layout() {
             <div className="brand-tag">Organizational memory</div>
           </div>
         </Link>
+
+        <CloudBadge />
 
         <nav className="nav" aria-label="Main">
           <NavLink to="/" end>

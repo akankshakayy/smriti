@@ -17,7 +17,10 @@ def test_only_the_llm_package_uses_the_client() -> None:
     offenders = [
         str(path.relative_to(ROOT))
         for path in python_files()
-        if re.search(r"llm\.client|OpenAICompatibleChat|chat/completions", path.read_text())
+        if re.search(
+            r"llm\.client|OpenAICompatibleChat|chat/completions|llm\.claude_cli|ClaudeCliChat",
+            path.read_text(),
+        )
     ]
     assert offenders == [], "call the LLM through smriti_backend.llm.get_gateway()"
 
