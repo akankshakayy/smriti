@@ -1,0 +1,51 @@
+"""The deployed app: the API under /api and the built web app at /, one process.
+
+    uvicorn smriti_backend.serve:app
+
+In development the Vite server serves the web app and proxies /api to the API
+(`smriti_backend.main:app`). A deployment (eko-deploy, behind nginx at
+https://indev.eko.in/<project>/ with the prefix stripped) has no Vite server, so
+this app serves both: requests for /api/... go to the API unchanged, everything
+else is a file of the web build (WEB_DIST_DIR), and unknown paths get index.html
+so the single-page app's own routes (/conversations/<id>, /admin/users, ...)
+work on reload.
+"""
+
+from pathlib import Path
+
+from fastapi import FastAPI
+from starlette.exceptions import HTTPException
+from starlette.responses import Response
+from starlette.staticfiles import StaticFiles
+from starlette.types import Scope
+
+from smriti_backend.main import create_app, lifespan
+from smriti_backend.settings import get_settings
+
+
+class SinglePageApp(StaticFiles):
+    """Static files, with index.html for any path that is not a file (client routes)."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        try:
+            response = await super().get_response(path, scope)
+        except HTTPException as exc:
+            if exc.status_code != 404:
+                raise
+            return await super().get_response("index.html", scope)
+        if response.status_code == 404:
+            return await super().get_response("index.html", scope)
+        return response
+
+
+def create_served_app(web_dir: Path | None) -> FastAPI:
+    # The API's lifespan (flushing telemetry on exit) runs here: a mounted app's own
+    # lifespan is not run by Starlette.
+    outer = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    outer.mount("/api", create_app())
+    if web_dir is not None and (web_dir / "index.html").is_file():
+        outer.mount("/", SinglePageApp(directory=web_dir, html=True), name="web")
+    return outer
+
+
+app = create_served_app(get_settings().web_dist_dir)

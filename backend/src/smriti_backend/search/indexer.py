@@ -53,7 +53,7 @@ def _current_transcript(session: Session, conversation_id: uuid.UUID) -> uuid.UU
 def index_conversation(
     conversation_id: uuid.UUID,
     sessions: sessionmaker[Session],
-    embeddings: EmbeddingGateway,
+    embeddings: EmbeddingGateway | None,
     settings: Settings,
 ) -> int | None:
     """Rebuild the meeting's chunks. Returns how many, or None if a newer transcript
@@ -96,8 +96,11 @@ def index_conversation(
         min_ms=round(settings.search_chunk_min_seconds * 1000),
     )
     # No transaction is held while the server computes the embeddings.
-    vectors = (
-        embeddings.embed(
+    model = embeddings.model_name if embeddings is not None else None
+    vectors: list[list[float] | None] = (
+        [None] * len(chunks)  # EMBEDDING_PROVIDER=none: keyword search only
+        if embeddings is None
+        else embeddings.embed(
             [c.text for c in chunks],
             purpose="search.index",
             conversation_id=conversation_id,
@@ -137,7 +140,7 @@ def index_conversation(
                 text=c.text,
                 search_text=c.search_text,
                 embedding=vector,
-                embedding_model=embeddings.model_name,
+                embedding_model=model,
                 meeting_date=meeting_date,
             )
             for c, vector in zip(chunks, vectors, strict=True)
@@ -152,7 +155,7 @@ def index_conversation(
                 "transcript_id": str(transcript_id),
                 "chunks": len(chunks),
                 "replaced": removed.rowcount,
-                "embedding_model": embeddings.model_name,
+                "embedding_model": model,
             },
         )
     logger.info(

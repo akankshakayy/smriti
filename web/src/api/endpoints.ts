@@ -129,6 +129,41 @@ export const decideProposal = (proposalId: string, decision: "confirm" | "reject
   request<ActionPoint>(`/action-points/proposals/${proposalId}/decision`, { method: "POST", json: { decision } });
 
 /** Settings the app needs to explain what it shows (e.g. the confidence threshold). */
+// Admins: is the deployment healthy (plan 17.3)?
+export interface SystemStatus {
+  checked_at: string;
+  healthy: boolean;
+  environment: string;
+  release: string | null;
+  providers: Record<string, string>;
+  cloud_providers: string[];
+  cloud_allowed_recordings: number;
+  checks: Record<string, string>;
+  jobs: {
+    pending: number;
+    running: number;
+    succeeded_24h: number;
+    failed_24h: number;
+    last_finished_at: string | null;
+    oldest_pending_seconds: number | null;
+  };
+  backup: {
+    started_at: string;
+    finished_at: string | null;
+    ok: boolean;
+    dump: string | null;
+    dump_bytes: number | null;
+    storage_copy: string | null;
+    storage_bytes: number | null;
+    error: string | null;
+    restore_test_ok: boolean | null;
+    restore_test_seconds: number | null;
+  } | null;
+  disk: { total_bytes: number; free_bytes: number } | null;
+}
+
+export const getSystemStatus = () => request<SystemStatus>("/admin/status");
+
 export interface UiSettings {
   low_confidence_threshold: number;
   // Development-only cloud providers in use (e.g. "claude_cli"); empty on premises.

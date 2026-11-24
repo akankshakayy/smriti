@@ -1,0 +1,218 @@
+"""The deployment's one process tree (eko-deploy runs one container for the app).
+
+    python -m smriti_backend.ops.supervisor
+
+1. waits for Postgres, applies migrations (`alembic upgrade head`), creates the
+   first admin from ADMIN_BOOTSTRAP_* if it does not exist yet;
+2. starts the API + web app (uvicorn `smriti_backend.serve:app` on $PORT) and the
+   worker (`python -m smriti_worker run`);
+3. checks /api/health every HEALTH_CHECK_INTERVAL_SECONDS and logs failures
+   clearly ("HEALTH FAILED ...", "HEALTH RECOVERED");
+4. runs the nightly backup at BACKUP_HOUR (LOCAL_TIMEZONE) when BACKUP_DIR is set,
+   once per day even when two releases overlap (a Postgres advisory lock).
+
+If the API or the worker exits, the supervisor stops the other and exits non-zero,
+so Docker's restart policy (unless-stopped) starts the container again.
+Everything logs to stdout (eko-deploy keeps and rotates the container log).
+"""
+
+import contextlib
+import json
+import logging
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import create_engine, text
+
+from smriti_backend.settings import Settings, get_settings
+
+logger = logging.getLogger("smriti.supervisor")
+
+ROOT = Path(os.environ.get("SMRITI_ROOT", Path(__file__).resolve().parents[4]))
+BACKUP_LOCK = 4_170_217  # pg_advisory_lock key: one backup at a time across containers
+
+
+def wait_for_database(settings: Settings, timeout: float = 180) -> None:
+    engine = create_engine(settings.database_url, pool_pre_ping=True)
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            engine.dispose()
+            return
+        except Exception as exc:
+            if time.monotonic() > deadline:
+                raise SystemExit(f"database not reachable after {timeout:.0f} s: {exc}") from exc
+            logger.info("waiting for the database (%s)", type(exc).__name__)
+            time.sleep(3)
+
+
+def migrate() -> None:
+    subprocess.run(
+        [sys.executable, "-m", "alembic", "-c", str(ROOT / "backend" / "alembic.ini"),
+         "upgrade", "head"],
+        check=True,
+    )  # fmt: skip
+
+
+def bootstrap_admin() -> None:
+    from smriti_backend.cli import bootstrap_admin as create
+
+    create()
+
+
+class HealthMonitor(threading.Thread):
+    """Calls /api/health on the running API and logs failures and recoveries."""
+
+    def __init__(self, url: str, interval: float) -> None:
+        super().__init__(daemon=True, name="health-monitor")
+        self.url, self.interval = url, interval
+        self.healthy: bool | None = None
+        self.last: dict[str, object] = {}
+
+    def check(self) -> None:
+        started = time.monotonic()
+        try:
+            with urllib.request.urlopen(self.url, timeout=20) as response:  # noqa: S310 (local)
+                body = json.loads(response.read() or b"{}")
+                ok = response.status == 200 and body.get("status") == "ok"
+        except urllib.error.HTTPError as exc:
+            body, ok = {"http_status": exc.code}, False
+            with contextlib.suppress(ValueError):
+                body.update(json.loads(exc.read() or b"{}"))
+        except Exception as exc:
+            body, ok = {"error": type(exc).__name__}, False
+        self.last = {
+            "ok": ok,
+            "at": time.time(),
+            "ms": round((time.monotonic() - started) * 1000),
+            "body": body,
+        }
+        if not ok:
+            logger.error("HEALTH FAILED %s: %s", self.url, json.dumps(body)[:500])
+        elif self.healthy is False:
+            logger.warning("HEALTH RECOVERED %s", self.url)
+        elif self.healthy is None:
+            logger.info("health ok %s", self.url)
+        self.healthy = ok
+
+    def run(self) -> None:
+        time.sleep(30)  # let the API start
+        while True:
+            self.check()
+            time.sleep(self.interval)
+
+
+class BackupScheduler(threading.Thread):
+    """Runs the backup once a day at BACKUP_HOUR, local time."""
+
+    def __init__(self, settings: Settings) -> None:
+        super().__init__(daemon=True, name="backup-scheduler")
+        self.settings = settings
+        self.zone = ZoneInfo(settings.local_timezone)
+
+    def due(self, now: datetime) -> bool:
+        from smriti_backend.ops.backup import last_backup
+
+        if now.hour < self.settings.backup_hour:
+            return False
+        last = last_backup(self.settings)
+        if not last or not last.get("ok"):
+            # Never ran, or failed: try again (at most once an hour, see run()).
+            return True
+        done = datetime.fromisoformat(str(last["started_at"])).astimezone(self.zone)
+        return done.date() < now.date()
+
+    def run_once(self) -> None:
+        from smriti_backend.ops.backup import run_backup
+
+        engine = create_engine(self.settings.database_url)
+        try:
+            with engine.connect() as conn:
+                if not conn.execute(
+                    text("SELECT pg_try_advisory_lock(:k)"), {"k": BACKUP_LOCK}
+                ).scalar():
+                    logger.info("backup: another container is running it")
+                    return
+                try:
+                    run_backup(self.settings)
+                finally:
+                    conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": BACKUP_LOCK})
+        finally:
+            engine.dispose()
+
+    def run(self) -> None:
+        time.sleep(60)
+        while True:
+            try:
+                if self.due(datetime.now(self.zone)):
+                    self.run_once()
+            except Exception:
+                logger.exception("BACKUP FAILED (scheduler)")
+            time.sleep(3600)
+
+
+def main() -> int:
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    settings = get_settings()
+    port = int(os.environ.get("PORT", "8080"))
+    wait_for_database(settings)
+    migrate()
+    bootstrap_admin()
+
+    children = {
+        "api": subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "smriti_backend.serve:app", "--host", "0.0.0.0",
+             "--port", str(port), "--proxy-headers", "--forwarded-allow-ips", "*",
+             "--no-server-header"]
+        ),
+        "worker": subprocess.Popen([sys.executable, "-m", "smriti_worker", "run"]),
+    }  # fmt: skip
+    HealthMonitor(
+        f"http://127.0.0.1:{port}/api/health", settings.health_check_interval_seconds
+    ).start()
+    if settings.backup_dir is not None:
+        BackupScheduler(settings).start()
+
+    stopping = threading.Event()
+
+    def stop(signum: int, _frame: object) -> None:
+        stopping.set()
+        for child in children.values():
+            if child.poll() is None:
+                child.send_signal(signal.SIGTERM)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    while True:
+        for name, child in children.items():
+            code = child.poll()
+            if code is not None:
+                if not stopping.is_set():
+                    logger.error(
+                        "%s exited with %s; stopping the container so it restarts", name, code
+                    )
+                stop(signal.SIGTERM, None)
+                for other in children.values():
+                    try:
+                        other.wait(timeout=25)
+                    except subprocess.TimeoutExpired:
+                        other.kill()
+                return 0 if stopping.is_set() and code in (0, -signal.SIGTERM) else 1
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

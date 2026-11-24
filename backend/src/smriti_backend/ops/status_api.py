@@ -1,0 +1,123 @@
+"""The admins' status page (plan 17.3): is the deployment healthy right now?
+
+    GET /admin/status     (admins only, audited)
+
+Health checks (database, storage), the worker (jobs waiting, running, failed and
+finished in the last 24 hours, the newest finished job, the oldest waiting one),
+the latest backup and its restore test, free disk, which providers run and the
+release. Counts and times only: no meeting content.
+"""
+
+import os
+import shutil
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel
+from sqlalchemy import func, select
+
+from smriti_backend.api.deps import AppSettings, DbSession
+from smriti_backend.audit.logger import record
+from smriti_backend.audit.models import AuditAction
+from smriti_backend.auth.dependencies import AdminUser
+from smriti_backend.cloud import active_cloud_providers
+from smriti_backend.health import default_checks
+from smriti_backend.jobs.models import Job
+from smriti_backend.jobs.states import JobStatus
+from smriti_backend.ops.backup import last_backup
+
+router = APIRouter(prefix="/admin", tags=["admin"])
+
+
+class StatusOut(BaseModel):
+    checked_at: datetime
+    healthy: bool
+    environment: str
+    release: str | None
+    providers: dict[str, str]
+    cloud_providers: list[str]
+    cloud_allowed_recordings: int
+    checks: dict[str, str]
+    jobs: dict[str, Any]
+    backup: dict[str, Any] | None
+    disk: dict[str, int] | None
+
+
+@router.get("/status", response_model=StatusOut)
+def status(admin: AdminUser, db: DbSession, settings: AppSettings, request: Request) -> StatusOut:
+    checks: dict[str, str] = {}
+    for name, check in default_checks().items():
+        try:
+            check()
+            checks[name] = "ok"
+        except Exception as exc:
+            checks[name] = f"error: {type(exc).__name__}"
+
+    now = datetime.now(UTC)
+    day = now - timedelta(days=1)
+    by_status = dict(db.execute(select(Job.status, func.count()).group_by(Job.status)).all())
+    recent = dict(
+        db.execute(
+            select(Job.status, func.count()).where(Job.finished_at >= day).group_by(Job.status)
+        ).all()
+    )
+    oldest_pending = db.scalar(
+        select(func.min(Job.created_at)).where(Job.status == JobStatus.PENDING)
+    )
+    jobs = {
+        "pending": by_status.get(JobStatus.PENDING, 0),
+        "running": by_status.get(JobStatus.RUNNING, 0),
+        "succeeded_24h": recent.get(JobStatus.SUCCEEDED, 0),
+        "failed_24h": recent.get(JobStatus.FAILED, 0),
+        "last_finished_at": db.scalar(select(func.max(Job.finished_at))),
+        "oldest_pending_seconds": round((now - oldest_pending).total_seconds())
+        if oldest_pending
+        else None,
+    }
+
+    backup = last_backup(settings)
+    if backup is not None:
+        test = backup.get("restore_test") or {}
+        backup = {
+            k: backup.get(k)
+            for k in ("started_at", "finished_at", "ok", "dump", "dump_bytes", "storage_copy",
+                      "storage_bytes", "error")
+        }  # fmt: skip
+        backup["restore_test_ok"] = test.get("ok")
+        backup["restore_test_seconds"] = test.get("seconds")
+
+    disk = None
+    try:
+        usage = shutil.disk_usage(settings.storage_dir)
+        disk = {"total_bytes": usage.total, "free_bytes": usage.free}
+    except OSError:
+        pass
+
+    healthy = all(v == "ok" for v in checks.values()) and (backup is None or bool(backup["ok"]))
+    record(
+        db,
+        actor_id=admin.id,
+        action=AuditAction.READ,
+        resource_type="system_status",
+        details={"healthy": healthy},
+        request=request,
+    )
+    db.commit()
+    return StatusOut(
+        checked_at=now,
+        healthy=healthy,
+        environment=settings.environment,
+        release=os.environ.get("EKO_RELEASE"),
+        providers={
+            "llm": settings.llm_provider,
+            "asr": settings.asr_provider,
+            "embeddings": settings.embedding_provider,
+        },
+        cloud_providers=active_cloud_providers(settings),
+        cloud_allowed_recordings=len(settings.cloud_allowed_recordings),
+        checks=checks,
+        jobs=jobs,
+        backup=backup,
+        disk=disk,
+    )

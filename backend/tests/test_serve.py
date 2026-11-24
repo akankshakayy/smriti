@@ -1,0 +1,34 @@
+"""The deployed app: the API under /api, the web build at /, and index.html for the
+single-page app's own routes (reload on /conversations/<id> must work)."""
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from smriti_backend.serve import create_served_app
+
+
+def web_build(tmp_path: Path) -> Path:
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text("<html>smriti app</html>")
+    (tmp_path / "assets" / "app.js").write_text("console.log('ok')")
+    return tmp_path
+
+
+def test_api_files_and_client_routes(tmp_path: Path) -> None:
+    client = TestClient(create_served_app(web_build(tmp_path)))
+    assert client.get("/assets/app.js").text == "console.log('ok')"
+    assert "smriti app" in client.get("/").text
+    for route in ("/conversations/123", "/admin/status", "/ask"):
+        r = client.get(route)
+        assert r.status_code == 200 and "smriti app" in r.text, route
+    # The API keeps its own answers (no index.html for API paths).
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/no-such-endpoint").status_code == 404
+    assert "smriti app" not in client.get("/api/no-such-endpoint").text
+
+
+def test_without_a_web_build_only_the_api_is_served(tmp_path: Path) -> None:
+    client = TestClient(create_served_app(tmp_path / "missing"))
+    assert client.get("/").status_code == 404
+    assert client.get("/api/auth/me").status_code == 401

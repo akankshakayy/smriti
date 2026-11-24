@@ -999,3 +999,8 @@ mark {
 /* Delete meeting (owner only) */
 .delete-note { margin: 0 0 10px; font-size: 13px; font-weight: 700; }
 .delete-start { color: var(--danger-text); }
+
+/* Admin status (plan 17.3) */
+.status-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
+.status-grid .card p { margin: 0 0 8px; font-weight: 700; }
+.status-grid .danger-text { color: var(--danger-text); }

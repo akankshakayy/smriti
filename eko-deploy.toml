@@ -1,0 +1,36 @@
+# Smriti on eko-deploy: https://indev.eko.in/smriti/  (docs/deployment.md)
+#
+# ENVIRONMENT=development: Claude Code (LLM) and Sarvam (speech-to-text) are cloud
+# providers, allowed only for the recordings in the CLOUD_ALLOWED_RECORDINGS secret
+# (CLAUDE.md rule 1). Search runs without embeddings (keyword only): the containers
+# cannot reach the server's Ollama.
+schema = 1
+
+[web]
+build = { context = ".", dockerfile = "deploy/Dockerfile", args = { VITE_BASE_PATH = "/smriti/" } }
+port = 8080
+health_path = "/api/health"
+user = "10001"
+env = { ENVIRONMENT = "development", APP_ENV = "prod", LOG_LEVEL = "INFO", LLM_PROVIDER = "claude_cli", LLM_CLAUDE_MODEL = "sonnet", LLM_CLAUDE_AUTH = "login", LLM_CLAUDE_TIMEOUT_SECONDS = "300", ASR_PROVIDER = "sarvam", SARVAM_MODEL = "saaras:v4", SARVAM_MODE = "codemix", EMBEDDING_PROVIDER = "none", AGENT_MAX_SECONDS = "240", POSTGRES_HOST = "postgres", POSTGRES_PORT = "5432", POSTGRES_DB = "smriti", POSTGRES_USER = "smriti", STORAGE_DIR = "/data/storage", BACKUP_DIR = "/backups", BACKUP_KEEP_DAYS = "14", BACKUP_HOUR = "2", HEALTH_CHECK_INTERVAL_SECONDS = "300", ADMIN_BOOTSTRAP_USERNAME = "akanksha", DIARIZATION_NUM_THREADS = "2" }
+secrets = ["POSTGRES_PASSWORD", "JWT_SECRET", "SARVAM_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLOUD_ALLOWED_RECORDINGS", "ADMIN_BOOTSTRAP_PASSWORD"]
+resources = { memory = "2g", cpus = 2.0, pids = 512 }
+volumes = [{ name = "storage", path = "/data" }, { name = "backups", path = "/backups" }]
+tmpfs = ["/tmp", "/home/app"]
+stop_timeout = 60
+
+[[service]]
+name = "postgres"
+image = "pgvector/pgvector:0.8.0-pg16"
+user = "999"
+env = { POSTGRES_DB = "smriti", POSTGRES_USER = "smriti", PGDATA = "/var/lib/postgresql/data/pgdata" }
+secrets = ["POSTGRES_PASSWORD"]
+resources = { memory = "768m", cpus = 1.0, pids = 256 }
+volumes = [{ name = "pgdata", path = "/var/lib/postgresql/data" }]
+tmpfs = ["/tmp", "/var/run/postgresql"]
+health = { cmd = ["pg_isready", "-U", "smriti", "-d", "smriti"], interval = 10, retries = 6, start_period = 30 }
+
+[route]
+mode = "strip"
+websocket = false
+max_body = "100m"
+timeout = 300

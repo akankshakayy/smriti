@@ -18,7 +18,7 @@ from smriti_backend.search.service import Filters, Mode, SearchUnavailable, sear
 
 router = APIRouter(tags=["search"])
 
-Embeddings = Annotated[EmbeddingGateway, Depends(get_embedding_gateway)]
+Embeddings = Annotated[EmbeddingGateway | None, Depends(get_embedding_gateway)]
 
 
 class SearchHitOut(BaseModel):
