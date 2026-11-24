@@ -56,14 +56,11 @@ def status(admin: AdminUser, db: DbSession, settings: AppSettings, request: Requ
 
     now = datetime.now(UTC)
     day = now - timedelta(days=1)
-    by_status = dict(
-        db.execute(select(Job.status, func.count()).group_by(Job.status)).all()
-    )
+    by_status = dict(db.execute(select(Job.status, func.count()).group_by(Job.status)).all())
     recent = dict(
         db.execute(
             select(Job.status, func.count()).where(Job.finished_at >= day).group_by(Job.status)
-        )
-        .all()
+        ).all()
     )
     oldest_pending = db.scalar(
         select(func.min(Job.created_at)).where(Job.status == JobStatus.PENDING)
