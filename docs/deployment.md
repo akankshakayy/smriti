@@ -45,7 +45,10 @@ only" and "Sarvam (cloud) – dev only".
 
 The first admin (`ADMIN_BOOTSTRAP_USERNAME=akanksha`) is created on the first start
 if no such user exists; an existing account is never changed. Once you have logged
-in, remove the password: `python scripts/eko_deploy.py run secret unset smriti ADMIN_BOOTSTRAP_PASSWORD`.
+in, remove the password: `python scripts/eko_deploy.py run secret unset smriti ADMIN_BOOTSTRAP_PASSWORD`,
+and keep `ADMIN_BOOTSTRAP_PASSWORD` out of `secrets` in `eko-deploy.toml` (a declared
+secret that is not set stops every deploy). For a brand-new install, add it to the
+list for the first deploy only.
 
 ## First deployment
 
@@ -79,10 +82,17 @@ newer schema: check the migration before rolling back across one).
 
 1. Upload it in the app; copy its id from the address bar (`/conversations/<id>`).
 2. Add it to `CLOUD_ALLOWED_RECORDINGS` in your `.env` (comma-separated).
-3. `python scripts/eko_deploy.py secrets && python scripts/eko_deploy.py restart`
+3. `python scripts/eko_deploy.py secrets && python scripts/eko_deploy.py deploy`
+   (**deploy, not restart**: eko-deploy injects secrets only when it creates a
+   container; `restart` keeps the old values. The build comes from cache, a few minutes.)
 4. On the meeting page, retry the failed stage (or `POST /conversations/{id}/stages/transcribe/retry`).
 
+Best done **before** pressing *Start processing*: then nothing has to be retried.
+
 ## Restart
+
+A restart keeps the container's environment: **after changing a secret, deploy**
+(`python scripts/eko_deploy.py deploy`) instead.
 
 ```
 python scripts/eko_deploy.py restart                         # the app (API + worker)

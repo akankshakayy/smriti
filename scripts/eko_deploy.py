@@ -14,7 +14,8 @@ The server login comes from .env (LLM_SERVER_* or hostname/port/Username/Passwor
 as for `make llm-tunnel`; the password reaches ssh only through SSH_ASKPASS. Secret
 values go from .env (or the generator) straight into `eko-deploy secret set --stdin`
 over ssh: they are never printed, never on a command line, never in a file on the
-server outside eko-deploy's own store.
+server outside eko-deploy's own store. Changed secrets take effect on the next
+`deploy` (eko-deploy injects them when it creates a container; `restart` does not).
 """
 
 import secrets
