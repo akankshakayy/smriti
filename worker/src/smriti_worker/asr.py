@@ -13,19 +13,26 @@ the window's text stops mid-word, the cut can split a multi-byte character
 are shorter (ASR_CHUNK_LENGTH_SECONDS, padded to the 30 s the model expects),
 segments of a window that still reached the limit are flagged, and any U+FFFD
 left by a split character is removed and counted instead of stored as text.
+
+Long tracks are transcribed in pieces of about ASR_PIECE_SECONDS, decoded as a
+stream and cut at the quietest moment near each boundary: faster-whisper keeps
+the whole waveform and builds the whole log-mel spectrogram in memory, so one
+85-minute track was killed for memory in the 2 GB server container. Timings are
+shifted back to the track's own clock.
 """
 
 import logging
 import threading
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
-from dataclasses import asdict, dataclass, field
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import asdict, dataclass, field, replace
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, BinaryIO, Protocol
 
 from smriti_backend.settings import Settings, get_settings
 
 if TYPE_CHECKING:
+    import numpy as np
     from faster_whisper import WhisperModel
     from faster_whisper.transcribe import Segment
 
@@ -37,6 +44,12 @@ REPLACEMENT_CHAR = "\ufffd"
 # segments add up to about this many was almost certainly cut off.
 WINDOW_TOKEN_LIMIT = 224
 WINDOW_TOKEN_MARGIN = 4
+# Whisper's sample rate.
+SAMPLE_RATE = 16_000
+# A piece is cut at the quietest QUIET_FRAME_SECONDS within the last
+# CUT_SEARCH_SECONDS before its target length.
+CUT_SEARCH_SECONDS = 30.0
+QUIET_FRAME_SECONDS = 0.1
 
 
 class UnreadableAudioError(ValueError):
@@ -181,6 +194,85 @@ def to_segment(seg: "Segment", language: str | None, window_full: bool = False) 
     )
 
 
+def _quietest_cut(samples: "np.ndarray", start: int, end: int, frame: int) -> int:
+    """The sample index in [start, end) at the middle of the quietest `frame`."""
+    import numpy as np
+
+    window = samples[start:end].astype(np.float32)
+    n = len(window) // frame
+    if n < 2:
+        return end
+    energy = np.square(window[: n * frame]).reshape(n, frame).mean(axis=1)
+    return start + int(np.argmin(energy)) * frame + frame // 2
+
+
+def split_stream(
+    chunks: Iterable["np.ndarray"],
+    piece_samples: int,
+    search_samples: int,
+    frame_samples: int,
+) -> Iterator[tuple[int, "np.ndarray"]]:
+    """(offset in samples, samples) pieces of a stream of int16 chunks, each about
+    `piece_samples` long (0: one piece), cut at the quietest frame within the last
+    `search_samples` before that length, so a word is rarely split. Holds at most
+    one piece plus one chunk in memory."""
+    import numpy as np
+
+    # Never search the first half of a piece: a piece must not shrink to a sliver.
+    search_from = piece_samples - min(search_samples, piece_samples // 2)
+    held: list[np.ndarray] = []
+    held_len = 0
+    offset = 0
+    for chunk in chunks:
+        held.append(chunk)
+        held_len += len(chunk)
+        while piece_samples and held_len >= piece_samples:
+            buffer = np.concatenate(held)
+            cut = _quietest_cut(buffer, search_from, piece_samples, frame_samples)
+            yield offset, buffer[:cut]
+            offset += cut
+            rest = buffer[cut:].copy()
+            held, held_len = [rest], len(rest)
+            del buffer
+    if held_len:
+        yield offset, np.concatenate(held)
+
+
+def decode_stream(audio: BinaryIO, rate: int = SAMPLE_RATE) -> Iterator["np.ndarray"]:
+    """The track as mono int16 chunks at `rate`, decoded as it is read (what
+    faster_whisper.decode_audio does, without holding it all)."""
+    import av
+
+    resampler = av.audio.resampler.AudioResampler(format="s16", layout="mono", rate=rate)
+    with av.open(audio, mode="r", metadata_errors="ignore") as container:
+        frames = container.decode(audio=0)
+        while True:
+            try:
+                frame = next(frames)
+            except StopIteration:
+                break
+            except av.error.InvalidDataError:
+                continue  # a damaged frame, as faster-whisper skips them
+            for out in resampler.resample(frame):
+                yield out.to_ndarray().reshape(-1)
+        for out in resampler.resample(None):
+            yield out.to_ndarray().reshape(-1)
+
+
+def _shifted(seg: AsrSegment, offset_ms: int) -> AsrSegment:
+    if not offset_ms:
+        return seg
+    return replace(
+        seg,
+        start_ms=seg.start_ms + offset_ms,
+        end_ms=seg.end_ms + offset_ms,
+        words=[
+            replace(w, start_ms=w.start_ms + offset_ms, end_ms=w.end_ms + offset_ms)
+            for w in seg.words
+        ],
+    )
+
+
 class FasterWhisperTranscriber:
     provider = "faster_whisper"
     is_cloud = False
@@ -219,31 +311,55 @@ class FasterWhisperTranscriber:
         import av
 
         model = self._load()
-        language = self._settings.asr_language
+        s = self._settings
+        language = s.asr_language
+        segments: list[AsrSegment] = []
+        # Per detected language: seconds of audio and its best probability.
+        detected: dict[str, list[float]] = {}
+        total = 0
+        pieces = split_stream(
+            decode_stream(audio),
+            piece_samples=round(s.asr_piece_seconds * SAMPLE_RATE),
+            search_samples=round(CUT_SEARCH_SECONDS * SAMPLE_RATE),
+            frame_samples=round(QUIET_FRAME_SECONDS * SAMPLE_RATE),
+        )
         try:
-            segments, info = model.transcribe(
-                audio,
-                language=language,
-                # Without a fixed language, detect it per segment: Hindi and
-                # English switch mid-meeting (Hinglish).
-                multilingual=language is None,
-                beam_size=self._settings.asr_beam_size,
-                vad_filter=True,
-                # Word timings let speaker labels be aligned to words later.
-                word_timestamps=True,
-                # Shorter windows keep Devanagari under the token limit (module docstring).
-                chunk_length=self._settings.asr_chunk_length_seconds,
-                condition_on_previous_text=self._settings.asr_condition_on_previous_text,
-            )
-            # `segments` is lazy: decoding happens while iterating.
-            result = to_segments(segments, language)
+            for offset, piece in pieces:
+                found, info = model.transcribe(
+                    piece.astype("float32") / 32768.0,
+                    language=language,
+                    # Without a fixed language, detect it per segment: Hindi and
+                    # English switch mid-meeting (Hinglish).
+                    multilingual=language is None,
+                    beam_size=s.asr_beam_size,
+                    vad_filter=True,
+                    # Word timings let speaker labels be aligned to words later.
+                    word_timestamps=True,
+                    # Shorter windows keep Devanagari under the token limit (module docstring).
+                    chunk_length=s.asr_chunk_length_seconds,
+                    condition_on_previous_text=s.asr_condition_on_previous_text,
+                )
+                # `found` is lazy: decoding happens while iterating.
+                offset_ms = _ms(offset / SAMPLE_RATE)
+                segments += [_shifted(x, offset_ms) for x in to_segments(found, language) if x.text]
+                seconds = len(piece) / SAMPLE_RATE
+                if info.language:
+                    entry = detected.setdefault(info.language, [0.0, 0.0])
+                    entry[0] += seconds
+                    entry[1] = max(entry[1], info.language_probability or 0.0)
+                total = offset + len(piece)
+                if offset:
+                    logger.info(
+                        "ASR piece at %.0fs (%.0fs long) done", offset / SAMPLE_RATE, seconds
+                    )
         except av.error.InvalidDataError as exc:
             raise UnreadableAudioError(str(exc)) from exc
+        main = max(detected.items(), key=lambda kv: kv[1][0], default=None)
         return AsrResult(
-            language=info.language,
-            language_probability=info.language_probability,
-            duration_ms=_ms(info.duration),
-            segments=[s for s in result if s.text],
+            language=main[0] if main else language,
+            language_probability=main[1][1] if main else None,
+            duration_ms=_ms(total / SAMPLE_RATE),
+            segments=segments,
         )
 
 

@@ -117,6 +117,10 @@ class Settings(BaseSettings):
     # Seconds of audio per Whisper decoding window. The model emits at most 224 tokens per
     # window and fast Hindi needs ~19 a second, so 30 s windows get cut off. Padded to 30 s.
     asr_chunk_length_seconds: int = Field(default=10, ge=5, le=30)
+    # Long tracks are transcribed in pieces of about this many seconds (cut at a quiet
+    # moment), so memory does not grow with the meeting's length: faster-whisper holds
+    # the whole waveform and spectrogram. 0 = the whole track at once.
+    asr_piece_seconds: float = Field(default=600.0, ge=0)
     # Feed the previous window's text to Whisper as a prompt.
     asr_condition_on_previous_text: bool = False
     # 0 lets CTranslate2 decide.
