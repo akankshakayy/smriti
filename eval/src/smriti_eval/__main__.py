@@ -3,6 +3,8 @@
 python -m smriti_eval asr                         # score the transcription golden set (make eval)
 python -m smriti_eval asr --include-drafts        # also uncorrected drafts (smoke test only)
 python -m smriti_eval asr --sample seo-ai-agents  # just these samples
+python -m smriti_eval asr --normalize             # + glossary/script normalized version
+python -m smriti_eval asr-turns [--turns reference]  # whole-track pieces vs per-turn transcription
 python -m smriti_eval asr-draft <conversation id> <sample name>   # draft a sample from Smriti
 python -m smriti_eval qa                          # score search on the question golden set
 python -m smriti_eval answers                     # score the Q&A agent's cited answers (real LLM)
@@ -68,7 +70,12 @@ def cloud_samples(samples: list, settings: object) -> tuple[list, str | None]:  
     return kept, note
 
 
-def _asr(sample_ids: list[str], include_drafts: bool, providers: list[str] | None = None) -> int:
+def _asr(
+    sample_ids: list[str],
+    include_drafts: bool,
+    providers: list[str] | None = None,
+    normalize: bool = False,
+) -> int:
     from smriti_worker.asr import build_transcriber
     from smriti_worker.diarization import get_diarizer
 
@@ -89,6 +96,13 @@ def _asr(sample_ids: list[str], include_drafts: bool, providers: list[str] | Non
     if include_drafts and drafts:
         print("WARNING: drafts are the pipeline's own output; their scores mean nothing yet.")
     base = get_settings()
+    normalizer = None
+    if normalize:
+        from smriti_eval import normalized
+
+        built, terms = normalized.build()
+        normalizer = normalized.derived(built)
+        print(f"normalization: {terms} glossary entries + the transliteration dictionary")
     results = {}
     for provider in providers or [base.asr_provider]:
         settings = base.model_copy(update={"asr_provider": provider})
@@ -101,14 +115,51 @@ def _asr(sample_ids: list[str], include_drafts: bool, providers: list[str] | Non
             if not scored:
                 print(f"{provider}: no sample may be sent to it; skipped")
                 continue
-        result, path = asr_eval.run(scored, transcriber, get_diarizer(), settings)
+        result, path = asr_eval.run(
+            scored, transcriber, get_diarizer(), settings, normalizer=normalizer
+        )
         print(f"\n== {provider} ({transcriber.model_name})")
         print(asr_eval.format_table(result))
+        print("\nby category:")
+        print(asr_eval.format_breakdown(result["totals"]))
+        if "normalized_totals" in result:
+            print("\nafter glossary + script normalization (derived version):")
+            print(asr_eval.format_breakdown(result["normalized_totals"]))
         print(f"results: {path}")
         results[provider] = result
     if len(results) > 1:
         print("\n== comparison (totals)")
         print(asr_eval.format_comparison(results))
+    return 0
+
+
+def _asr_turns(sample_ids: list[str], include_drafts: bool, turn_source: str) -> int:
+    from smriti_eval import turns_eval
+    from smriti_worker.asr import build_transcriber
+    from smriti_worker.diarization import get_diarizer
+
+    samples = load_all()
+    if sample_ids:
+        samples = [s for s in samples if s.id in sample_ids]
+    if not include_drafts:
+        samples = [s for s in samples if s.status != "draft"]
+    if not samples:
+        print("asr-turns: no verified samples; skipped (or pass --include-drafts)")
+        return 0
+    if include_drafts:
+        print("WARNING: drafts are a pipeline's own output; their scores mean nothing yet.")
+    settings = get_settings()
+    transcriber = build_transcriber(settings)
+    if getattr(transcriber, "is_cloud", False):
+        samples, note = cloud_samples(samples, settings)
+        if note:
+            print(f"skipping samples {note}")
+    result, path = turns_eval.run(
+        samples, transcriber, get_diarizer(), settings, turn_source=turn_source
+    )
+    print(turns_eval.format_comparison(result))
+    print(f"cuts: {result['cuts']}")
+    print(f"results: {path}")
     return 0
 
 
@@ -225,6 +276,22 @@ def main() -> int:
         choices=ASR_PROVIDERS,
         help="score with this recognizer (repeat to compare; default ASR_PROVIDER)",
     )
+    asr.add_argument(
+        "--normalize",
+        action="store_true",
+        help="also score the glossary + script normalized derived version (no LLM)",
+    )
+    turns = commands.add_parser(
+        "asr-turns", help="experiment: whole-track pieces vs per-speaker-turn transcription"
+    )
+    turns.add_argument("--sample", action="append", default=[])
+    turns.add_argument("--include-drafts", action="store_true")
+    turns.add_argument(
+        "--turns",
+        choices=("diarizer", "reference"),
+        default="diarizer",
+        help="where turns come from (reference = perfect diarization, an upper bound)",
+    )
     qa = commands.add_parser("qa", help="score search on the question golden set (recall@k, MRR)")
     qa.add_argument("--include-drafts", action="store_true", help="also score unchecked drafts")
     answers = commands.add_parser("answers", help="score the Q&A agent's cited answers")
@@ -251,7 +318,9 @@ def main() -> int:
     try:
         use_llm_provider(getattr(args, "llm_provider", None))
         if args.command == "asr":
-            return _asr(args.sample, args.include_drafts, args.asr_provider)
+            return _asr(args.sample, args.include_drafts, args.asr_provider, args.normalize)
+        if args.command == "asr-turns":
+            return _asr_turns(args.sample, args.include_drafts, args.turns)
         if args.command == "qa":
             return _qa(args.include_drafts)
         if args.command == "answers":

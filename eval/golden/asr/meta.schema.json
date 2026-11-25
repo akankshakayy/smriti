@@ -7,7 +7,7 @@
   "properties": {
     "id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
     "title": {"type": "string"},
-    "language": {"type": "string", "description": "hi | en | hinglish"},
+    "language": {"type": "string", "description": "hi | en | hinglish | bn"},
     "meeting_type": {"enum": ["online", "in_room"]},
     "reference_status": {"enum": ["draft", "verified"]},
     "tracks": {

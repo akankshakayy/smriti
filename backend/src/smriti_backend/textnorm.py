@@ -13,6 +13,10 @@ an error, so two levels are reported:
   reduced to a phonetic key (vowel length, aspiration, doubled letters and
   medial "a" ignored), so a word matches across scripts and common Hinglish
   spellings. Deliberately lossy: a few different words share a key.
+- `script_equivalent`: `basic`, then every English word written in Devanagari
+  that the hand-checked dictionary lists (`transliteration`: मीटिंग -> meeting,
+  संडे -> sunday) in its English spelling. Deterministic and strict: Hindi
+  written in Roman script, or a misspelling, still counts as an error.
 
 Both sides (reference and hypothesis) always go through the same function.
 """
@@ -130,9 +134,22 @@ def romanized(text: str) -> str:
     return " ".join(phonetic_key(romanize_word(w)) for w in basic(text).split())
 
 
+def script_equivalent(text: str) -> str:
+    """`basic`, with listed English words written in Devanagari in Roman script."""
+    from smriti_backend.transliteration import english_in_devanagari
+
+    mapping = english_in_devanagari()
+    return " ".join(mapping.get(w, w) for w in basic(text).split())
+
+
+LEVELS = ("romanized", "basic", "script_equivalent")
+
+
 def words(text: str, level: str = "romanized") -> list[str]:
     if level == "romanized":
         return romanized(text).split()
     if level == "basic":
         return basic(text).split()
+    if level == "script_equivalent":
+        return script_equivalent(text).split()
     raise ValueError(f"unknown normalization level {level!r}")

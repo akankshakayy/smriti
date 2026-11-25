@@ -9,11 +9,21 @@
   best one-to-one mapping between reference and hypothesis speakers.
 - RTF (real-time factor): processing seconds / audio seconds (< 1 is faster
   than real time).
+- cpWER (concatenated minimum-permutation WER, as in CHiME-6): each reference
+  speaker's words against one hypothesis speaker's words, with the speaker
+  mapping that gives the fewest errors; extra speakers count as all deletions or
+  insertions. Equal to WER when every word went to the right speaker.
+- Per-word attribution (`errors_per_reference_word`): a whole-track alignment
+  whose errors are charged to reference words (insertions to the word before
+  them), so a WER can be read for a subset of lines (overlap, short turns)
+  without word timings in the hypothesis.
 """
 
 from collections.abc import Hashable, Sequence
 from dataclasses import dataclass
 from itertools import permutations
+
+from rapidfuzz.distance import Levenshtein
 
 from smriti_eval.normalize import words
 
@@ -24,13 +34,23 @@ EXACT_MAPPING_MAX_SPEAKERS = 7
 
 def edit_distance(ref: Sequence[Hashable], hyp: Sequence[Hashable]) -> int:
     """Levenshtein distance (substitutions + deletions + insertions)."""
-    previous = list(range(len(hyp) + 1))
-    for i, r in enumerate(ref, start=1):
-        current = [i]
-        for j, h in enumerate(hyp, start=1):
-            current.append(min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (r != h)))
-        previous = current
-    return previous[-1]
+    return Levenshtein.distance(ref, hyp)
+
+
+def errors_per_reference_word(ref: Sequence[Hashable], hyp: Sequence[Hashable]) -> list[int]:
+    """Errors charged to each reference word by one minimum alignment: its own
+    substitution or deletion, plus insertions that follow it (insertions before
+    the first word go to the first word). Sums to `edit_distance` when `ref` is
+    not empty."""
+    charged = [0] * len(ref)
+    if not ref:
+        return charged
+    for op in Levenshtein.editops(ref, hyp):
+        if op.tag == "insert":
+            charged[max(0, op.src_pos - 1)] += 1
+        else:  # replace, delete
+            charged[op.src_pos] += 1
+    return charged
 
 
 @dataclass(frozen=True)
@@ -151,3 +171,35 @@ def der(reference: Sequence[Turn], hypothesis: Sequence[Turn]) -> DiarizationErr
     return DiarizationError(
         ref_total * FRAME_MS, missed * FRAME_MS, false_alarm * FRAME_MS, confusion * FRAME_MS
     )
+
+
+def _min_cost_assignment(cost: list[list[int]]) -> int:
+    """Smallest total of one entry per row and column of a square matrix."""
+    n = len(cost)
+    if n <= EXACT_MAPPING_MAX_SPEAKERS + 1:
+        return min(
+            (sum(cost[i][j] for i, j in enumerate(p)) for p in permutations(range(n))),
+            default=0,
+        )
+    total, rows, columns = 0, set(), set()
+    for i, j in sorted(
+        ((i, j) for i in range(n) for j in range(n)), key=lambda ij: cost[ij[0]][ij[1]]
+    ):
+        if i not in rows and j not in columns:
+            rows.add(i)
+            columns.add(j)
+            total += cost[i][j]
+    return total
+
+
+def cp_wer(
+    reference: dict[str, Sequence[Hashable]], hypothesis: dict[str, Sequence[Hashable]]
+) -> ErrorRate:
+    """cpWER over already-normalized words per speaker (labels need not match)."""
+    refs = [list(v) for v in reference.values()]
+    hyps = [list(v) for v in hypothesis.values()]
+    n = max(len(refs), len(hyps))
+    refs += [[] for _ in range(n - len(refs))]
+    hyps += [[] for _ in range(n - len(hyps))]
+    cost = [[edit_distance(r, h) for h in hyps] for r in refs]
+    return ErrorRate(_min_cost_assignment(cost), sum(len(r) for r in refs))
