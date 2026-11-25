@@ -12,6 +12,13 @@ python -m smriti_eval actions                     # score action point extractio
 python -m smriti_eval golden-pack                 # draft packs for meetings in golden/selected.txt
 python -m smriti_eval all                         # every suite (make eval)
 
+Golden clips (plan 4.2.2; samples start "to_correct" and are scored once verified):
+python -m smriti_eval golden-import-calls <stt_bench dir> <compare_share.html>
+python -m smriti_eval golden-fetch <conversation id>... [--longest-in-room]  # asks for login
+python -m smriti_eval golden-clips <conversation id>=<count>...   # from golden-fetch's copies
+python -m smriti_eval golden-draft [--sample ...]  # on-prem recognizer drafts (ASR_PROVIDER)
+python -m smriti_eval correct [--port 8765]       # correction page: you type the reference
+
 --llm-provider ollama|vllm|claude_cli (answers, actions, golden-pack, all) runs the LLM
 suites with that provider instead of LLM_PROVIDER, to compare them; results record it.
 --asr-provider faster_whisper --asr-provider sarvam (asr, all) scores each recognizer on
@@ -31,7 +38,8 @@ from smriti_backend.settings import get_settings
 from smriti_backend.storage import get_storage
 from smriti_eval import actions_eval, answer_eval, asr_eval, golden_pack, qa_eval
 from smriti_eval.drafts import DraftError, write_draft
-from smriti_eval.golden import GoldenError, load_all
+from smriti_eval.golden import GoldenError, load_all, scorable
+from smriti_eval.golden_import import GoldenImportError
 
 LLM_PROVIDERS = ("ollama", "vllm", "claude_cli")
 
@@ -86,10 +94,12 @@ def _asr(
             raise GoldenError(f"no such sample: {', '.join(sorted(unknown))}")
         samples = [s for s in samples if s.id in sample_ids]
     drafts = [s.id for s in samples if s.status == "draft"]
-    if not include_drafts:
-        samples = [s for s in samples if s.status != "draft"]
+    waiting = [s.id for s in samples if s.status == "to_correct"]
+    if waiting:
+        print(f"skipping {len(waiting)} sample(s) whose reference is not typed yet (to_correct)")
     if drafts and not include_drafts:
         print(f"skipping {len(drafts)} draft sample(s) not yet corrected: {', '.join(drafts)}")
+    samples = scorable(samples, include_drafts)
     if not samples:
         print("asr: no verified samples to score; skipped (correct a draft, then set it verified)")
         return 0
@@ -141,8 +151,7 @@ def _asr_turns(sample_ids: list[str], include_drafts: bool, turn_source: str) ->
     samples = load_all()
     if sample_ids:
         samples = [s for s in samples if s.id in sample_ids]
-    if not include_drafts:
-        samples = [s for s in samples if s.status != "draft"]
+    samples = scorable(samples, include_drafts)
     if not samples:
         print("asr-turns: no verified samples; skipped (or pass --include-drafts)")
         return 0
@@ -264,6 +273,55 @@ def _golden_pack() -> int:
     return 0
 
 
+def _golden_import_calls(bench: str, html: str) -> int:
+    from pathlib import Path
+
+    from smriti_eval.golden_import import import_sahayak
+
+    created = import_sahayak(Path(bench), Path(html))
+    print(f"created {len(created)} sample(s): {', '.join(created) or 'none (all exist)'}")
+    return 0
+
+
+def _golden_clips(specs: list[str]) -> int:
+    from smriti_eval import golden_meetings
+
+    allowed = {str(c) for c in get_settings().cloud_allowed_recordings}
+    for spec in specs:
+        cid, _, count = spec.partition("=")
+        meeting = golden_meetings.load_meeting(golden_meetings.SOURCES_DIR / cid)
+        created = golden_meetings.make_clips(meeting, int(count or 3), allowed)
+        print(f"{cid}: {', '.join(created) or 'no new clips'}")
+    return 0
+
+
+def _golden_draft(sample_ids: list[str]) -> int:
+    import json
+
+    from smriti_eval.golden import GOLDEN_DIR, META_FILE
+    from smriti_eval.golden_import import onprem_draft
+    from smriti_eval.golden_import import write_draft as write_golden_draft
+    from smriti_worker.asr import build_transcriber
+    from smriti_worker.diarization import get_diarizer
+
+    settings = get_settings()
+    transcriber = build_transcriber(settings)
+    diarizer = get_diarizer()
+    name = f"{getattr(transcriber, 'provider', 'faster_whisper')}_{settings.asr_model}".replace(
+        "/", "_"
+    ).replace(".", "_")
+    for path in sorted(p for p in GOLDEN_DIR.iterdir() if (p / META_FILE).exists()):
+        if sample_ids and path.name not in sample_ids:
+            continue
+        meta = json.loads((path / META_FILE).read_text(encoding="utf-8"))
+        if any(d["name"] == name for d in meta.get("drafts", [])):
+            continue
+        draft = onprem_draft(path, transcriber, diarizer, name)
+        write_golden_draft(path, draft)
+        print(f"{path.name}: draft {name} ({len(draft.lines)} lines)", flush=True)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="smriti_eval")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -308,6 +366,19 @@ def main() -> int:
         sub.add_argument(
             "--llm-provider", choices=LLM_PROVIDERS, help="instead of LLM_PROVIDER (compare)"
         )
+    calls = commands.add_parser("golden-import-calls", help="Sahayak call recordings as samples")
+    calls.add_argument("bench_dir")
+    calls.add_argument("html")
+    fetch = commands.add_parser("golden-fetch", help="copy meetings from a Smriti API (login)")
+    fetch.add_argument("conversation_id", nargs="*")
+    fetch.add_argument("--api", default="https://indev.eko.in/smriti/api")
+    fetch.add_argument("--longest-in-room", action="store_true")
+    clips = commands.add_parser("golden-clips", help="cut 2-5 minute clips from fetched meetings")
+    clips.add_argument("spec", nargs="+", help="<conversation id>=<number of clips>")
+    gdraft = commands.add_parser("golden-draft", help="add on-prem recognizer drafts to samples")
+    gdraft.add_argument("--sample", action="append", default=[])
+    correct = commands.add_parser("correct", help="correction page (127.0.0.1)")
+    correct.add_argument("--port", type=int, default=8765)
     draft = commands.add_parser("asr-draft", help="draft a golden sample from a stored recording")
     draft.add_argument("conversation_id", type=uuid.UUID)
     draft.add_argument("sample_name")
@@ -329,6 +400,22 @@ def main() -> int:
             return _actions(args.include_drafts)
         if args.command == "golden-pack":
             return _golden_pack()
+        if args.command == "golden-import-calls":
+            return _golden_import_calls(args.bench_dir, args.html)
+        if args.command == "golden-fetch":
+            from smriti_eval.golden_meetings import fetch as fetch_meetings
+
+            fetch_meetings(args.api, args.conversation_id, args.longest_in_room)
+            return 0
+        if args.command == "golden-clips":
+            return _golden_clips(args.spec)
+        if args.command == "golden-draft":
+            return _golden_draft(args.sample)
+        if args.command == "correct":
+            from smriti_eval.correct import serve
+
+            serve(port=args.port)
+            return 0
         if args.command == "all":
             return (
                 _asr([], args.include_drafts, args.asr_provider)
@@ -341,7 +428,7 @@ def main() -> int:
         )
         print(f"draft written to {path}")
         return 0
-    except (GoldenError, DraftError) as exc:
+    except (GoldenError, DraftError, GoldenImportError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 

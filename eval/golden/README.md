@@ -22,6 +22,7 @@ samples.
 | Folder | What | Format |
 |---|---|---|
 | `asr/<sample>/` | transcription + diarization samples | `asr/meta.schema.json`, and `eval/README.md` |
+| `sources/<conversation id>/` | meetings copied from the Smriti server by `make golden-fetch` (tracks, current transcript), cut into clips | `eval/README.md`, "Golden clips" |
 | `qa/` | search questions with the segments that answer them | `qa/question.schema.json` |
 | `actions/meetings/` | the action points each meeting really contains | `actions/meeting.schema.json` |
 | `actions/followups/` | what a later meeting says about an earlier action point | `actions/followup.schema.json` |

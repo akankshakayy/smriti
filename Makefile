@@ -1,4 +1,4 @@
-.PHONY: up down migrate dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-draft golden-pack llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health
+.PHONY: up down migrate dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-draft golden-pack golden-fetch golden-correct llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -96,6 +96,15 @@ golden-pack: .env
 
 # Golden data (meeting audio, transcripts, questions) lives on Eko's server, never in git:
 # copy newer files both ways with ~/conversational_intelligence/eval-data (nothing is deleted).
+# Golden clips (plan 4.2.2): copy meetings from the Smriti server (asks for your login),
+# then type references on the correction page (http://127.0.0.1:8765/).
+GOLDEN_MEETINGS ?= f4828db5-5230-4946-9630-1829ffc8e82d ad623120-a65a-4822-b403-be8752ed65e5 b1882c2f-4299-4e85-9c87-a13d6722de18
+golden-fetch: .env
+	uv run python -m smriti_eval golden-fetch $(GOLDEN_MEETINGS) --longest-in-room
+
+golden-correct: .env
+	uv run python -m smriti_eval correct
+
 eval-sync: .env
 	python3 scripts/eval_sync.py
 

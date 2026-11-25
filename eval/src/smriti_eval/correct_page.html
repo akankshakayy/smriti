@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Golden corrections</title>
+<style>
+:root{--bg:#f4f1ec;--panel:#fffdf9;--ink:#222;--muted:#6b6660;--line:#ddd6cc;--accent:#1f5fa8;--warn:#9a3412;--ok:#166534;--hl:#fff1c2;--cloud:#7c2d12;--onprem:#14532d}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1a18;--panel:#252320;--ink:#ece8e1;--muted:#a39d94;--line:#3a3631;--accent:#7fb0ef;--warn:#f0a070;--ok:#86d19a;--hl:#4a3f1c;--cloud:#f3a27a;--onprem:#8fd6a5}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,"Noto Sans Devanagari",sans-serif}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+header h1{font-size:16px;margin:0 12px 0 0}
+a{color:var(--accent)}
+main{padding:12px 16px}
+.muted{color:var(--muted)}
+.warn{color:var(--warn)}
+.ok{color:var(--ok)}
+table.list{border-collapse:collapse;width:100%;background:var(--panel)}
+table.list td,table.list th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+.badge{display:inline-block;border:1px solid var(--line);border-radius:10px;padding:0 7px;font-size:12px;margin-right:4px}
+.badge.cloud{color:var(--cloud)} .badge.onprem{color:var(--onprem)}
+.players{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.players audio{width:min(520px,100%)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-top:12px}
+.col{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px;max-height:70vh;overflow:auto}
+.col h3{margin:0 0 6px;font-size:14px}
+.dl{padding:2px 4px;border-left:3px solid var(--line);margin:2px 0;cursor:pointer}
+.dl.now{background:var(--hl);border-color:var(--accent)}
+.t{color:var(--muted);font-size:12px;margin-right:6px;font-variant-numeric:tabular-nums}
+.sp{font-weight:600;margin-right:6px}
+.editor{grid-column:1/-1;max-height:none}
+.row{display:grid;grid-template-columns:70px 78px 78px 110px 1fr auto;gap:6px;align-items:start;padding:4px 0;border-bottom:1px dashed var(--line)}
+.row.now{background:var(--hl)}
+.row input,.row select,.row textarea{width:100%;font:inherit;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:3px 5px}
+.row textarea{min-height:34px;resize:vertical}
+button{font:inherit;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;padding:4px 10px;cursor:pointer}
+button.primary{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+.metafields{display:flex;flex-wrap:wrap;gap:14px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px;margin-top:12px}
+.keys{font-size:12px}
+kbd{border:1px solid var(--line);border-radius:3px;padding:0 4px;font-size:11px}
+@media (max-width:700px){.row{grid-template-columns:1fr 1fr}.row textarea{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="/">Golden corrections</a></h1>
+  <label>Your name <input id="who" placeholder="required to save" size="18"></label>
+  <span id="status" class="muted"></span>
+</header>
+<main id="app"></main>
+<script>
+"use strict";
+const $ = (tag, attrs = {}, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "text") el.textContent = v;
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid != null) el.append(kid);
+  return el;
+};
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  del(k) { try { localStorage.removeItem(k); } catch {} },
+};
+const fmt = ms => { const s = ms / 1000; return `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`; };
+const parseT = v => {
+  const parts = String(v).trim().split(":").map(Number);
+  if (!parts.length || parts.some(isNaN)) return null;
+  return Math.round(parts.reduce((a, p) => a * 60 + p, 0) * 1000);
+};
+const who = document.getElementById("who");
+who.value = store.get("golden.who") || "";
+who.addEventListener("input", () => store.set("golden.who", who.value));
+const status = (msg, cls = "muted") => { const s = document.getElementById("status"); s.textContent = msg; s.className = cls; };
+
+async function index() {
+  const samples = await (await fetch("/api/samples")).json();
+  const app = document.getElementById("app");
+  const done = samples.filter(s => s.status === "verified").length;
+  app.replaceChildren(
+    $("p", { text: `${samples.length} samples, ${done} verified. A sample counts in scores only once verified.` }),
+    $("table", { class: "list" },
+      $("tr", {}, ["sample", "status", "type", "language", "tags", "drafts", "last correction"].map(h => $("th", { text: h }))),
+      samples.map(s => $("tr", {},
+        $("td", {}, $("a", { href: `/sample/${s.id}`, text: s.title || s.id }), $("div", { class: "muted", text: s.id })),
+        $("td", { class: s.status === "verified" ? "ok" : "warn", text: s.status }),
+        $("td", { text: `${s.source} / ${s.meeting_type}` }),
+        $("td", { text: s.language }),
+        $("td", { text: (s.tags || []).join(", ") }),
+        $("td", { text: s.drafts }),
+        $("td", { text: s.last_correction ? `${s.last_correction.action} by ${s.last_correction.by}, ${s.last_correction.at}` : "–" }),
+      )),
+    ),
+  );
+}
+
+async function sample(id) {
+  const data = await (await fetch(`/api/samples/${encodeURIComponent(id)}`)).json();
+  const meta = data.meta;
+  const tracks = meta.tracks.map(t => t.source);
+  const app = document.getElementById("app");
+  const draftKey = `golden.unsaved.${id}`;
+
+  // --- audio
+  const players = meta.tracks.map(t => $("audio", { controls: true, preload: "auto", src: `/audio/${id}/${t.audio}` }));
+  const master = players[0];
+  const together = $("input", { type: "checkbox", checked: players.length > 1 });
+  const follow = () => {
+    if (!together.checked) return;
+    for (const p of players.slice(1)) {
+      if (Math.abs(p.currentTime - master.currentTime) > 0.15) p.currentTime = master.currentTime;
+      p.playbackRate = master.playbackRate;
+      if (master.paused !== p.paused) master.paused ? p.pause() : p.play();
+    }
+  };
+  ["play", "pause", "seeked", "ratechange"].forEach(e => master.addEventListener(e, follow));
+  const nowMs = () => Math.round(master.currentTime * 1000);
+  const seek = ms => { master.currentTime = ms / 1000; follow(); };
+  const play = (fromMs, toMs) => {
+    seek(fromMs); master.play();
+    if (toMs != null) {
+      const stop = () => { if (master.currentTime * 1000 >= toMs) { master.pause(); master.removeEventListener("timeupdate", stop); } };
+      master.addEventListener("timeupdate", stop);
+    }
+  };
+  const speed = $("select", { onchange: e => { master.playbackRate = Number(e.target.value); } },
+    ["0.6", "0.75", "0.9", "1", "1.25"].map(v => $("option", { value: v, selected: v === "1", text: `${v}×` })));
+
+  // --- drafts
+  const draftCols = data.drafts.map(d => {
+    const rows = d.lines.map(l => {
+      const el = $("div", { class: "dl", onclick: () => seek(l.start_ms) },
+        $("span", { class: "t", text: `${tracks.length > 1 ? l.track + " " : ""}${fmt(l.start_ms)}` }),
+        $("span", { class: "sp", text: l.speaker }), l.text);
+      el.dataset.s = l.start_ms; el.dataset.e = l.end_ms;
+      return el;
+    });
+    return $("div", { class: "col" },
+      $("h3", {}, d.name, " ", $("span", { class: `badge ${d.on_prem ? "onprem" : "cloud"}`, text: d.on_prem ? "on-prem" : "cloud" })),
+      $("div", { class: "muted", text: `${d.model}. ${d.notes}` }), rows);
+  });
+
+  // --- editor
+  let lines = [];
+  const saved = store.get(draftKey);
+  if (saved) {
+    try { lines = JSON.parse(saved); status("restored unsaved edits from this browser", "warn"); } catch { lines = []; }
+  } else lines = data.reference.map(l => ({ ...l }));
+  let focused = -1;
+  const rowsBox = $("div");
+  const speakers = $("datalist", { id: "speakers" });
+  const remember = () => store.set(draftKey, JSON.stringify(lines));
+  const render = () => {
+    const names = new Set([...(meta.roles || []), ...lines.map(l => l.speaker).filter(Boolean)]);
+    speakers.replaceChildren(...[...names].map(n => $("option", { value: n })));
+    rowsBox.replaceChildren(...lines.map((l, i) => {
+      const time = (key) => $("input", { value: l[key] == null ? "" : fmt(l[key]), title: "m:ss.ss",
+        onchange: e => { const v = parseT(e.target.value); l[key] = v; remember(); } });
+      const row = $("div", { class: "row" },
+        $("select", { onchange: e => { l.track = e.target.value; remember(); } }, tracks.map(t => $("option", { value: t, selected: t === l.track, text: t }))),
+        time("start_ms"), time("end_ms"),
+        $("input", { value: l.speaker || "", list: "speakers", placeholder: "speaker", onchange: e => { l.speaker = e.target.value; remember(); render(); } }),
+        $("textarea", { placeholder: "type what you hear, as spoken (Hindi in Devanagari, English in Roman)", oninput: e => { l.text = e.target.value; remember(); }, onfocus: () => { focused = i; } }, l.text || ""),
+        $("span", {},
+          $("button", { title: "play this line", onclick: () => l.start_ms != null && play(l.start_ms, l.end_ms) }, "▶"), " ",
+          $("button", { title: "end = now", onclick: () => { l.end_ms = nowMs(); remember(); render(); } }, "⇥"), " ",
+          $("button", { title: "remove", onclick: () => { lines.splice(i, 1); remember(); render(); } }, "✕")),
+      );
+      row.dataset.s = l.start_ms ?? ""; row.dataset.e = l.end_ms ?? "";
+      return row;
+    }));
+  };
+  const addLine = () => {
+    const prev = lines[lines.length - 1];
+    lines.push({ track: prev ? prev.track : tracks[0], start_ms: nowMs(), end_ms: null, speaker: "", text: "" });
+    lines.sort((a, b) => (a.start_ms ?? 0) - (b.start_ms ?? 0));
+    remember(); render();
+    const idx = lines.findIndex(l => l.text === "" && l.end_ms == null);
+    rowsBox.querySelectorAll("textarea")[idx]?.focus();
+  };
+  const skeleton = $("select", {}, $("option", { value: "", text: "start empty" }),
+    data.drafts.map(d => $("option", { value: d.name, text: `timing skeleton from ${d.name} (times only)` })));
+  const useSkeleton = () => {
+    if (lines.some(l => l.text)) { status("the editor already has text: clear it first", "warn"); return; }
+    const d = data.drafts.find(x => x.name === skeleton.value);
+    if (!d) return;
+    lines = d.lines.map(l => ({ track: l.track, start_ms: l.start_ms, end_ms: l.end_ms, speaker: "", text: "" }));
+    remember(); render();
+  };
+
+  // --- meta fields
+  const language = $("select", {}, data.languages.map(v => $("option", { value: v, selected: v === meta.language, text: v })));
+  const tagBoxes = data.tag_choices.map(t => $("label", {}, $("input", { type: "checkbox", value: t, checked: (meta.tags || []).includes(t) }), ` ${t}`));
+  const nSpeakers = $("input", { type: "number", min: 1, value: meta.speakers || "", style: "width:60px" });
+  const notes = $("input", { value: meta.notes || "", size: 40, placeholder: "notes" });
+  const det = meta.detected || {};
+
+  const submit = async (verify) => {
+    if (!who.value.trim()) { status("type your name first (top of the page)", "warn"); who.focus(); return; }
+    if (lines.some(l => l.start_ms == null || l.end_ms == null)) { status("every line needs a start and an end", "warn"); return; }
+    const body = { by: who.value.trim(), verify, lines, language: language.value,
+      tags: tagBoxes.map(b => b.querySelector("input")).filter(i => i.checked).map(i => i.value),
+      speakers: Number(nSpeakers.value) || undefined, notes: notes.value };
+    const res = await fetch(`/api/samples/${encodeURIComponent(id)}/reference`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const out = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+    if (!res.ok) { status(out.error || `HTTP ${res.status}`, "warn"); return; }
+    store.del(draftKey);
+    Object.assign(meta, out.meta);
+    status(`${verify ? "verified" : "saved"} by ${body.by} at ${new Date().toLocaleTimeString()} – status: ${out.meta.reference_status}`, "ok");
+    history.replaceChildren(...historyRows());
+  };
+  const historyRows = () => (meta.corrections || []).slice().reverse().map(c => $("li", { text: `${c.at}  ${c.action} by ${c.by} (${c.machine_user}), ${c.lines} lines, ${c.words} words` }));
+  const history = $("ul", { class: "muted" }, historyRows());
+
+  app.replaceChildren(
+    $("h2", { text: meta.title || id }),
+    $("div", { class: "muted" },
+      `${meta.source || ""} · ${meta.meeting_type} · status `, $("b", { text: meta.reference_status }),
+      meta.origin?.url ? [" · ", $("a", { href: meta.origin.url, target: "_blank", rel: "noopener", text: "original" })] : null,
+      meta.origin?.audio ? ` · audio: ${meta.origin.audio}` : null),
+    $("div", { class: "players" }, players.map((p, i) => $("div", {}, $("div", { class: "muted", text: meta.tracks[i].source }), p)),
+      players.length > 1 ? $("label", {}, together, " play tracks together") : null,
+      $("label", {}, "speed ", speed)),
+    $("div", { class: "keys muted" }, $("kbd", { text: "Alt+N" }), " new line at playback time · ", $("kbd", { text: "Alt+E" }), " end of focused line = now · ",
+      $("kbd", { text: "Alt+K" }), " play/pause · ", $("kbd", { text: "Alt+←/→" }), " 3 s back/forward · click a draft line to jump there"),
+    $("div", { class: "metafields" },
+      $("label", {}, "language ", language), ...tagBoxes,
+      $("span", { class: "muted", text: `(detected: SNR ${det.snr_db ?? "?"} dB, overlap ${det.overlap_s ?? "?"} s)` }),
+      $("label", {}, "speakers ", nSpeakers), notes),
+    $("div", { class: "grid" }, draftCols,
+      $("div", { class: "col editor" },
+        $("h3", {}, "Reference (you type it) ", $("span", { class: "muted", text: "– drafts are for comparison only; nothing is copied from them" })),
+        $("div", { class: "bar" },
+          $("button", { onclick: addLine }, "+ line at playback time"), skeleton, $("button", { onclick: useSkeleton }, "use"),
+          $("span", { style: "flex:1" }),
+          $("button", { onclick: () => submit(false) }, "Save"),
+          $("button", { class: "primary", onclick: () => submit(true) }, "Save and mark verified")),
+        speakers, rowsBox,
+        $("h3", { text: "History" }), history)),
+  );
+  render();
+
+  master.addEventListener("timeupdate", () => {
+    const t = master.currentTime * 1000;
+    for (const el of app.querySelectorAll(".dl, .row")) {
+      const s = Number(el.dataset.s), e = Number(el.dataset.e);
+      el.classList.toggle("now", el.dataset.s !== "" && t >= s && t < (isNaN(e) ? s : e));
+    }
+  });
+  document.onkeydown = e => {
+    if (!e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === "n") { addLine(); }
+    else if (k === "e" && focused >= 0 && lines[focused]) { lines[focused].end_ms = nowMs(); remember(); render(); }
+    else if (k === "k") { master.paused ? master.play() : master.pause(); }
+    else if (e.key === "ArrowLeft") { seek(Math.max(0, nowMs() - 3000)); }
+    else if (e.key === "ArrowRight") { seek(nowMs() + 3000); }
+    else return;
+    e.preventDefault();
+  };
+  window.onbeforeunload = () => (store.get(draftKey) ? "unsaved" : undefined);
+}
+
+const m = location.pathname.match(/^\/sample\/([A-Za-z0-9_-]+)$/);
+(m ? sample(m[1]) : index()).catch(err => status(String(err), "warn"));
+</script>
+</body>
+</html>
