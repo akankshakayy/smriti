@@ -11,6 +11,7 @@ from typing import Any
 from smriti_backend.settings import Settings
 from smriti_eval import turns as turn_cuts
 from smriti_eval.asr_eval import RESULTS_DIR, Totals, config_of, git_info, score_track
+from smriti_eval.coverage import coverage
 from smriti_eval.golden import Sample, check_audio
 from smriti_worker.asr import Transcriber
 from smriti_worker.diarization import Diarizer, SpeakerTurn
@@ -85,6 +86,7 @@ def run(
     git = git_info(Path(__file__).resolve().parent)
     result = {
         "suite": "asr-turns",
+        "golden_coverage": coverage(),
         "run_at": started_at.isoformat(),
         "git": git,
         "turn_source": turn_source,

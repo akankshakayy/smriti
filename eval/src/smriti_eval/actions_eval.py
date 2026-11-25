@@ -31,6 +31,7 @@ from typing import Any
 
 from smriti_backend.context.relevance import normalize
 from smriti_eval.asr_eval import git_info
+from smriti_eval.coverage import coverage
 from smriti_eval.golden import GoldenError
 
 ROOT = Path(__file__).resolve().parents[2] / "golden" / "actions"
@@ -262,6 +263,7 @@ def run(
         )
     result = {
         "suite": "actions",
+        "golden_coverage": coverage(),
         "run_at": started.isoformat(),
         "git": git_info(Path(__file__).resolve().parent),
         "config": config,

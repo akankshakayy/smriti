@@ -47,6 +47,8 @@ reference_turns.tsv        track <TAB> start <TAB> end <TAB> speaker   (seconds)
 
 Every sample is tagged by `source` (`smriti_meeting`, `sahayak_call`), `meeting_type` (`online`, `in_room`, `phone`), `language`, `speakers`, `roles` and `tags` (`noisy`, `overlap`), and scores are broken down by each of them. Tags are detected at import (`detected` keeps the SNR, overlap seconds and Latin word share behind them) and confirmed by the person correcting. A language with no verified words, such as Bengali today, is reported as **not measured**.
 
+**Coverage line.** Meeting clips are deferred (owner decision, 25-Nov-2026), so the golden set is phone calls only. Every suite prints, before and after its results, and stores in its result file (`golden_coverage`), a line computed from the samples' `meta.json` (`smriti_eval.coverage`; drafts do not count): "Golden set covers phone calls only (20 Sahayak calls). No meeting audio yet — results don't yet apply to online or in-room meetings." The correction page's index shows it too. It disappears by itself once an `online` or `in_room` sample is in the set.
+
 ### Golden clips: Sahayak calls and meeting clips (plan 4.2.2)
 
 ```bash
