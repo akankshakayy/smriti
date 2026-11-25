@@ -3,7 +3,9 @@
     python -m smriti_backend.ops.supervisor
 
 1. waits for Postgres, applies migrations (`alembic upgrade head`), creates the
-   first admin from ADMIN_BOOTSTRAP_* if it does not exist yet;
+   first admin from ADMIN_BOOTSTRAP_* if it does not exist yet, and fills missing
+   transcription numbers (plan 16.7, `metrics.collect.backfill_runs`, in the
+   background; versions already filled are skipped);
 2. starts the API + web app (uvicorn `smriti_backend.serve:app` on $PORT) and the
    worker (`python -m smriti_worker run`);
 3. checks /api/health every HEALTH_CHECK_INTERVAL_SECONDS and logs failures
@@ -69,6 +71,21 @@ def bootstrap_admin() -> None:
     from smriti_backend.cli import bootstrap_admin as create
 
     create()
+
+
+def backfill_metrics() -> None:
+    """Transcription numbers for raw versions made before they were collected (the
+    deployment has no shell to run `smriti_worker backfill-metrics`). Never stops
+    the app: failures are logged."""
+    try:
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.metrics.collect import backfill_runs
+        from smriti_backend.storage import get_storage
+
+        filled = backfill_runs(get_sessionmaker(), get_storage())
+        logger.info("backfill-metrics: transcription numbers stored for %d version(s)", filled)
+    except Exception:
+        logger.exception("backfill-metrics failed; the dashboard lacks older numbers")
 
 
 class HealthMonitor(threading.Thread):
@@ -171,6 +188,7 @@ def main() -> int:
     wait_for_database(settings)
     migrate()
     bootstrap_admin()
+    threading.Thread(target=backfill_metrics, name="backfill-metrics", daemon=True).start()
 
     children = {
         "api": subprocess.Popen(

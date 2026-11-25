@@ -35,16 +35,20 @@ def test_on_premises_calls_have_no_cost() -> None:
     assert store.snapshots[0].cost_usd is None
 
 
-def test_cost_block_adds_what_has_a_rate_and_names_what_does_not() -> None:
-    rates = Rates(sarvam_usd_per_audio_hour=0.6, onprem_usd_per_compute_hour=None)
+def test_cost_block_in_rupees_keeps_the_claude_estimate_out_of_the_total() -> None:
+    rates = Rates(sarvam_inr_per_audio_hour=30, onprem_inr_per_compute_hour=None, usd_to_inr=88)
     c = cost_block(3600, 0.25, 1800, rates)
-    assert c["sarvam_usd"] == 0.6 and c["claude_usd"] == 0.25
-    assert c["onprem_usd"] is None and c["onprem_compute_seconds"] == 1800
-    assert c["total_usd"] == 0.85
-    assert c["rates_missing"] == ["ONPREM_USD_PER_COMPUTE_HOUR"]
+    assert c["sarvam_inr"] == 30.0
+    assert c["claude_usd"] == 0.25 and c["claude_inr_estimate"] == 22.0
+    assert c["onprem_inr"] is None and c["onprem_compute_seconds"] == 1800
+    assert c["total_inr"] == 30.0  # what is charged: Claude runs on a subscription
+    assert c["rates_missing"] == ["ONPREM_INR_PER_COMPUTE_HOUR"]
 
-    both = cost_block(0, None, 3600, Rates(None, 2.0))
-    assert both["total_usd"] == 2.0 and both["rates_missing"] == []  # no Sarvam use: no warning
+    onprem = cost_block(0, None, 3600, Rates(None, 120.0, None))
+    assert onprem["total_inr"] == 120.0 and onprem["rates_missing"] == []  # no Sarvam use
+
+    no_fx = cost_block(0, 0.5, 0, Rates(30, None, None))
+    assert no_fx["claude_inr_estimate"] is None and no_fx["rates_missing"] == ["USD_TO_INR"]
 
 
 def test_steps_and_drop_reasons() -> None:
@@ -113,3 +117,16 @@ def test_sanitize_refuses_files_that_are_not_eval_results() -> None:
         sanitize({"run_at": "2026-11-24T10:00:00+00:00"})
     with pytest.raises(ValueError):
         sanitize({"suite": "asr"})
+
+
+def test_the_startup_backfill_never_stops_the_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    import smriti_backend.metrics.collect as collect
+    from smriti_backend.ops import supervisor
+
+    def boom(*args: object) -> int:
+        raise RuntimeError("storage unreachable")
+
+    monkeypatch.setattr(collect, "backfill_runs", boom)
+    monkeypatch.setattr("smriti_backend.db.get_sessionmaker", lambda: None)
+    monkeypatch.setattr("smriti_backend.storage.get_storage", lambda: None)
+    supervisor.backfill_metrics()  # logged, not raised

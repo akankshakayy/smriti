@@ -97,43 +97,61 @@ def _iso(d: datetime | None) -> str | None:
 
 @dataclass(frozen=True)
 class Rates:
-    sarvam_usd_per_audio_hour: float | None
-    onprem_usd_per_compute_hour: float | None
+    sarvam_inr_per_audio_hour: float | None
+    onprem_inr_per_compute_hour: float | None
+    usd_to_inr: float | None
 
     @classmethod
     def of(cls, settings: Settings) -> "Rates":
-        return cls(settings.sarvam_usd_per_audio_hour, settings.onprem_usd_per_compute_hour)
+        return cls(
+            settings.sarvam_inr_per_audio_hour,
+            settings.onprem_inr_per_compute_hour,
+            settings.usd_to_inr,
+        )
+
+    def claude_inr(self, usd: float | None) -> float | None:
+        """Claude CLI's reported total_cost_usd in rupees: an API-equivalent estimate
+        (the subscription is not charged per call)."""
+        if usd is None or self.usd_to_inr is None:
+            return None
+        return round(usd * self.usd_to_inr, 2)
 
 
 def cost_block(
     sarvam_seconds: float, claude_usd: float | None, onprem_seconds: float, rates: Rates
 ) -> dict[str, Any]:
-    """Cost in US dollars. Sarvam: billed seconds x rate; Claude: what it reported;
-    on premises: compute seconds x rate. A part whose rate is not set counts as 0 in
-    the total and is listed in `rates_missing`."""
-    sarvam_usd = (
-        sarvam_seconds / 3600 * rates.sarvam_usd_per_audio_hour
-        if rates.sarvam_usd_per_audio_hour is not None
+    """Cost in rupees. Sarvam: billed seconds x SARVAM_INR_PER_AUDIO_HOUR; on premises:
+    compute seconds x ONPREM_INR_PER_COMPUTE_HOUR (unset: only the time is shown).
+    `total_inr` is what is actually charged (Sarvam + on premises); Claude CLI runs on
+    a subscription, so its reported cost is kept apart as an API-equivalent estimate
+    (`claude_inr_estimate`, converted with USD_TO_INR). A rate that is needed but not
+    set is listed in `rates_missing`."""
+    sarvam_inr = (
+        sarvam_seconds / 3600 * rates.sarvam_inr_per_audio_hour
+        if rates.sarvam_inr_per_audio_hour is not None
         else None
     )
-    onprem_usd = (
-        onprem_seconds / 3600 * rates.onprem_usd_per_compute_hour
-        if rates.onprem_usd_per_compute_hour is not None
+    onprem_inr = (
+        onprem_seconds / 3600 * rates.onprem_inr_per_compute_hour
+        if rates.onprem_inr_per_compute_hour is not None
         else None
     )
     missing = []
-    if sarvam_seconds and sarvam_usd is None:
-        missing.append("SARVAM_USD_PER_AUDIO_HOUR")
-    if onprem_seconds and onprem_usd is None:
-        missing.append("ONPREM_USD_PER_COMPUTE_HOUR")
-    total = sum(x for x in (sarvam_usd, claude_usd, onprem_usd) if x is not None)
+    if sarvam_seconds and sarvam_inr is None:
+        missing.append("SARVAM_INR_PER_AUDIO_HOUR")
+    if onprem_seconds and onprem_inr is None:
+        missing.append("ONPREM_INR_PER_COMPUTE_HOUR")
+    if claude_usd and rates.usd_to_inr is None:
+        missing.append("USD_TO_INR")
+    total = sum(x for x in (sarvam_inr, onprem_inr) if x is not None)
     return {
         "sarvam_seconds": round(sarvam_seconds, 1),
-        "sarvam_usd": round(sarvam_usd, 4) if sarvam_usd is not None else None,
+        "sarvam_inr": round(sarvam_inr, 2) if sarvam_inr is not None else None,
         "claude_usd": round(claude_usd, 4) if claude_usd is not None else None,
+        "claude_inr_estimate": rates.claude_inr(claude_usd),
         "onprem_compute_seconds": round(onprem_seconds, 1),
-        "onprem_usd": round(onprem_usd, 4) if onprem_usd is not None else None,
-        "total_usd": round(total, 4),
+        "onprem_inr": round(onprem_inr, 2) if onprem_inr is not None else None,
+        "total_inr": round(total, 2),
         "rates_missing": missing,
     }
 
@@ -468,6 +486,7 @@ def meeting_metrics(
                     "models": sorted(s["models"]),
                     "avg_latency_ms": round(s["latency_ms"] / s["calls"]) if s["calls"] else None,
                     "cost_usd": round(s["cost_usd"], 4) if s["cost_usd"] is not None else None,
+                    "cost_inr_estimate": rates.claude_inr(s["cost_usd"]),
                     "retries": retries.get(js, 0) if js else None,
                     "failed_jobs": failed_jobs.get(js, 0) if js else None,
                 }

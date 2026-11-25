@@ -11,10 +11,19 @@ export function duration(ms: number | null | undefined): string {
   return `${Math.floor(m / 60)} h ${Math.round(m % 60)} min`;
 }
 
-export function usd(v: number | null | undefined): string {
+export function inr(v: number | null | undefined): string {
   if (v == null) return DASH;
-  if (v === 0) return "$0";
-  return v < 0.01 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`;
+  if (v === 0) return "₹0";
+  const digits = Number.isInteger(Math.round(v * 100) / 100) ? 0 : 2;
+  return `₹${v.toLocaleString("en-IN", { minimumFractionDigits: digits, maximumFractionDigits: 2 })}`;
+}
+
+// Claude CLI runs on a subscription: its reported cost is only a comparison figure.
+export const CLAUDE_ESTIMATE_LABEL = "API-equivalent estimate (subscription — not actually charged)";
+
+/** On-prem compute: rupees when ONPREM_INR_PER_COMPUTE_HOUR is set, else the time. */
+export function onprem(inrValue: number | null | undefined, seconds: number): string {
+  return inrValue == null ? `${duration(seconds * 1000)} compute` : `${inr(inrValue)} (${duration(seconds * 1000)} compute)`;
 }
 
 export function pct(v: number | null | undefined): string {

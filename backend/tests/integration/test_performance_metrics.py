@@ -285,8 +285,9 @@ def leaks(body: object) -> list[str]:
 
 @pytest.fixture
 def rates(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("SARVAM_USD_PER_AUDIO_HOUR", "0.6")
-    monkeypatch.setenv("ONPREM_USD_PER_COMPUTE_HOUR", "")
+    monkeypatch.setenv("SARVAM_INR_PER_AUDIO_HOUR", "30")
+    monkeypatch.setenv("ONPREM_INR_PER_COMPUTE_HOUR", "")
+    monkeypatch.setenv("USD_TO_INR", "88")
     get_settings.cache_clear()
 
 
@@ -316,6 +317,7 @@ def test_owner_sees_every_number_and_no_content(
 
     steps = {s["step"]: s for s in m["ai_steps"]}
     assert steps["summary"]["calls"] == 1 and steps["summary"]["cost_usd"] == 0.02
+    assert steps["summary"]["cost_inr_estimate"] == 1.76
     extraction = steps["action_extraction"]
     assert (extraction["calls"], extraction["errors"], extraction["retries"]) == (2, 1, 1)
     assert extraction["prompt_tokens"] == 200 and extraction["avg_latency_ms"] == 2000
@@ -327,12 +329,12 @@ def test_owner_sees_every_number_and_no_content(
     }  # fmt: skip
 
     cost = m["cost"]
-    assert cost["sarvam_seconds"] == 120.0 and cost["sarvam_usd"] == 0.02  # 2 min at $0.6/h
-    assert cost["claude_usd"] == 0.03
+    assert cost["sarvam_seconds"] == 120.0 and cost["sarvam_inr"] == 1.0  # 2 min at ₹30/h
+    assert cost["claude_usd"] == 0.03 and cost["claude_inr_estimate"] == 2.64  # x 88
     # on premises: diarization 20 s + 4 s of ollama calls, no rate set
-    assert cost["onprem_compute_seconds"] == 24.0 and cost["onprem_usd"] is None
-    assert cost["rates_missing"] == ["ONPREM_USD_PER_COMPUTE_HOUR"]
-    assert cost["total_usd"] == 0.05
+    assert cost["onprem_compute_seconds"] == 24.0 and cost["onprem_inr"] is None
+    assert cost["rates_missing"] == ["ONPREM_INR_PER_COMPUTE_HOUR"]
+    assert cost["total_inr"] == 1.0  # Claude's estimate is not charged
 
     q = m["quality"]
     assert q["verdicts"] == {"supported": 1, "partial": 0, "unsupported": 1, "unchecked": 0}
@@ -406,6 +408,8 @@ def test_dashboard_totals_series_and_health(
     today = client.get("/admin/performance", headers=admin.headers).json()
     by_model = {(r["provider"], r["model"]): r for r in today["llm"]["by_model"]}
     assert by_model[("claude_cli", "m-claude_cli")]["cost_usd"] == 0.03
+    assert by_model[("claude_cli", "m-claude_cli")]["cost_inr_estimate"] == 2.64
+    assert today["cost"]["total_inr"] == 1.0 and today["cost"]["claude_inr_estimate"] == 2.64
     assert by_model[("ollama", "m-ollama")]["errors"] == 1
     assert {r["prompt"] for r in today["llm"]["by_prompt"]} >= {"summarize.extract@1"}
     stages = {s["stage"]: s for s in today["pipeline"]["stages"]}
