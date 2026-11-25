@@ -165,6 +165,18 @@ def test_breakdown_by_overlap_short_turns_language_and_meeting_type(tmp_path: Pa
     assert b["language:hinglish"]["reference_words"] == 11
     assert b["meeting_type:in_room"]["reference_words"] == 11
     assert summary["cpwer_script_equivalent"] == pytest.approx(1 / 11, abs=1e-4)
+    assert b["source:smriti_meeting"]["reference_words"] == 11
+
+
+def test_languages_without_verified_words_read_not_measured(tmp_path: Path) -> None:
+    summary = score(make_sample(tmp_path), [word_segment(0, "Monday ko report")], [])
+    b = summary["breakdown"]
+    # No Bengali sample yet: shown as not measured, never as 0% or left out.
+    for language in ("bn", "en", "hi"):
+        assert b[f"language:{language}"] == {"status": "not measured", "reference_words": 0}
+    assert "wer" in b["language:hinglish"]
+    table = asr_eval.format_breakdown(summary)
+    assert any(r.startswith("language:bn") and "not measured" in r for r in table.splitlines())
 
 
 def test_cpwer_rises_when_diarization_gives_words_to_the_wrong_speaker(tmp_path: Path) -> None:

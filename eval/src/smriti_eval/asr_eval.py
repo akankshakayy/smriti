@@ -28,6 +28,11 @@ RESULTS_DIR = Path(__file__).resolve().parents[2] / "results" / "asr"
 LEVELS = ("romanized", "basic", "script_equivalent")
 # Suffix of each level's keys in the results ("wer", "wer_basic", ...).
 SUFFIX = {"romanized": "", "basic": "_basic", "script_equivalent": "_script_equivalent"}
+# Languages the golden set is meant to cover. One with no verified reference words
+# is reported as "not measured" rather than left out, so a missing language shows
+# (Bengali has no golden samples yet).
+EXPECTED_LANGUAGES = ("hi", "hinglish", "en", "bn")
+NOT_MEASURED = "not measured"
 
 
 def _zero() -> dict[str, int]:
@@ -65,8 +70,8 @@ class Totals:
     chars: Counts = field(default_factory=Counts)
     # Speaker-attributed (cpWER); only where the reference has turns.
     cp: Counts = field(default_factory=Counts)
-    # Word errors per category: language:<x>, meeting_type:<x>, overlap / no_overlap,
-    # short_turn / long_turn.
+    # Word errors per category: language:<x>, meeting_type:<x>, source:<x>, tag:<x>,
+    # overlap / no_overlap, short_turn / long_turn.
     categories: dict[str, Counts] = field(default_factory=dict)
     missed_ms: int = 0
     reference_speech_ms: int = 0
@@ -104,11 +109,18 @@ class Totals:
             "diarization_rtf": _rate(self.diarization_seconds, audio_s),
             "audio_s": round(audio_s, 1),
             "reference_words": self.words.length["romanized"],
-            "breakdown": {
-                name: {**counts.rates("wer"), "reference_words": counts.length["romanized"]}
-                for name, counts in sorted(self.categories.items())
-            },
+            "breakdown": self.breakdown(),
         }
+
+    def breakdown(self) -> dict[str, dict[str, Any]]:
+        rows: dict[str, dict[str, Any]] = {
+            name: {**counts.rates("wer"), "reference_words": counts.length["romanized"]}
+            for name, counts in self.categories.items()
+            if counts.length["romanized"]
+        }
+        for language in EXPECTED_LANGUAGES:
+            rows.setdefault(f"language:{language}", {"status": NOT_MEASURED, "reference_words": 0})
+        return dict(sorted(rows.items()))
 
 
 def score_track(
@@ -125,7 +137,12 @@ def score_track(
     lines = [line for line in sample.lines if line.source == source]
     hypothesis = " ".join(s.text for s in sorted(asr.segments, key=lambda s: s.start_ms))
     categories = [breakdown.line_categories(sample, line) for line in lines]
-    track_categories = [f"language:{sample.language}", f"meeting_type:{sample.meeting_type}"]
+    track_categories = [
+        f"language:{sample.language}",
+        f"meeting_type:{sample.meeting_type}",
+        f"source:{sample.origin}",
+        *(f"tag:{tag}" for tag in sample.tags),
+    ]
     ref_speakers = [breakdown.reference_speaker(line, sample.turns) for line in lines]
     hyp_by_speaker = breakdown.hypothesis_by_speaker(source, asr.segments, turns)
     has_turns = any(t.source == source for t in sample.turns)
@@ -347,6 +364,10 @@ def format_breakdown(summary: dict[str, Any]) -> str:
         return "-" if value is None else f"{value:.3f}" if isinstance(value, float) else str(value)
 
     rows = [["category", *columns]]
-    rows += [[name, *(cell(v.get(c)) for c in columns)] for name, v in summary["breakdown"].items()]
+    for name, v in summary["breakdown"].items():
+        if v.get("status") == NOT_MEASURED:
+            rows.append([name, NOT_MEASURED, "", "", "0"])
+        else:
+            rows.append([name, *(cell(v.get(c)) for c in columns)])
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     return "\n".join("  ".join(v.ljust(w) for v, w in zip(r, widths, strict=True)) for r in rows)

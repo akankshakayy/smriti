@@ -16,6 +16,14 @@ A sample whose meta.json says "reference_status": "draft" was generated from
 the pipeline's own output and has not been corrected by a person yet. Drafts are
 left out of scoring (a model graded against its own output scores perfectly)
 unless asked for explicitly.
+
+"reference_status": "to_correct" means nobody has typed the reference yet (it may
+be missing or partial): never scored. Such samples carry the recognizers' outputs
+as drafts/<name>.json for the person typing the reference to compare against
+(`python -m smriti_eval correct`), never as the reference itself.
+
+Tracks: "mic" and "system" for Smriti meetings, "call" for a phone call recorded
+as one mixed file (both people on it).
 """
 
 import hashlib
@@ -28,7 +36,9 @@ GOLDEN_DIR = Path(__file__).resolve().parents[2] / "golden" / "asr"
 TRANSCRIPT_FILE = "reference_transcript.txt"
 TURNS_FILE = "reference_turns.tsv"
 META_FILE = "meta.json"
-STATUSES = ("draft", "verified")
+STATUSES = ("to_correct", "draft", "verified")
+SOURCES = ("mic", "system", "call")
+DRAFTS_DIR = "drafts"
 
 
 class GoldenError(Exception):
@@ -37,7 +47,7 @@ class GoldenError(Exception):
 
 @dataclass(frozen=True)
 class Track:
-    source: str  # "mic" | "system"
+    source: str  # "mic" | "system" | "call"
     audio: Path
     sha256: str
 
@@ -71,7 +81,11 @@ class Sample:
     # The Smriti meeting it was drafted from (meta.json drafted_from), if known: a
     # cloud recognizer may only score samples whose meeting is approved (rule 1).
     conversation_id: str | None = None
-    meeting_type: str = "unknown"  # "online" | "in_room"
+    meeting_type: str = "unknown"  # "online" | "in_room" | "phone"
+    # Where the recording came from ("smriti_meeting", "sahayak_call") and its tags
+    # ("noisy", "overlap"), for reading scores by kind of audio.
+    origin: str = "unknown"
+    tags: tuple[str, ...] = ()
 
     def text(self, source: str) -> str:
         return " ".join(line.text for line in self.lines if line.source == source)
@@ -154,6 +168,9 @@ def load_sample(path: Path) -> Sample:
     tracks = [Track(t["source"], path / t["audio"], t["sha256"]) for t in meta.get("tracks", [])]
     if not tracks:
         raise GoldenError(f"{path.name}: no tracks in {META_FILE}")
+    for track in tracks:
+        if track.source not in SOURCES:
+            raise GoldenError(f"{path.name}: unknown track {track.source!r}")
     sources = {t.source for t in tracks}
     transcript = path / TRANSCRIPT_FILE
     turns = path / TURNS_FILE
@@ -164,10 +181,15 @@ def load_sample(path: Path) -> Sample:
         language=meta.get("language", "unknown"),
         status=status,
         tracks=tracks,
-        lines=parse_transcript(transcript.read_text(encoding="utf-8"), sources),
+        # A reference nobody has typed yet is simply empty (to_correct only).
+        lines=parse_transcript(transcript.read_text(encoding="utf-8"), sources)
+        if transcript.exists() or status != "to_correct"
+        else [],
         turns=parse_turns(turns.read_text(encoding="utf-8"), sources) if turns.exists() else [],
         conversation_id=(meta.get("drafted_from") or {}).get("conversation_id"),
         meeting_type=meta.get("meeting_type") or "unknown",
+        origin=meta.get("source") or "smriti_meeting",
+        tags=tuple(meta.get("tags") or ()),
     )
 
 
@@ -177,6 +199,12 @@ def check_audio(sample: Sample) -> None:
             raise GoldenError(f"{sample.id}: missing audio {track.audio.name}")
         if sha256_of(track.audio) != track.sha256:
             raise GoldenError(f"{sample.id}: {track.audio.name} does not match its checksum")
+
+
+def scorable(samples: list[Sample], include_drafts: bool = False) -> list[Sample]:
+    """Verified samples (plus drafts if asked for); to_correct ones never."""
+    allowed = {"verified", "draft"} if include_drafts else {"verified"}
+    return [s for s in samples if s.status in allowed]
 
 
 def load_all(root: Path = GOLDEN_DIR) -> list[Sample]:

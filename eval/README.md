@@ -43,7 +43,26 @@ reference_transcript.txt   [mic 0:13.94-0:43.06] what was said, exactly as spoke
 reference_turns.tsv        track <TAB> start <TAB> end <TAB> speaker   (seconds)
 ```
 
-`reference_status` is `draft` or `verified`. Only verified samples are scored by default: a draft is the pipeline's own output, so scoring against it says nothing.
+`reference_status` is `to_correct`, `draft` or `verified`. Only verified samples are scored. A `draft` is the pipeline's own output used as reference (scored only with `--include-drafts`, as a smoke test); a `to_correct` sample has no typed reference yet and is never scored. Samples may also carry `drafts/<name>.json`: recognizer outputs for comparison while typing the reference, each marked `on_prem` true or false. The full format is in `golden/asr/meta.schema.json`.
+
+Every sample is tagged by `source` (`smriti_meeting`, `sahayak_call`), `meeting_type` (`online`, `in_room`, `phone`), `language`, `speakers`, `roles` and `tags` (`noisy`, `overlap`), and scores are broken down by each of them. Tags are detected at import (`detected` keeps the SNR, overlap seconds and Latin word share behind them) and confirmed by the person correcting. A language with no verified words, such as Bengali today, is reported as **not measured**.
+
+### Golden clips: Sahayak calls and meeting clips (plan 4.2.2)
+
+```bash
+uv run python -m smriti_eval golden-import-calls <stt_bench dir> <compare_share.html>   # RM-CSP calls
+make golden-fetch                 # copies meetings from the Smriti server: asks for YOUR login
+uv run python -m smriti_eval golden-clips <conversation id>=3 ...   # 2-5 min clips, best windows
+ASR_PROVIDER=faster_whisper uv run python -m smriti_eval golden-draft   # add on-prem drafts
+make golden-correct               # correction page: http://127.0.0.1:8765/
+```
+
+- **Calls** (`sahayak-call-<id>`, one mixed `call` track, `phone`, 2 speakers, RM/CSP): the original MP3 from the Sahayak server when it is available locally (checked against the server's file size and the page's embedded copy), else the audio embedded in the page (noted as possibly re-compressed). The page's three transcripts become drafts as they are: none was made on-prem (the live site and "Whisper" used Groq; Sarvam is Sarvam) and **no audio is sent anywhere again**. No phone number or caller name is copied.
+- **Meeting clips** (`meeting-<id8>-clip<n>`): `golden-fetch` logs in to the Smriti API as you (password typed at the prompt, never stored; every read audited) and copies tracks and the current transcript into `golden/sources/<conversation id>/`. `golden-clips` picks windows of 2-5 minutes that start and end at line boundaries, with the most speakers, then the most overlap, cuts every track at the same times (16 kHz WAV), and keeps the meeting's transcript as a draft. A Sarvam transcript is used only for meetings in `CLOUD_ALLOWED_RECORDINGS`.
+- **On-prem drafts**: `golden-draft` runs `ASR_PROVIDER` plus the diarizer on every sample without that draft, and refuses a cloud recognizer.
+- **Correcting** (`make golden-correct`, 127.0.0.1 only): one page per sample with the audio (tracks played together, speed control, keys), every draft side by side (click a line to jump to it), and an editor that **starts empty**. You type the reference yourself; the only help is an optional timing skeleton from a draft (times only, no words, no speakers). *Save* writes `reference_transcript.txt` and `reference_turns.tsv` and logs who (the name typed on the page and the machine user) and when in `meta.json` `corrections`; the sample stays `to_correct`. *Save and mark verified* (every line needs text and a speaker) sets `verified_by` / `verified_at`, and only then is the sample scored. Saving a verified sample again without verifying takes it out of scoring. Unsaved edits are kept in the browser until saved.
+
+Run `make eval-sync` afterwards: the golden data, the fetched meetings (`golden/sources/`) included, is kept on Eko's server and never in git.
 
 ### Adding a sample from a recording in Smriti
 
