@@ -21,7 +21,7 @@ The 20 Sahayak RM–CSP calls are now golden samples on the to-correct list, wit
   - `groq_whisper_local_voices`: the A/B test's "Whisper" column, which was actually **Groq** `whisper-large-v3` plus a local voice model. It isn't on-prem either.
   - `sarvam`: Sarvam `saaras:v4` code-mix. For #415, #501 and #504 the HTML shows one line fewer than the stored result, and the draft keeps the stored result with all its lines (noted in `notes`).
   - In both A/B-test drafts the roles were named by Claude (cloud); the speaker shows as "voice letter (role)".
-- **On-prem drafts:** `golden-draft` (Smriti's faster-whisper `large-v3-turbo` int8 plus the sherpa-onnx diarizer, `faster_whisper_large-v3-turbo`) is running in the background on the laptop CPU. 2 of 20 were done when this report was written. Run `make eval-sync` once it finishes.
+- **On-prem drafts:** `golden-draft` (Smriti's faster-whisper `large-v3-turbo` int8 plus the sherpa-onnx diarizer, `faster_whisper_large-v3-turbo`) runs in the background on the laptop CPU. The first run stopped after 3 of 20; it was restarted after the merge and skips samples that already have the draft. Run `make eval-sync` once it finishes.
 - **Privacy:** no phone number or caller/RM name is copied into `meta.json`, only the Sahayak recording id and URL. A test checks this.
 
 ## B. Meeting clips (8–10): ready, not run
