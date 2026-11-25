@@ -158,3 +158,19 @@ def test_server_gives_the_coverage_note_for_the_index(server: str) -> None:
     status, _, body = _get(f"{server}/api/coverage")
     assert status == 200
     assert json.loads(body)["note"].startswith("Golden set covers phone calls only (1 call).")
+
+
+def test_server_gives_the_reference_conventions(server: str) -> None:
+    status, _, body = _get(f"{server}/api/conventions")
+    assert status == 200
+    text = json.loads(body)["markdown"]
+    assert "[unclear]" in text and "digits" in text
+
+
+def test_the_conventions_file_is_tracked_in_git() -> None:
+    import subprocess
+
+    ignored = subprocess.run(
+        ["git", "check-ignore", "-q", str(correct.CONVENTIONS)], check=False
+    ).returncode
+    assert correct.CONVENTIONS.exists() and ignored == 1  # 1 = not ignored

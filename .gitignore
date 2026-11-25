@@ -12,9 +12,11 @@ data/
 
 # Eval: golden data and run results hold meeting content (audio, transcripts, questions).
 # They live on Eko's server (`make eval-sync`), never in git. Only READMEs and the
-# *.schema.json files describing the formats are tracked.
+# *.schema.json files describing the formats are tracked, plus CONVENTIONS.md
+# (how to write a reference).
 eval/golden/**
 !eval/golden/**/
 !eval/golden/**/README.md
+!eval/golden/CONVENTIONS.md
 !eval/golden/**/*.schema.json
 eval/results/

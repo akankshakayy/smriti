@@ -130,6 +130,7 @@ def _asr(
         )
         print(f"\n== {provider} ({transcriber.model_name})")
         print(asr_eval.format_table(result))
+        print(asr_eval.format_unclear(result["totals"]))
         print("\nby category:")
         print(asr_eval.format_breakdown(result["totals"]))
         if "normalized_totals" in result:

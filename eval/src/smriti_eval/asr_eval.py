@@ -21,7 +21,7 @@ from smriti_backend.settings import Settings
 from smriti_eval import breakdown, metrics
 from smriti_eval.coverage import coverage
 from smriti_eval.golden import Sample, check_audio
-from smriti_eval.normalize import words
+from smriti_eval.normalize import UNCLEAR, scored, words
 from smriti_worker.asr import AsrResult, Transcriber
 from smriti_worker.diarization import Diarizer, SpeakerTurn
 
@@ -81,6 +81,10 @@ class Totals:
     audio_ms: int = 0
     asr_seconds: float = 0.0
     diarization_seconds: float = 0.0
+    # [unclear] in references (CONVENTIONS.md), at the headline (romanized) level:
+    # spans, and the hypothesis words they took, both left out of WER and CER.
+    unclear_spans: int = 0
+    unclear_excluded_words: int = 0
 
     def category(self, name: str) -> Counts:
         return self.categories.setdefault(name, Counts())
@@ -93,7 +97,8 @@ class Totals:
             self.category(name).add(counts)
         for name in (
             "missed_ms", "reference_speech_ms", "der_errors_ms", "der_reference_ms",
-            "audio_ms", "asr_seconds", "diarization_seconds",
+            "audio_ms", "asr_seconds", "diarization_seconds", "unclear_spans",
+            "unclear_excluded_words",
         ):  # fmt: skip
             setattr(self, name, getattr(self, name) + getattr(other, name))
 
@@ -110,6 +115,8 @@ class Totals:
             "diarization_rtf": _rate(self.diarization_seconds, audio_s),
             "audio_s": round(audio_s, 1),
             "reference_words": self.words.length["romanized"],
+            "unclear_spans": self.unclear_spans,
+            "unclear_excluded_words": self.unclear_excluded_words,
             "breakdown": self.breakdown(),
         }
 
@@ -155,15 +162,22 @@ def score_track(
             ref_words += tokens
             owner += [i] * len(tokens)
         hyp_words = words(hypothesis, level)
-        charged = metrics.errors_per_reference_word(ref_words, hyp_words)
-        errors = sum(charged) if ref_words else len(hyp_words)
-        totals.words.errors[level], totals.words.length[level] = errors, len(ref_words)
+        alignment = metrics.align(ref_words, hyp_words)
+        charged = alignment.charged
+        errors = alignment.errors
+        length = len(scored(ref_words))
+        totals.words.errors[level], totals.words.length[level] = errors, length
+        if level == "romanized":
+            totals.unclear_spans = alignment.unclear_spans
+            totals.unclear_excluded_words = alignment.excluded
         c = metrics.cer(sample.text(source), hypothesis, level)
         totals.chars.errors[level], totals.chars.length[level] = c.errors, c.reference_length
         for name in track_categories:
             totals.category(name).errors[level] += errors
-            totals.category(name).length[level] += len(ref_words)
-        for word_errors, i in zip(charged, owner, strict=True):
+            totals.category(name).length[level] += length
+        for word, word_errors, i in zip(ref_words, charged, owner, strict=True):
+            if word == UNCLEAR:
+                continue
             for name in categories[i]:
                 totals.category(name).errors[level] += word_errors
                 totals.category(name).length[level] += 1
@@ -356,6 +370,15 @@ def format_table(result: dict[str, Any]) -> str:
     rows.append(["TOTAL", "", *(cell(result["totals"][c]) for c in columns)])
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     return "\n".join("  ".join(v.ljust(w) for v, w in zip(r, widths, strict=True)) for r in rows)
+
+
+def format_unclear(totals: dict[str, Any]) -> str:
+    """How much [unclear] left out of WER and CER (CONVENTIONS.md)."""
+    return (
+        f"[unclear]: {totals['unclear_spans']} span(s) in the references; "
+        f"{totals['unclear_excluded_words']} hypothesis word(s) aligned to them "
+        "left out of WER and CER"
+    )
 
 
 def format_breakdown(summary: dict[str, Any]) -> str:
