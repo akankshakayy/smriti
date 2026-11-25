@@ -18,23 +18,56 @@ from pathlib import Path
 from typing import Any
 
 from smriti_backend.settings import Settings
-from smriti_eval import metrics
+from smriti_eval import breakdown, metrics
 from smriti_eval.golden import Sample, check_audio
+from smriti_eval.normalize import words
 from smriti_worker.asr import AsrResult, Transcriber
 from smriti_worker.diarization import Diarizer, SpeakerTurn
 
 RESULTS_DIR = Path(__file__).resolve().parents[2] / "results" / "asr"
-LEVELS = ("romanized", "basic")
+LEVELS = ("romanized", "basic", "script_equivalent")
+# Suffix of each level's keys in the results ("wer", "wer_basic", ...).
+SUFFIX = {"romanized": "", "basic": "_basic", "script_equivalent": "_script_equivalent"}
+
+
+def _zero() -> dict[str, int]:
+    return dict.fromkeys(LEVELS, 0)
+
+
+@dataclass
+class Counts:
+    """Errors and reference length per normalization level."""
+
+    errors: dict[str, int] = field(default_factory=_zero)
+    length: dict[str, int] = field(default_factory=_zero)
+
+    def add(self, other: "Counts") -> None:
+        for level in LEVELS:
+            self.errors[level] += other.errors[level]
+            self.length[level] += other.length[level]
+
+    def rates(self, prefix: str) -> dict[str, float | None]:
+        return {
+            f"{prefix}{SUFFIX[level]}": _rate(self.errors[level], self.length[level])
+            for level in LEVELS
+        }
+
+
+def _rate(errors: float, total: float) -> float | None:
+    return round(errors / total, 4) if total else None
 
 
 @dataclass
 class Totals:
     """Sums over tracks/samples, so rates are weighted by length (micro-average)."""
 
-    word_errors: dict[str, int] = field(default_factory=lambda: dict.fromkeys(LEVELS, 0))
-    words: dict[str, int] = field(default_factory=lambda: dict.fromkeys(LEVELS, 0))
-    char_errors: dict[str, int] = field(default_factory=lambda: dict.fromkeys(LEVELS, 0))
-    chars: dict[str, int] = field(default_factory=lambda: dict.fromkeys(LEVELS, 0))
+    words: Counts = field(default_factory=Counts)
+    chars: Counts = field(default_factory=Counts)
+    # Speaker-attributed (cpWER); only where the reference has turns.
+    cp: Counts = field(default_factory=Counts)
+    # Word errors per category: language:<x>, meeting_type:<x>, overlap / no_overlap,
+    # short_turn / long_turn.
+    categories: dict[str, Counts] = field(default_factory=dict)
     missed_ms: int = 0
     reference_speech_ms: int = 0
     der_errors_ms: int = 0
@@ -43,12 +76,15 @@ class Totals:
     asr_seconds: float = 0.0
     diarization_seconds: float = 0.0
 
+    def category(self, name: str) -> Counts:
+        return self.categories.setdefault(name, Counts())
+
     def add(self, other: "Totals") -> None:
-        for level in LEVELS:
-            self.word_errors[level] += other.word_errors[level]
-            self.words[level] += other.words[level]
-            self.char_errors[level] += other.char_errors[level]
-            self.chars[level] += other.chars[level]
+        self.words.add(other.words)
+        self.chars.add(other.chars)
+        self.cp.add(other.cp)
+        for name, counts in other.categories.items():
+            self.category(name).add(counts)
         for name in (
             "missed_ms", "reference_speech_ms", "der_errors_ms", "der_reference_ms",
             "audio_ms", "asr_seconds", "diarization_seconds",
@@ -56,22 +92,22 @@ class Totals:
             setattr(self, name, getattr(self, name) + getattr(other, name))
 
     def summary(self) -> dict[str, Any]:
-        def rate(errors: float, total: float) -> float | None:
-            return round(errors / total, 4) if total else None
-
         audio_s = self.audio_ms / 1000
         return {
-            "wer": rate(self.word_errors["romanized"], self.words["romanized"]),
-            "cer": rate(self.char_errors["romanized"], self.chars["romanized"]),
-            "wer_basic": rate(self.word_errors["basic"], self.words["basic"]),
-            "cer_basic": rate(self.char_errors["basic"], self.chars["basic"]),
+            **self.words.rates("wer"),
+            **self.chars.rates("cer"),
+            **self.cp.rates("cpwer"),
             "missed_speech_s": round(self.missed_ms / 1000, 2),
-            "missed_speech_ratio": rate(self.missed_ms, self.reference_speech_ms),
-            "der": rate(self.der_errors_ms, self.der_reference_ms),
-            "asr_rtf": rate(self.asr_seconds, audio_s),
-            "diarization_rtf": rate(self.diarization_seconds, audio_s),
+            "missed_speech_ratio": _rate(self.missed_ms, self.reference_speech_ms),
+            "der": _rate(self.der_errors_ms, self.der_reference_ms),
+            "asr_rtf": _rate(self.asr_seconds, audio_s),
+            "diarization_rtf": _rate(self.diarization_seconds, audio_s),
             "audio_s": round(audio_s, 1),
-            "reference_words": self.words["romanized"],
+            "reference_words": self.words.length["romanized"],
+            "breakdown": {
+                name: {**counts.rates("wer"), "reference_words": counts.length["romanized"]}
+                for name, counts in sorted(self.categories.items())
+            },
         }
 
 
@@ -86,18 +122,46 @@ def score_track(
     """Scores of one track's pipeline output against the sample's references."""
     totals = Totals(asr_seconds=asr_seconds, diarization_seconds=diarization_seconds)
     totals.audio_ms = asr.duration_ms
-    reference = sample.text(source)
+    lines = [line for line in sample.lines if line.source == source]
     hypothesis = " ".join(s.text for s in sorted(asr.segments, key=lambda s: s.start_ms))
+    categories = [breakdown.line_categories(sample, line) for line in lines]
+    track_categories = [f"language:{sample.language}", f"meeting_type:{sample.meeting_type}"]
+    ref_speakers = [breakdown.reference_speaker(line, sample.turns) for line in lines]
+    hyp_by_speaker = breakdown.hypothesis_by_speaker(source, asr.segments, turns)
+    has_turns = any(t.source == source for t in sample.turns)
     for level in LEVELS:
-        w = metrics.wer(reference, hypothesis, level)
-        c = metrics.cer(reference, hypothesis, level)
-        totals.word_errors[level], totals.words[level] = w.errors, w.reference_length
-        totals.char_errors[level], totals.chars[level] = c.errors, c.reference_length
+        ref_words: list[str] = []
+        owner: list[int] = []
+        for i, line in enumerate(lines):
+            tokens = words(line.text, level)
+            ref_words += tokens
+            owner += [i] * len(tokens)
+        hyp_words = words(hypothesis, level)
+        charged = metrics.errors_per_reference_word(ref_words, hyp_words)
+        errors = sum(charged) if ref_words else len(hyp_words)
+        totals.words.errors[level], totals.words.length[level] = errors, len(ref_words)
+        c = metrics.cer(sample.text(source), hypothesis, level)
+        totals.chars.errors[level], totals.chars.length[level] = c.errors, c.reference_length
+        for name in track_categories:
+            totals.category(name).errors[level] += errors
+            totals.category(name).length[level] += len(ref_words)
+        for word_errors, i in zip(charged, owner, strict=True):
+            for name in categories[i]:
+                totals.category(name).errors[level] += word_errors
+                totals.category(name).length[level] += 1
+        if has_turns:
+            ref_by_speaker: dict[str, list[str]] = {}
+            for line, speaker in zip(lines, ref_speakers, strict=True):
+                ref_by_speaker.setdefault(speaker, []).extend(words(line.text, level))
+            cp = metrics.cp_wer(
+                ref_by_speaker, {k: words(v, level) for k, v in hyp_by_speaker.items()}
+            )
+            totals.cp.errors[level], totals.cp.length[level] = cp.errors, cp.reference_length
 
     ref_turns = [(t.start_ms, t.end_ms, t.speaker) for t in sample.turns if t.source == source]
     # Speech regions: the reference turns, or the transcript lines if there are none.
     speech = [(s, e) for s, e, _ in ref_turns] or [
-        (line.start_ms, line.end_ms) for line in sample.lines if line.source == source and line.text
+        (line.start_ms, line.end_ms) for line in lines if line.text
     ]
     totals.reference_speech_ms = metrics.total_ms(speech)
     totals.missed_ms = metrics.missed_ms(speech, [(s.start_ms, s.end_ms) for s in asr.segments])
@@ -118,11 +182,20 @@ def score_track(
     return totals, detail
 
 
+# A derived version of a recognizer's output (e.g. glossary + script normalization),
+# scored next to the output itself.
+Normalizer = Callable[[AsrResult], AsrResult]
+
+
 def run_sample(
-    sample: Sample, transcriber: Transcriber, diarizer: Diarizer
-) -> tuple[Totals, dict[str, Any]]:
+    sample: Sample,
+    transcriber: Transcriber,
+    diarizer: Diarizer,
+    normalizer: Normalizer | None = None,
+) -> tuple[Totals, dict[str, Any], Totals | None]:
     check_audio(sample)
     totals = Totals()
+    normalized = Totals() if normalizer else None
     tracks = []
     for track in sample.tracks:
         started = time.monotonic()
@@ -137,14 +210,24 @@ def run_sample(
             sample, track.source, asr, turns, asr_seconds, diarization_seconds
         )
         totals.add(track_totals)
+        if normalizer and normalized is not None:
+            norm_totals, norm_detail = score_track(
+                sample, track.source, normalizer(asr), turns, asr_seconds, diarization_seconds
+            )
+            normalized.add(norm_totals)
+            detail["normalized"] = {k: v for k, v in norm_detail.items() if k != "source"}
         tracks.append(detail)
-    return totals, {
+    result = {
         "id": sample.id,
         "language": sample.language,
+        "meeting_type": sample.meeting_type,
         "reference_status": sample.status,
         **totals.summary(),
         "tracks": tracks,
     }
+    if normalized is not None:
+        result["normalized"] = normalized.summary()
+    return totals, result, normalized
 
 
 def git_info(cwd: Path) -> dict[str, Any]:
@@ -179,16 +262,22 @@ def run(
     diarizer: Diarizer,
     settings: Settings,
     *,
+    normalizer: Normalizer | None = None,
     results_dir: Path = RESULTS_DIR,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> tuple[dict[str, Any], Path]:
     """Score every sample; write and return the results."""
     started = now()
     totals = Totals()
+    normalized = Totals() if normalizer else None
     per_sample = []
     for sample in samples:
-        sample_totals, detail = run_sample(sample, transcriber, diarizer)
+        sample_totals, detail, sample_normalized = run_sample(
+            sample, transcriber, diarizer, normalizer
+        )
         totals.add(sample_totals)
+        if normalized is not None and sample_normalized is not None:
+            normalized.add(sample_normalized)
         per_sample.append(detail)
     git = git_info(Path(__file__).resolve().parent)
     result = {
@@ -199,6 +288,8 @@ def run(
         "totals": totals.summary(),
         "samples": per_sample,
     }
+    if normalized is not None:
+        result["normalized_totals"] = normalized.summary()
     results_dir.mkdir(parents=True, exist_ok=True)
     commit = (git["commit"] or "nogit")[:8] + ("-dirty" if git["dirty"] else "")
     provider = str(getattr(transcriber, "provider", "faster_whisper"))
@@ -208,7 +299,10 @@ def run(
     return result, path
 
 
-COMPARE = ["wer", "cer", "wer_basic", "missed_speech_s", "der", "asr_rtf"]
+COMPARE = [
+    "wer", "wer_script_equivalent", "wer_basic", "cpwer", "cer",
+    "missed_speech_s", "der", "asr_rtf",
+]  # fmt: skip
 
 
 def format_comparison(results: dict[str, dict[str, Any]]) -> str:
@@ -228,7 +322,10 @@ def format_comparison(results: dict[str, dict[str, Any]]) -> str:
 
 
 def format_table(result: dict[str, Any]) -> str:
-    columns = ["wer", "cer", "wer_basic", "missed_speech_s", "der", "asr_rtf", "diarization_rtf"]
+    columns = [
+        "wer", "wer_script_equivalent", "wer_basic", "cpwer", "cer", "missed_speech_s", "der",
+        "asr_rtf", "diarization_rtf",
+    ]  # fmt: skip
 
     def cell(value: object) -> str:
         return "-" if value is None else f"{value:.3f}" if isinstance(value, float) else str(value)
@@ -238,5 +335,18 @@ def format_table(result: dict[str, Any]) -> str:
         [s["id"], s["reference_status"], *(cell(s[c]) for c in columns)] for s in result["samples"]
     ]
     rows.append(["TOTAL", "", *(cell(result["totals"][c]) for c in columns)])
+    widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
+    return "\n".join("  ".join(v.ljust(w) for v, w in zip(r, widths, strict=True)) for r in rows)
+
+
+def format_breakdown(summary: dict[str, Any]) -> str:
+    """WER per category (language, meeting type, overlap, short turns)."""
+    columns = ["wer", "wer_script_equivalent", "wer_basic", "reference_words"]
+
+    def cell(value: object) -> str:
+        return "-" if value is None else f"{value:.3f}" if isinstance(value, float) else str(value)
+
+    rows = [["category", *columns]]
+    rows += [[name, *(cell(v.get(c)) for c in columns)] for name, v in summary["breakdown"].items()]
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     return "\n".join("  ".join(v.ljust(w) for v, w in zip(r, widths, strict=True)) for r in rows)
