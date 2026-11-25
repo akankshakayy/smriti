@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote, urlparse
 
+from smriti_eval.coverage import coverage
 from smriti_eval.golden import (
     GOLDEN_DIR,
     META_FILE,
@@ -245,6 +246,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(payload)
             elif path == "/api/samples":
                 self._json(list_samples(self.root))
+            elif path == "/api/coverage":
+                self._json(coverage(self.root))
             elif path.startswith("/api/samples/"):
                 self._json(sample_detail(self.root, path.removeprefix("/api/samples/")))
             elif path.startswith("/audio/"):

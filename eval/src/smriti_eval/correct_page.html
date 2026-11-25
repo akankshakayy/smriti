@@ -15,6 +15,7 @@ a{color:var(--accent)}
 main{padding:12px 16px}
 .muted{color:var(--muted)}
 .warn{color:var(--warn)}
+.coverage{font-weight:700;border:1px solid var(--warn);padding:8px 10px;border-radius:6px}
 .ok{color:var(--ok)}
 table.list{border-collapse:collapse;width:100%;background:var(--panel)}
 table.list td,table.list th{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
@@ -80,9 +81,11 @@ const status = (msg, cls = "muted") => { const s = document.getElementById("stat
 
 async function index() {
   const samples = await (await fetch("/api/samples")).json();
+  const cover = await (await fetch("/api/coverage")).json();
   const app = document.getElementById("app");
   const done = samples.filter(s => s.status === "verified").length;
   app.replaceChildren(
+    cover.note ? $("p", { class: "coverage warn", text: cover.note }) : "",
     $("p", { text: `${samples.length} samples, ${done} verified. A sample counts in scores only once verified.` }),
     $("table", { class: "list" },
       $("tr", {}, ["sample", "status", "type", "language", "tags", "drafts", "last correction"].map(h => $("th", { text: h }))),

@@ -386,6 +386,28 @@ def main() -> int:
     logging.basicConfig(
         level=get_settings().log_level, format="%(levelname)s %(name)s: %(message)s"
     )
+    if args.command in SUITES:
+        _print_coverage()
+        try:
+            return _dispatch(args)
+        finally:
+            _print_coverage()
+    return _dispatch(args)
+
+
+SUITES = ("asr", "asr-turns", "qa", "answers", "actions", "all")
+
+
+def _print_coverage() -> None:
+    """Every eval report states what the golden set covers (plan 4.2.2)."""
+    from smriti_eval.coverage import banner
+
+    line = banner()
+    if line:
+        print(f"\n{line}\n", flush=True)
+
+
+def _dispatch(args: argparse.Namespace) -> int:
     try:
         use_llm_provider(getattr(args, "llm_provider", None))
         if args.command == "asr":

@@ -36,6 +36,7 @@ from smriti_backend.qa.agent import QAAgent, QAConfig
 from smriti_backend.qa.models import QuestionStatus
 from smriti_backend.settings import Settings
 from smriti_eval.asr_eval import git_info
+from smriti_eval.coverage import coverage
 from smriti_eval.golden import GoldenError
 from smriti_eval.qa_eval import Question
 
@@ -127,6 +128,7 @@ def run(
     git = git_info(Path(__file__).resolve().parent)
     result_doc = {
         "suite": "answers",
+        "golden_coverage": coverage(),
         "run_at": started.isoformat(),
         "git": git,
         "config": {

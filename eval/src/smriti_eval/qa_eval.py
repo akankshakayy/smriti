@@ -30,6 +30,7 @@ from smriti_backend.llm.embeddings import EmbeddingGateway
 from smriti_backend.search.service import Filters, search
 from smriti_backend.settings import Settings
 from smriti_eval.asr_eval import git_info
+from smriti_eval.coverage import coverage
 from smriti_eval.golden import GoldenError
 
 QA_DIR = Path(__file__).resolve().parents[2] / "golden" / "qa"
@@ -182,6 +183,7 @@ def run(
     git = git_info(Path(__file__).resolve().parent)
     result = {
         "suite": "qa",
+        "golden_coverage": coverage(),
         "run_at": started.isoformat(),
         "git": git,
         "config": {

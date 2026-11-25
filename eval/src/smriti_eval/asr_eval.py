@@ -19,6 +19,7 @@ from typing import Any
 
 from smriti_backend.settings import Settings
 from smriti_eval import breakdown, metrics
+from smriti_eval.coverage import coverage
 from smriti_eval.golden import Sample, check_audio
 from smriti_eval.normalize import words
 from smriti_worker.asr import AsrResult, Transcriber
@@ -299,6 +300,7 @@ def run(
     git = git_info(Path(__file__).resolve().parent)
     result = {
         "suite": "asr",
+        "golden_coverage": coverage(),
         "run_at": started.isoformat(),
         "git": git,
         "config": config_of(settings, transcriber, diarizer),

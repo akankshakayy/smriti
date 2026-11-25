@@ -152,3 +152,9 @@ def test_server_save_records_the_machine_user(server: str, root: Path) -> None:
         assert r.status == 200
     meta = json.loads((root / "s1" / "meta.json").read_text())
     assert meta["corrections"][-1]["machine_user"] == "test@host"
+
+
+def test_server_gives_the_coverage_note_for_the_index(server: str) -> None:
+    status, _, body = _get(f"{server}/api/coverage")
+    assert status == 200
+    assert json.loads(body)["note"].startswith("Golden set covers phone calls only (1 call).")
