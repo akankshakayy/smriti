@@ -19,8 +19,8 @@ prompt. It runs in an empty temporary directory, so no CLAUDE.md is loaded.
 
 The reply is the JSON result object: `structured_output` (with --json-schema) or
 `result`, `usage` (input, cache and output tokens), `modelUsage` (the exact
-model), `is_error`, `api_error_status`, `subtype`. Failures become clear errors:
-not logged in, usage limit, timeout, Claude Code missing.
+model), `total_cost_usd` (stored on the snapshot), `is_error`, `api_error_status`,
+`subtype`. Failures become clear errors: not logged in, usage limit, timeout, Claude Code missing.
 """
 
 import json
@@ -207,7 +207,14 @@ class ClaudeCliChat:
             finish_reason=str(data.get("terminal_reason") or data.get("stop_reason") or "")[:50]
             or None,
             model=model,
+            cost_usd=_float(data.get("total_cost_usd")),
         )
+
+
+def _float(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if value >= 0 else None
 
 
 def _not_logged_in(detail: str) -> str:

@@ -149,6 +149,8 @@ class PostgresJobQueue:
             job.transition(JobStatus.RUNNING)
             job.attempts += 1
             job.started_at = datetime.now(UTC)
+            if job.first_started_at is None:
+                job.first_started_at = job.started_at
             job.finished_at = None
             token = job.lease_token = uuid.uuid4()
             job.lease_expires_at = func.now() + self._lease

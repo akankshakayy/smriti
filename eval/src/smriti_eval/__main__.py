@@ -28,10 +28,12 @@ claude_cli and sarvam are cloud services: development only, CLOUD_ALLOWED_RECORD
 """
 
 import argparse
+import json
 import logging
 import os
 import sys
 import uuid
+from pathlib import Path
 
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.settings import get_settings
@@ -136,7 +138,7 @@ def _asr(
         if "normalized_totals" in result:
             print("\nafter glossary + script normalization (derived version):")
             print(asr_eval.format_breakdown(result["normalized_totals"]))
-        print(f"results: {path}")
+        _store(path)
         results[provider] = result
     if len(results) > 1:
         print("\n== comparison (totals)")
@@ -169,7 +171,7 @@ def _asr_turns(sample_ids: list[str], include_drafts: bool, turn_source: str) ->
     )
     print(turns_eval.format_comparison(result))
     print(f"cuts: {result['cuts']}")
-    print(f"results: {path}")
+    _store(path)
     return 0
 
 
@@ -189,7 +191,8 @@ def _qa(include_drafts: bool) -> int:
     with get_sessionmaker()() as db:
         result, path = qa_eval.run(questions, db, get_embedding_gateway(), get_settings())
     print(qa_eval.format_table(result))
-    print(f"\nresults: {path}")
+    print()
+    _store(path)
     return 0
 
 
@@ -217,7 +220,8 @@ def _answers(include_drafts: bool) -> int:
         provider=gateway.provider,
     )
     print(answer_eval.format_table(result))
-    print(f"\nresults: {path}")
+    print()
+    _store(path)
     return 0
 
 
@@ -251,7 +255,8 @@ def _actions(include_drafts: bool) -> int:
         },
     )
     print(actions_eval.format_table(result))
-    print(f"\nresults: {path}")
+    print()
+    _store(path)
     return 0
 
 
@@ -397,6 +402,22 @@ def main() -> int:
 
 
 SUITES = ("asr", "asr-turns", "qa", "answers", "actions", "all")
+
+
+def _store(path: Path) -> None:
+    """Print the result file and keep its numbers in the database (eval_runs, for the
+    performance dashboard, plan 16.3). Never fails the eval: without a database the
+    file can be imported later (`smriti_backend.cli eval-import`, or the dashboard)."""
+    print(f"results: {path}")
+    try:
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.metrics.evals import import_result
+
+        with get_sessionmaker().begin() as db:
+            import_result(db, json.loads(path.read_text(encoding="utf-8")), path.name)
+        print("stored in the database for the performance dashboard")
+    except Exception as exc:  # noqa: BLE001
+        print(f"not stored in the database ({type(exc).__name__}); import it later")
 
 
 def _print_coverage() -> None:

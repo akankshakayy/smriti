@@ -20,7 +20,7 @@ the whole file's checksum), then deletes the chunks. POST
 import hashlib
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, BinaryIO
+from typing import Annotated, BinaryIO, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -84,6 +84,8 @@ class FinalizeIn(BaseModel):
     chunk_count: int = Field(ge=1, le=MAX_CHUNKS)
     content_type: str = Field(default="audio/webm", max_length=100)
     filename: str | None = Field(default=None, max_length=255)
+    # Who recorded it: the web app's recorder or the desktop recorder (metrics only).
+    client: Literal["web", "recorder"] = "web"
 
 
 def _check_source(conversation: Conversation, source: TrackSource) -> None:
@@ -333,7 +335,7 @@ def finalize_chunks(
             id=track_id, conversation_id=conversation.id, source=source, storage_key=key,
             content_type=content_type, size_bytes=reader.size, sha256=reader.sha256.hexdigest(),
             original_filename=body.filename or f"recording-{source.value}{extension}",
-            uploaded_by=user.id,
+            uploaded_by=user.id, capture=body.client,
         )  # fmt: skip
         db.add(track)
         keys = [c.storage_key for c in chunks]

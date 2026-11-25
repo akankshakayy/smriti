@@ -52,6 +52,8 @@ class Job(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The first claim (started_at is the latest attempt): queue wait = this - created_at.
+    first_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Set while running: the claim's token and when its lease runs out unless renewed.
     lease_token: Mapped[uuid.UUID | None]
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

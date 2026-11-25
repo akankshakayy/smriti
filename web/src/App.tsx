@@ -5,6 +5,7 @@ import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { Layout } from "./components/Layout";
 import { Backdrop, Empty, Loading } from "./components/ui";
+import { AdminPerformancePage } from "./pages/AdminPerformancePage";
 import { AdminStatusPage } from "./pages/AdminStatusPage";
 import { AdminUsersPage } from "./pages/AdminUsersPage";
 import { ActionBoardPage } from "./pages/ActionBoardPage";
@@ -63,6 +64,14 @@ export function App() {
                 element={
                   <AdminOnly>
                     <AdminStatusPage />
+                  </AdminOnly>
+                }
+              />
+              <Route
+                path="admin/performance"
+                element={
+                  <AdminOnly>
+                    <AdminPerformancePage />
                   </AdminOnly>
                 }
               />

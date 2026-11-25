@@ -39,6 +39,8 @@ class ChatResult:
     finish_reason: str | None = None
     # The exact model that answered, when the provider says (e.g. an alias resolved).
     model: str | None = None
+    # What the provider says the call cost, in US dollars (Claude CLI); None on premises.
+    cost_usd: float | None = None
 
 
 class ChatClient(Protocol):

@@ -118,6 +118,22 @@ def test_retry_is_claimable_again_and_counts_attempts(sessions: sessionmaker[Ses
     assert claimed.lease_token != first.lease_token
 
 
+def test_the_first_claim_is_kept_across_retries(sessions: sessionmaker[Session]) -> None:
+    """Queue wait (plan 16.7) is measured to the first claim, not the latest attempt."""
+    queue = make_queue(sessions, backoff=0)
+    job_id = queue.enqueue("a", {})
+    first = queue.claim_next()
+    assert first is not None
+    first_started = load(sessions, job_id).first_started_at
+    assert first_started is not None
+    queue.mark_failed(first, "boom")
+    second = queue.claim_next()
+    assert second is not None
+    job = load(sessions, job_id)
+    assert job.first_started_at == first_started
+    assert job.started_at is not None and job.started_at >= first_started
+
+
 def test_fails_permanently_after_max_attempts(sessions: sessionmaker[Session]) -> None:
     queue = make_queue(sessions)
     job_id = queue.enqueue("a", {}, max_attempts=2)

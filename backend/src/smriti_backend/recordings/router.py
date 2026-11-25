@@ -165,6 +165,7 @@ def upload_track(
             sha256=reader.sha256.hexdigest(),
             original_filename=file.filename,
             uploaded_by=user.id,
+            capture="upload",
         )
         db.add(track)
         record(

@@ -10,6 +10,7 @@ python -m smriti_worker backfill-actions          # extract action points where 
 python -m smriti_worker backfill-follow-up        # follow up open action points in meetings
 python -m smriti_worker backfill-evaluate         # check summaries not evaluated yet
 python -m smriti_worker backfill-word-confidence  # per-word confidence from raw ASR output
+python -m smriti_worker backfill-metrics          # transcription numbers from raw ASR output
 python -m smriti_worker mark-overdue              # store overdue statuses now (also daily)
 python -m smriti_worker retranscribe <conversation>  # new raw version (e.g. after an ASR fix)
 """
@@ -131,6 +132,9 @@ def main() -> None:
     commands.add_parser(
         "backfill-word-confidence", help="store per-word confidence from existing raw ASR output"
     )
+    commands.add_parser(
+        "backfill-metrics", help="store transcription numbers (16.7) from existing raw ASR output"
+    )
     commands.add_parser("mark-overdue", help="store overdue statuses now (normally daily)")
     commands.add_parser(
         "backfill-follow-up", help="enqueue follow_up where the current version has none"
@@ -159,6 +163,12 @@ def main() -> None:
         _run()
     elif args.command == "retranscribe":
         _retranscribe(args.conversation_id)
+    elif args.command == "backfill-metrics":
+        from smriti_backend.metrics.collect import backfill_runs
+        from smriti_backend.storage import get_storage
+
+        filled = backfill_runs(get_sessionmaker(), get_storage())
+        print(f"transcription numbers stored for {filled} version(s)")
     elif args.command == "backfill-word-confidence":
         from smriti_backend.conversations.confidence import backfill_words
         from smriti_backend.storage import get_storage

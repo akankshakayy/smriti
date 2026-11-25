@@ -519,6 +519,10 @@
     gap: 18px;
     padding: 16px;
   }
+  /* Grid items default to their content's width: let the nav scroll inside its row. */
+  .shell > * {
+    min-width: 0;
+  }
   .sidebar {
     position: static;
     height: auto;

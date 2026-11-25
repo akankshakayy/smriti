@@ -228,6 +228,7 @@ class LLMGateway:
         snapshot.prompt_tokens = result.prompt_tokens
         snapshot.completion_tokens = result.completion_tokens
         snapshot.finish_reason = result.finish_reason
+        snapshot.cost_usd = getattr(result, "cost_usd", None)
         if result.model:
             snapshot.model = result.model[:200]
         self._store.save(snapshot)

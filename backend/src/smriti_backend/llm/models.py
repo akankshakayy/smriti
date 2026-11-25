@@ -57,3 +57,6 @@ class LLMSnapshot(Base):
     output: Mapped[str | None] = mapped_column(Text)
     finish_reason: Mapped[str | None] = mapped_column(String(50))
     error: Mapped[str | None] = mapped_column(Text)
+    # What the provider says the call cost (Claude CLI's total_cost_usd); NULL for
+    # on-prem calls, whose cost is compute time (metrics.cost).
+    cost_usd: Mapped[float | None]

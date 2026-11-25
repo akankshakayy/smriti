@@ -125,6 +125,7 @@ def test_runs_claude_headless_with_the_registry_prompt_and_schema(
     assert result.completion_tokens == 52
     assert result.model == "claude-sonnet-5-5"
     assert result.finish_reason == "completed"
+    assert result.cost_usd == 0.0003  # stored on the snapshot (plan 16.2)
 
 
 def test_env_auth_keeps_the_key(monkeypatch: pytest.MonkeyPatch) -> None:

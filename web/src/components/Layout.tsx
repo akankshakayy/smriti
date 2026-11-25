@@ -1,4 +1,4 @@
-import { Activity, Inbox, LayoutGrid, ListChecks, LogOut, MessageCircleQuestion, Search, ShieldCheck } from "lucide-react";
+import { Activity, Gauge, Inbox, LayoutGrid, ListChecks, LogOut, MessageCircleQuestion, Search, ShieldCheck } from "lucide-react";
 import { Link, NavLink, Outlet } from "react-router-dom";
 
 import { useAuth, useUser } from "../auth/AuthContext";
@@ -48,6 +48,11 @@ export function Layout() {
           {user.role === "admin" && (
             <NavLink to="/admin/status">
               <Activity size={19} /> Status
+            </NavLink>
+          )}
+          {user.role === "admin" && (
+            <NavLink to="/admin/performance">
+              <Gauge size={19} /> Performance
             </NavLink>
           )}
         </nav>
