@@ -17,6 +17,10 @@
   whose errors are charged to reference words (insertions to the word before
   them), so a WER can be read for a subset of lines (overlap, short turns)
   without word timings in the hypothesis.
+- [unclear] (eval/golden/CONVENTIONS.md): an `UNCLEAR` word in the reference
+  matches any run of hypothesis words (also none) at no cost (`align`). It is not
+  a reference word, and the hypothesis words it took are left out; both are
+  counted (`unclear_spans`, `unclear_excluded_words`) instead.
 """
 
 from collections.abc import Hashable, Sequence
@@ -25,32 +29,108 @@ from itertools import permutations
 
 from rapidfuzz.distance import Levenshtein
 
-from smriti_eval.normalize import words
+from smriti_eval.normalize import UNCLEAR, scored, words
 
 FRAME_MS = 10
 # Above this many speakers the mapping is found greedily instead of exactly.
 EXACT_MAPPING_MAX_SPEAKERS = 7
 
 
-def edit_distance(ref: Sequence[Hashable], hyp: Sequence[Hashable]) -> int:
-    """Levenshtein distance (substitutions + deletions + insertions)."""
-    return Levenshtein.distance(ref, hyp)
+@dataclass(frozen=True)
+class Alignment:
+    errors: int
+    charged: list[int]  # errors charged to each reference word (0 on UNCLEAR)
+    kept: list[int]  # indices of hypothesis words that were scored
+    unclear_spans: int
+    excluded: int  # hypothesis words taken by [unclear]
 
 
-def errors_per_reference_word(ref: Sequence[Hashable], hyp: Sequence[Hashable]) -> list[int]:
-    """Errors charged to each reference word by one minimum alignment: its own
-    substitution or deletion, plus insertions that follow it (insertions before
-    the first word go to the first word). Sums to `edit_distance` when `ref` is
-    not empty."""
+def _plain_alignment(ref: Sequence[Hashable], hyp: Sequence[Hashable]) -> Alignment:
     charged = [0] * len(ref)
-    if not ref:
-        return charged
+    errors = 0
     for op in Levenshtein.editops(ref, hyp):
+        errors += 1
+        if not ref:
+            continue
         if op.tag == "insert":
             charged[max(0, op.src_pos - 1)] += 1
         else:  # replace, delete
             charged[op.src_pos] += 1
-    return charged
+    return Alignment(errors, charged, list(range(len(hyp))), 0, 0)
+
+
+def align(ref: Sequence[Hashable], hyp: Sequence[Hashable]) -> Alignment:
+    """One minimum alignment. Errors are charged to reference words: a word's own
+    substitution or deletion, plus insertions that follow it (before the first
+    word: the first word). An UNCLEAR reference word absorbs hypothesis words for
+    free; among equally good alignments the one absorbing fewest is used."""
+    if UNCLEAR not in ref:
+        return _plain_alignment(ref, hyp)
+    n, m = len(ref), len(hyp)
+    inf = (n + m + 1, 0)
+    # cost[i][j] = (errors, absorbed) for ref[:i] against hyp[:j]; move[i][j] how.
+    cost = [[inf] * (m + 1) for _ in range(n + 1)]
+    move = [[""] * (m + 1) for _ in range(n + 1)]
+    cost[0][0] = (0, 0)
+    for j in range(1, m + 1):
+        cost[0][j], move[0][j] = (j, 0), "ins"
+    for i in range(1, n + 1):
+        unclear = ref[i - 1] == UNCLEAR
+        for j in range(m + 1):
+            options: list[tuple[tuple[int, int], str]] = []
+            up = cost[i - 1][j]
+            options.append(((up[0], up[1]), "skip") if unclear else ((up[0] + 1, up[1]), "del"))
+            if j:
+                left = cost[i][j - 1]
+                if unclear:
+                    options.append(((left[0], left[1] + 1), "absorb"))
+                else:
+                    options.append(((left[0] + 1, left[1]), "ins"))
+                    diag = cost[i - 1][j - 1]
+                    same = ref[i - 1] == hyp[j - 1]
+                    options.append(((diag[0] + (not same), diag[1]), "match" if same else "sub"))
+            cost[i][j], move[i][j] = min(options)
+    charged = [0] * n
+    kept: list[int] = []
+    i, j = n, m
+    while i or j:
+        step = move[i][j]
+        if step in ("match", "sub"):
+            charged[i - 1] += step == "sub"
+            kept.append(j - 1)
+            i, j = i - 1, j - 1
+        elif step in ("del", "skip"):
+            charged[i - 1] += step == "del"
+            i -= 1
+        else:  # ins or absorb
+            if step == "ins":
+                charged[max(0, i - 1)] += 1
+                kept.append(j - 1)
+            j -= 1
+    # An insertion right before the first word may land on a leading UNCLEAR:
+    # move it to the nearest real word so charges still sum to the errors.
+    real = [k for k, word in enumerate(ref) if word != UNCLEAR]
+    for k, word in enumerate(ref):
+        if word == UNCLEAR and charged[k] and real:
+            target = min(real, key=lambda r: abs(r - k))
+            charged[target] += charged[k]
+            charged[k] = 0
+    spans = sum(1 for word in ref if word == UNCLEAR)
+    errors, absorbed = cost[n][m]
+    return Alignment(errors, charged, sorted(kept), spans, absorbed)
+
+
+def edit_distance(ref: Sequence[Hashable], hyp: Sequence[Hashable]) -> int:
+    """Levenshtein distance (substitutions + deletions + insertions); an UNCLEAR
+    reference word matches any run of hypothesis words."""
+    if UNCLEAR not in ref:
+        return Levenshtein.distance(ref, hyp)
+    return align(ref, hyp).errors
+
+
+def errors_per_reference_word(ref: Sequence[Hashable], hyp: Sequence[Hashable]) -> list[int]:
+    """`align(ref, hyp).charged`: sums to `edit_distance` when `ref` has a real word."""
+    return align(ref, hyp).charged
 
 
 @dataclass(frozen=True)
@@ -65,13 +145,17 @@ class ErrorRate:
 
 def wer(reference: str, hypothesis: str, level: str = "romanized") -> ErrorRate:
     ref, hyp = words(reference, level), words(hypothesis, level)
-    return ErrorRate(edit_distance(ref, hyp), len(ref))
+    return ErrorRate(edit_distance(ref, hyp), len(scored(ref)))
 
 
 def cer(reference: str, hypothesis: str, level: str = "romanized") -> ErrorRate:
-    ref = " ".join(words(reference, level))
-    hyp = " ".join(words(hypothesis, level))
-    return ErrorRate(edit_distance(ref, hyp), len(ref))
+    """Characters of the words WER scored: no [unclear] span, and none of the
+    hypothesis words it took."""
+    ref_words, hyp_words = words(reference, level), words(hypothesis, level)
+    kept = align(ref_words, hyp_words).kept if UNCLEAR in ref_words else range(len(hyp_words))
+    ref = " ".join(scored(ref_words))
+    hyp = " ".join(hyp_words[k] for k in kept)
+    return ErrorRate(Levenshtein.distance(ref, hyp), len(ref))
 
 
 Interval = tuple[int, int]  # start_ms, end_ms
@@ -202,4 +286,4 @@ def cp_wer(
     refs += [[] for _ in range(n - len(refs))]
     hyps += [[] for _ in range(n - len(hyps))]
     cost = [[edit_distance(r, h) for h in hyps] for r in refs]
-    return ErrorRate(_min_cost_assignment(cost), sum(len(r) for r in refs))
+    return ErrorRate(_min_cost_assignment(cost), sum(len(scored(r)) for r in refs))

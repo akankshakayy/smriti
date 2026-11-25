@@ -41,6 +41,9 @@ button.primary{background:var(--accent);color:var(--bg);border-color:var(--accen
 .metafields{display:flex;flex-wrap:wrap;gap:14px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px;margin-top:12px}
 .keys{font-size:12px}
 kbd{border:1px solid var(--line);border-radius:3px;padding:0 4px;font-size:11px}
+#conventions{margin:10px 16px;padding:8px 12px;border:1px solid var(--line);border-radius:6px}
+#conventions summary{cursor:pointer;font-weight:700}
+#conventions table{border-collapse:collapse}#conventions td,#conventions th{border:1px solid var(--line);padding:2px 8px;text-align:left}
 @media (max-width:700px){.row{grid-template-columns:1fr 1fr}.row textarea{grid-column:1/-1}}
 </style>
 </head>
@@ -50,6 +53,7 @@ kbd{border:1px solid var(--line);border-radius:3px;padding:0 4px;font-size:11px}
   <label>Your name <input id="who" placeholder="required to save" size="18"></label>
   <span id="status" class="muted"></span>
 </header>
+<details id="conventions"><summary>How to write a reference (CONVENTIONS.md)</summary><div id="conventions-body" class="muted">loading…</div></details>
 <main id="app"></main>
 <script>
 "use strict";
@@ -270,6 +274,42 @@ async function sample(id) {
 }
 
 const m = location.pathname.match(/^\/sample\/([A-Za-z0-9_-]+)$/);
+// The reference-writing rules, from eval/golden/CONVENTIONS.md (plain markdown:
+// headings, bullets, tables, paragraphs; rendered as text, never as HTML).
+async function conventions() {
+  const box = document.getElementById("conventions-body");
+  const { markdown } = await (await fetch("/api/conventions")).json();
+  const inline = t => t.replace(/\*\*|`/g, "");
+  const out = [];
+  let list = null, table = null, para = null;
+  for (const raw of markdown.split("\n")) {
+    const line = raw.trim();
+    if (!line || /^[#|-]/.test(line)) para = null;
+    if (!line.startsWith("- ")) list = null;
+    if (!line.startsWith("|")) table = null;
+    if (!line) continue;
+    const h = line.match(/^(#+)\s+(.*)$/);
+    if (h) { out.push($(h[1].length === 1 ? "h3" : "h4", { text: inline(h[2]) })); continue; }
+    if (line.startsWith("- ")) {
+      if (!list) { list = $("ul"); out.push(list); }
+      list.append($("li", { text: inline(line.slice(2)) }));
+      continue;
+    }
+    if (line.startsWith("|")) {
+      const cells = line.slice(1, -1).split("|").map(c => inline(c.trim()));
+      if (cells.every(c => /^-+$/.test(c))) continue;
+      if (!table) { table = $("table"); out.push(table); table.append($("tr", {}, cells.map(c => $("th", { text: c })))); }
+      else table.append($("tr", {}, cells.map(c => $("td", { text: c }))));
+      continue;
+    }
+    if (para) { para.textContent += " " + inline(line); continue; }
+    para = $("p", { text: inline(line) });
+    out.push(para);
+  }
+  box.className = "";
+  box.replaceChildren(...out);
+}
+conventions().catch(() => { document.getElementById("conventions-body").textContent = "eval/golden/CONVENTIONS.md not found"; });
 (m ? sample(m[1]) : index()).catch(err => status(String(err), "warn"));
 </script>
 </body>
