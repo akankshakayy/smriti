@@ -1,4 +1,4 @@
-.PHONY: up down migrate dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-draft golden-pack golden-fetch golden-correct llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health
+.PHONY: up down migrate dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-draft golden-pack golden-fetch golden-correct llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -113,6 +113,17 @@ eval-sync-push: .env
 
 eval-sync-pull: .env
 	python3 scripts/eval_sync.py pull
+
+# Task tracker (docs/Task_Tracker.xlsx, project "Meeting Summary"), rules in
+# docs/Task_Tracker_User_Manual.docx. `tracker` rebuilds the rows from the plan sheet
+# (docs/Smriti_Project_Plan.xlsx) and docs/task_tracker_text.toml, keeping Reviewer and
+# Review Result; `tracker-check` must pass before any commit that touches the tracker.
+tracker:
+	uv run python scripts/task_tracker.py generate
+	uv run python scripts/task_tracker.py check --quiet
+
+tracker-check:
+	uv run python scripts/task_tracker.py check
 
 lint:
 	uv run ruff check .

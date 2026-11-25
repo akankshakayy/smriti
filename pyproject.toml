@@ -8,6 +8,7 @@ dependencies = ["smriti-backend", "smriti-worker", "smriti-eval"]
 [dependency-groups]
 dev = [
     "httpx>=0.27",
+    "openpyxl>=3.1",
     "pytest>=8.3",
     "ruff>=0.8",
 ]

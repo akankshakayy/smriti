@@ -1,0 +1,295 @@
+# Plain-language text for docs/Task_Tracker.xlsx (read by `make tracker`).
+#
+# The plan (docs/Smriti_Project_Plan.xlsx, Plan tab) is the source of truth for IDs,
+# status, dates, dependencies and who else is needed. This file only adds what a
+# non-technical colleague needs to read the tracker:
+#   [phases."<n>"]  name, outcome (the Friday Win wording for every task in the phase)
+#   [tasks."<id>"]  name (plain task name), and optionally:
+#                   outcome  (overrides the phase outcome)
+#                   notes    (deliverable or evidence: report file, what was built)
+#                   needs    (what the people in the plan's "Needs (others)" column must do)
+# Every plan row needs a [tasks] entry; `make tracker` refuses to run without one.
+
+# Tasks from requirements added after the original plan get priority P0 (a phase number
+# here covers the phase row and all its tasks). Everything else is P2.
+p0 = [
+  "10",                                             # action points
+  "4.11",                                           # transcription fallback
+  "4.12", "4.13", "4.14", "4.15", "4.16", "4.17",   # open-source speech-to-text plan, speaker identification
+  "5.8",                                            # development-only cloud providers
+  "12.8", "12.9",                                   # web recorder, upload page
+  "13.2.5", "21.6",                                 # meeting deletion
+  "14.4", "18.4",                                   # accepting Smriti-set deadlines (action points)
+  "14.7",                                           # light/dark mode
+  "16.7",                                           # performance dashboard
+]
+
+[phases]
+"0" = { name = "Phase 0: Agree goals, governance and compliance", outcome = "Goals, consent and compliance reviews agreed" }
+"1" = { name = "Phase 1: Record, transcribe and label speakers", outcome = "Meetings recorded, transcribed and labelled by speaker" }
+"2" = { name = "Phase 2: Make meeting processing reliable", outcome = "Meeting processing runs reliably without manual fixes" }
+"3" = { name = "Phase 3: Secure Smriti and its data", outcome = "Smriti and its meeting data are secured" }
+"4" = { name = "Phase 4: Accurate transcripts in Hindi, Hinglish and English", outcome = "Accurate transcripts measured on real Eko calls" }
+"5" = { name = "Phase 5: Record and control every AI step", outcome = "Every AI step is recorded and can be controlled" }
+"6" = { name = "Phase 6: Safety limits for the AI", outcome = "AI stays within safe limits and hides personal numbers" }
+"7" = { name = "Phase 7: Give the AI the right background information", outcome = "AI gets the right background for every meeting" }
+"8" = { name = "Phase 8: Search past meetings", outcome = "Past meetings can be searched in Hindi and English" }
+"9" = { name = "Phase 9: Checked meeting summaries", outcome = "Trustworthy meeting summaries, checked before they are shown" }
+"10" = { name = "Phase 10: Track action points across meetings", outcome = "Action points tracked and followed up across meetings" }
+"11" = { name = "Phase 11: Answer questions about past meetings", outcome = "Questions about past meetings answered with sources" }
+"12" = { name = "Phase 12: Meeting recorders (desktop app and browser)", outcome = "Meetings can be recorded from the desktop and the browser" }
+"13" = { name = "Phase 13: Second-person approval for sensitive changes", outcome = "Sensitive changes need a second person's approval" }
+"14" = { name = "Phase 14: Show employees sources and let them correct results", outcome = "Employees can see sources and correct results" }
+"15" = { name = "Phase 15: Assistant that helps admins run Smriti", outcome = "Admins can ask an assistant how Smriti is doing" }
+"16" = { name = "Phase 16: Operator console", outcome = "Operators can see and tune how the AI works" }
+"17" = { name = "Phase 17: Internal pilot on Eko's server", outcome = "Internal pilot running on Eko's server" }
+"18" = { name = "Phase 18: Results in Microsoft Teams without opening the app", outcome = "Results delivered in Microsoft Teams" }
+"19" = { name = "Phase 19: Learn from people's corrections", outcome = "Smriti improves from people's corrections" }
+"20" = { name = "Phase 20: Include Eko's documents", outcome = "Answers also draw on Eko's documents" }
+"21" = { name = "Phase 21: Production readiness and compliance sign-off", outcome = "Ready for the business pilot, with compliance sign-off" }
+
+[tasks]
+# Phase 0
+"0.1" = { name = "Confirm the problem, goals and scope with the requester", needs = "review and sign off goals and scope" }
+"0.1.1" = { name = "Agree how success is measured (accuracy, correct sources, speed)", needs = "agree success measures and targets" }
+"0.1.2" = { name = "Record the agreed scope and what is left out", needs = "sign off the v1 scope" }
+"0.2" = { name = "Choose the overall approach and design", notes = "Architecture and phases document (30-Oct)" }
+"0.2.1" = { name = "Choose how meetings are captured (desktop app, record then transcribe)", notes = "Decision recorded 28-Oct (Decisions tab)" }
+"0.2.2" = { name = "Choose AI tools that run on Eko's own servers", notes = "Decision recorded 02-Nov (Decisions tab)" }
+"0.2.3" = { name = "Write the design and phases document", notes = "Design and phases written 30-Oct" }
+"0.3" = { name = "Set up the plan sheet, task tracker and Friday reviews", notes = "Plan sheet docs/Smriti_Project_Plan.xlsx; task tracker docs/Task_Tracker.xlsx and make tracker (25-Nov, reports/2026-11-25-task-tracker.md)" }
+"0.4" = { name = "Keep the list of risks, assumptions and dependencies up to date", notes = "Risks & Dependencies tab of the plan sheet" }
+"0.5" = { name = "Kickoff meeting with Compliance and IT", needs = "attend the kickoff meeting" }
+"0.6" = { name = "Name a second person to approve sensitive changes", needs = "name the second approver" }
+"0.7" = { name = "Confirm consent for recordings already used in development" }
+"0.8" = { name = "Decide how meeting data is classified and how long it is kept", needs = "classification and retention policy" }
+"0.9" = { name = "Review against India's data protection law (DPDP Act)", needs = "DPDP review pending" }
+"0.9.1" = { name = "Design the recording notice and consent", needs = "approve the recording notice wording" }
+"0.9.2" = { name = "Decide what recordings may be used for and how long they are kept", needs = "purpose and retention periods" }
+"0.9.3" = { name = "Process for people to see, correct or erase their data", needs = "data-rights process" }
+"0.9.4" = { name = "Procedure for reporting a data breach", needs = "breach notification procedure" }
+"0.10" = { name = "Check which RBI rules apply to Smriti", needs = "RBI applicability review pending" }
+"0.10.1" = { name = "List the RBI rules that apply", needs = "list applicable RBI directions" }
+"0.10.2" = { name = "Match each RBI rule to how Smriti meets it", needs = "map RBI controls" }
+"0.11" = { name = "Request a GPU for the server", needs = "GPU for the rack server" }
+"0.12" = { name = "Get approval to connect Smriti to Microsoft Teams", needs = "Teams integration approval" }
+"0.12.1" = { name = "Send the Teams connection request to IT", needs = "receive the Teams request" }
+
+# Phase 1
+"1.1" = { name = "Set up the project code base and its rules", notes = "Repository and CLAUDE.md rules (28-Oct)" }
+"1.2" = { name = "Run everything on one machine for development", notes = "Database in Docker, local file storage, background worker, make dev (30-Oct)" }
+"1.3" = { name = "Design the database for meetings, recordings and transcripts", notes = "Database tables and migrations (29-Oct)" }
+"1.4" = { name = "Logins, roles, per-meeting access and an audit log", notes = "Merged 29-Oct (pull request #1)" }
+"1.5" = { name = "Upload meeting recordings safely, resuming after breaks", notes = "Merged 30-Oct (feat/recordings)" }
+"1.6" = { name = "Turn recordings into text (transcription)", notes = "Merged 30-Oct (feat/transcription)" }
+"1.7" = { name = "Web app to review meetings, with upload panel", notes = "Merged 30-Oct (feat/web)" }
+"1.8" = { name = "Label who spoke when (Speaker 1, Speaker 2, ...)", notes = "Merged 30-Oct (feat/diarization)" }
+"1.9" = { name = "Combine the first version and mark it as release 0.1", notes = "Tag v0.1.0-pipeline (30-Oct)" }
+
+# Phase 2
+"2.1" = { name = "Show processing progress, failures and a Retry button", notes = "Merged 03-Nov (feat/job-status)" }
+"2.2" = { name = "Recover processing jobs that get stuck", notes = "Merged 03-Nov (feat/job-leases)" }
+"2.3" = { name = "Remove echo when the laptop speaker is picked up by the microphone", notes = "Merged 03-Nov (feat/echo-removal)" }
+"2.3.1" = { name = "Test echo removal on a real online meeting without headphones" }
+"2.4" = { name = "Fix Hindi text being cut off in transcripts", notes = "Merged 03-Nov (fix/asr-token-limit)" }
+"2.5" = { name = "Run the AI model on Eko's server", notes = "Merged 03-Nov (feat/remote-llm)" }
+
+# Phase 3
+"3.1" = { name = "Keep passwords and keys secret" }
+"3.1.1" = { name = "Change the server password that was exposed" }
+"3.1.2" = { name = "Log in to the server with keys instead of a password" }
+"3.1.3" = { name = "Move remaining passwords and keys to an encrypted store" }
+"3.1.4" = { name = "Automatically block secrets from being saved in the code" }
+"3.2" = { name = "Keep real meeting data out of the code repository", notes = "reports/2026-11-04-golden-data-safety-and-search.md" }
+"3.2.1" = { name = "Stop test meeting data being saved to the repository; check history", notes = "reports/2026-11-04-golden-data-safety-and-search.md" }
+"3.2.2" = { name = "Store and back up test meeting data on Eko's server", notes = "make eval-sync; reports/2026-11-04-golden-data-safety-and-search.md" }
+"3.3" = { name = "Lock software versions and scan them for known security holes" }
+"3.4" = { name = "List security threats, incl. spoken tricks and people pretending to be others", needs = "threat model review" }
+"3.5" = { name = "Give each role only the access it needs" }
+"3.5.1" = { name = "Admins cannot read meeting content by default", notes = "reports/2026-11-22-admin-break-glass.md" }
+"3.5.2" = { name = "Emergency access to a meeting, with a written reason and audit", notes = "reports/2026-11-22-admin-break-glass.md; reports/2026-11-22-admin-redaction-and-maker-checker.md" }
+"3.5.3" = { name = "Developers get no access to real (production) data", needs = "production access rules" }
+"3.6" = { name = "Make the audit log tamper-evident" }
+"3.7" = { name = "Prove recordings are unchanged from capture to storage" }
+"3.8" = { name = "Secure (HTTPS) connection to Smriti on the server", notes = "reports/2026-11-24-eko-deploy.md" }
+"3.9" = { name = "Encrypt stored meeting data and recordings", needs = "disk and database encryption" }
+"3.10" = { name = "Sign in with Microsoft accounts and two-step verification", needs = "Microsoft Entra ID set-up" }
+
+# Phase 4
+"4.1" = { name = "Build a way to measure transcription accuracy and speed", notes = "Merged 03-Nov (feat/eval-asr)" }
+"4.2" = { name = "Build a checked set of real calls to measure accuracy against" }
+"4.2.1" = { name = "Correct the 2 draft reference transcripts by ear", blocker = "Akanksha — reference transcripts need correcting by ear" }
+"4.2.2" = { name = "Add 20 Eko phone calls (and later meeting clips) to the checked set", notes = "reports/2026-11-25-golden-clips.md; reports/2026-11-25-golden-phone-only.md", blocker = "Akanksha — reference transcripts need typing and checking by ear" }
+"4.3" = { name = "Agree the accuracy target for transcripts", needs = "agree the accuracy target" }
+"4.4" = { name = "Try settings to improve transcription accuracy" }
+"4.5" = { name = "Measure transcription speed on the server" }
+"4.6" = { name = "Store how confident the system is about each word", notes = "Merged 23-Nov (feat/word-confidence)" }
+"4.7" = { name = "Choose default settings and block changes that lower accuracy" }
+"4.11" = { name = "Keep transcribing with Whisper when Sarvam is unavailable or out of credit", outcome = "Transcription keeps working when Sarvam is unavailable", notes = "reports/2026-11-24-asr-fallback.md" }
+"4.12" = { name = "Fairer accuracy scores for mixed Hindi-English speech", notes = "reports/2026-11-25-stt-eval-metrics.md" }
+"4.13" = { name = "Compare free open-source transcription models with Sarvam on Eko calls", needs = "GPU on the server" }
+"4.14" = { name = "Self-hosted transcription that can replace Sarvam, switchable for comparison" }
+"4.15" = { name = "Fix names, Eko terms and English words in transcripts", notes = "reports/2026-11-25-stt-eval-metrics.md" }
+"4.16" = { name = "Identify speakers by name (meeting participants or consented voice samples)", needs = "consent for voice samples (DPDP)" }
+"4.17" = { name = "Legal check of the Indic-Transcribe licence", needs = "licence review pending" }
+
+# Phase 5
+"5.1" = { name = "Record every AI request and reply, unchangeable", notes = "Merged 01-Nov (feat/llm-gateway)" }
+"5.2" = { name = "Keep AI instructions in versioned files", notes = "Merged 01-Nov (feat/llm-gateway)" }
+"5.3" = { name = "Automatic check that no AI call skips the recording step", notes = "Merged 01-Nov (feat/llm-gateway)" }
+"5.4" = { name = "Record edits, acceptances and questions without slowing the app", notes = "reports/2026-11-03-harness-foundations.md" }
+"5.5" = { name = "Trace each AI agent's steps back to its recorded requests", notes = "reports/2026-11-03-harness-foundations.md" }
+"5.6" = { name = "AI actions need approval by risk, with an off switch per tool", notes = "reports/2026-11-03-harness-foundations.md" }
+"5.7" = { name = "Admin access to AI records, runs and events", notes = "reports/2026-11-03-harness-foundations.md" }
+"5.8" = { name = "Allow cloud AI in development, only for approved recordings", outcome = "Cloud AI allowed only for approved test recordings", notes = "reports/2026-11-23-dev-cloud-providers.md" }
+
+# Phase 6
+"6.1" = { name = "Write down what the AI assistant may and may not do", needs = "review the agent scope draft", notes = "Draft: docs/agent-scope.md; reports/2026-11-22-guardrails.md" }
+"6.2" = { name = "Detect and hide Aadhaar, PAN, account, card and phone numbers in transcripts", notes = "reports/2026-11-22-guardrails.md" }
+"6.2.1" = { name = "Detect Aadhaar, PAN, account, card and phone numbers, incl. spoken digits", notes = "reports/2026-11-22-guardrails.md" }
+"6.2.2" = { name = "Show the hidden version by default; full text only to owners and editors", notes = "reports/2026-11-22-guardrails.md" }
+"6.3" = { name = "Stop spoken instructions from tricking the AI", notes = "reports/2026-11-22-guardrails.md" }
+"6.3.1" = { name = "Test transcripts with spoken tricks", notes = "reports/2026-11-22-guardrails.md" }
+"6.4" = { name = "Check every AI result: right format, real sources, no personal numbers", notes = "reports/2026-11-22-guardrails.md" }
+"6.5" = { name = "Limit how long and how often the AI can run per person", notes = "reports/2026-11-22-guardrails.md" }
+"6.6" = { name = "One switch to turn off all AI features", notes = "reports/2026-11-22-guardrails.md" }
+
+# Phase 7
+"7.1" = { name = "Eko glossary and people list for the AI", notes = "reports/2026-11-03-context-engine.md" }
+"7.2" = { name = "Team workspaces with pinned notes", notes = "reports/2026-11-03-context-engine.md" }
+"7.3" = { name = "Pick and fit the right background into every AI request", notes = "reports/2026-11-03-context-engine.md" }
+"7.4" = { name = "Short layered summaries for long meetings", notes = "reports/2026-11-03-context-engine.md" }
+"7.5" = { name = "Record processing events from the background worker", notes = "reports/2026-11-03-context-engine.md" }
+"7.6" = { name = "Provide 20 to 30 Eko terms and a list of people", needs = "Eko terms and people list" }
+"7.7" = { name = "Prepare long-meeting summaries in advance" }
+
+# Phase 8
+"8.1" = { name = "Prepare meetings for search, refreshed after corrections", notes = "reports/2026-11-04-golden-data-safety-and-search.md" }
+"8.2" = { name = "Search by meaning, using a model on Eko's server", notes = "reports/2026-11-04-golden-data-safety-and-search.md" }
+"8.3" = { name = "Search by word, across Hindi and Roman spellings", notes = "reports/2026-11-04-golden-data-safety-and-search.md" }
+"8.4" = { name = "Combine both searches; show only meetings the person may see", notes = "reports/2026-11-04-golden-data-safety-and-search.md" }
+"8.5" = { name = "Search page and search for the AI assistant", notes = "reports/2026-11-04-golden-data-safety-and-search.md" }
+"8.6" = { name = "Set of checked search questions to measure search quality" }
+"8.6.1" = { name = "Check the 5 draft search questions" }
+"8.6.2" = { name = "Grow the set to 30 questions" }
+
+# Phase 9
+"9.1" = { name = "Set of 10 meetings with checked reference summaries" }
+"9.2" = { name = "Separate check of every summary item before it is shown", notes = "Merged 23-Nov (feat/summary-evaluator)" }
+"9.3" = { name = "Better summary instructions (Hindi, Eko glossary)" }
+"9.4" = { name = "Use the Eko glossary and background for summaries" }
+
+# Phase 10
+"10.1" = { name = "Write the deadline rules into the project rules", notes = "reports/2026-11-22-action-points-part1.md" }
+"10.2" = { name = "Store action points across meetings", notes = "reports/2026-11-22-action-points-part1.md" }
+"10.2.1" = { name = "Several people per action point, each with their own status", notes = "reports/2026-11-22-action-points-part1.md" }
+"10.2.2" = { name = "Show where each deadline came from: said, set by Smriti, or changed by a person", notes = "reports/2026-11-22-action-points-part1.md" }
+"10.2.3" = { name = "Link action points that wait on each other; keep full history", notes = "reports/2026-11-22-action-points-part1.md" }
+"10.3" = { name = "Find action points, who owns them and stated deadlines, with sources", notes = "reports/2026-11-22-action-points-part1.md" }
+"10.4" = { name = "Assign only to people named in the meeting or confirmed by a person", notes = "reports/2026-11-22-action-points-part1.md" }
+"10.5" = { name = "Suggest a deadline when none was said, with a reason; log changes", notes = "reports/2026-11-22-action-points-part1.md" }
+"10.6" = { name = "Follow up open action points in later meetings", notes = "reports/2026-11-23-action-points-part2.md" }
+"10.6.1" = { name = "Find open action points for the people and topics of a new meeting", notes = "reports/2026-11-23-action-points-part2.md" }
+"10.6.2" = { name = "Suggest status updates with the exact words said as proof", notes = "reports/2026-11-23-action-points-part2.md" }
+"10.6.3" = { name = "A person confirms or rejects each suggested update", notes = "reports/2026-11-23-action-points-part2.md" }
+"10.7" = { name = "Show overdue action points with the facts behind them", notes = "reports/2026-11-23-action-points-part2.md" }
+"10.8" = { name = "Alert people when a task they wait on is done or overdue", notes = "reports/2026-11-23-action-points-part2.md" }
+"10.9" = { name = "Checked examples to measure how well action points are found", notes = "reports/2026-11-23-action-points-part2.md", blocker = "Akanksha — choose meetings and write the checked action points" }
+"10.10" = { name = "Action board by meeting, person and team", notes = "reports/2026-11-23-action-points-part2.md" }
+
+# Phase 11
+"11.1" = { name = "Question-answering assistant built on the recorded AI steps", notes = "reports/2026-11-22-qa-agent.md" }
+"11.2" = { name = "Let the assistant look up meetings, decisions and action points", notes = "Search tool done (reports/2026-11-22-qa-agent.md); meeting, decision and action point tools not yet" }
+"11.3" = { name = "Every answer shows its sources, or says it does not know", notes = "reports/2026-11-22-qa-agent.md" }
+"11.4" = { name = "Understand 'yesterday', 'last week' in Indian time" }
+"11.5" = { name = "Add related past meetings to summaries" }
+"11.6" = { name = "Measure answer quality on checked questions", notes = "Runner built (reports/2026-11-22-qa-agent.md); questions still drafts" }
+
+# Phase 12
+"12.1" = { name = "Desktop recorder app with login" }
+"12.2" = { name = "Record online meetings: computer sound and microphone separately", needs = "Windows test machine" }
+"12.3" = { name = "Record in-room meetings with a choice of microphone" }
+"12.4" = { name = "Recording notice and always-visible recording indicator" }
+"12.5" = { name = "Save recordings in pieces so a crash loses almost nothing" }
+"12.6" = { name = "Upload queue that resumes after network breaks" }
+"12.7" = { name = "30-minute recording test and a signed installer" }
+"12.8" = { name = "Record in-person meetings from the web browser", notes = "reports/2026-11-23-web-recorder.md" }
+"12.9" = { name = "Page to upload meeting recordings", outcome = "Meeting recordings can be uploaded easily" }
+
+# Phase 13
+"13.1" = { name = "Approval process where the requester cannot approve their own change", notes = "reports/2026-11-22-admin-redaction-and-maker-checker.md" }
+"13.2" = { name = "Require a second approval for sensitive changes", needs = "a named second approver" }
+"13.2.1" = { name = "Second approval for glossary and people list edits", needs = "a named second approver" }
+"13.2.2" = { name = "Second approval before new AI instructions go live", needs = "a named second approver" }
+"13.2.3" = { name = "Second approval to switch AI tools on or off", needs = "a named second approver" }
+"13.2.4" = { name = "Second approval for access to restricted meetings", needs = "a named second approver" }
+"13.2.5" = { name = "Delete a meeting (owner only, optional second approval) and change retention", notes = "reports/2026-11-23-delete-meeting.md", needs = "a named second approver for retention changes" }
+"13.3" = { name = "Every code change reviewed by a second person before merging", needs = "a named code reviewer" }
+"13.4" = { name = "Each phase signed off by someone other than the builder", needs = "a named phase sign-off person" }
+
+# Phase 14
+"14.1" = { name = "Underline words the system is unsure about", notes = "Merged 23-Nov (feat/word-confidence)" }
+"14.2" = { name = "'Why' button showing the sources of every summary item and answer", notes = "Merged 23-Nov (feat/why-panel)" }
+"14.3" = { name = "Correct transcripts and summaries in place; corrections recorded", notes = "Merged 23-Nov (feat/inline-editing)" }
+"14.4" = { name = "Accept or change deadlines suggested by Smriti", notes = "Merged 23-Nov (feat/meeting-deadlines)" }
+"14.5" = { name = "Switch information sources on or off for answers", notes = "Merged 23-Nov (feat/context-toggles)" }
+"14.6" = { name = "Inbox to approve or reject actions the assistant wants to take", notes = "reports/2026-11-23-inbox.md" }
+"14.7" = { name = "Light and dark mode, remembered per person", outcome = "App is comfortable to use in light or dark mode", notes = "Merged 23-Nov (feat/theme-toggle)" }
+
+# Phase 15
+"15.1" = { name = "Decide which AI model the admin assistant uses", needs = "decide which model may see admin data" }
+"15.2" = { name = "Let the admin assistant read results, health and settings (no meeting text)" }
+"15.3" = { name = "Admin assistant can only suggest changes, which need approval" }
+"15.4" = { name = "Weekly report on how to improve, from failures and corrections" }
+"15.5" = { name = "Use Claude Code on the dev machine with reports and results" }
+
+# Phase 16
+"16.1" = { name = "Screen to inspect AI steps and what each request contained" }
+"16.2" = { name = "Screens for AI usage, speed and cost" }
+"16.3" = { name = "Accuracy history for each AI instruction and model version" }
+"16.4" = { name = "Try new AI instructions side by side on the checked examples" }
+"16.5" = { name = "Screen for tool off-switches and pending approvals" }
+"16.6" = { name = "Chat panel for the admin assistant" }
+"16.7" = { name = "Performance dashboard", outcome = "Team can see how well Smriti performs" }
+
+# Phase 17
+"17.1" = { name = "Put Smriti on Eko's server (internal network)", notes = "reports/2026-11-24-eko-deploy.md (https://indev.eko.in/smriti/)" }
+"17.2" = { name = "Nightly backups, with a restore test", notes = "reports/2026-11-24-eko-deploy.md" }
+"17.3" = { name = "Basic health checks and alerts", notes = "reports/2026-11-24-eko-deploy.md (Status page)" }
+"17.4" = { name = "Freeze features and run all accuracy checks" }
+"17.5" = { name = "Onboard pilot users with the recording notice", needs = "choose pilot users" }
+"17.6" = { name = "Start the internal pilot", needs = "approve the pilot start" }
+
+# Phase 18
+"18.1" = { name = "Teams bot set up securely", needs = "Azure registration and secure relay" }
+"18.2" = { name = "Send summaries and action points to Teams" }
+"18.3" = { name = "Ask Smriti questions from Teams" }
+"18.4" = { name = "Accept deadlines and get reminders in Teams" }
+"18.5" = { name = "Desktop app notices a meeting and offers to record, with a cancel countdown" }
+"18.6" = { name = "Daily and weekly summary messages" }
+"18.7" = { name = "Keyboard shortcut to ask Smriti from anywhere" }
+
+# Phase 19
+"19.1" = { name = "Transcript corrections suggest new glossary words" }
+"19.2" = { name = "Heavily corrected results become new checked examples" }
+"19.3" = { name = "Failed checks suggest better AI instructions (needs approval)", needs = "a named second approver" }
+"19.4" = { name = "Charts of accuracy over time" }
+
+# Phase 20
+"20.1" = { name = "Connect the shared document folder, read-only", needs = "read-only access to the file share" }
+"20.2" = { name = "Read text from documents, incl. scanned Hindi" }
+"20.3" = { name = "Keep documents searchable as they change or are deleted" }
+"20.4" = { name = "Documents visible only to the roles allowed for each folder" }
+"20.5" = { name = "Let the AI assistant search documents" }
+
+# Phase 21
+"21.1" = { name = "Move to the GPU server and larger, more accurate models", needs = "GPU hardware" }
+"21.2" = { name = "Disaster recovery plan and a practice run", needs = "disaster recovery plan" }
+"21.3" = { name = "Send security logs to Eko's security monitoring", needs = "security monitoring (SIEM) access" }
+"21.4" = { name = "Security testing (vulnerability scan and penetration test)", needs = "penetration test" }
+"21.5" = { name = "Test that no one can see meetings they should not" }
+"21.6" = { name = "Check deletion and data retention work end to end", notes = "reports/2026-11-23-delete-meeting.md" }
+"21.7" = { name = "Evidence pack for the data protection law (DPDP)", needs = "DPDP evidence review" }
+"21.8" = { name = "Evidence that RBI controls are met", needs = "RBI evidence review" }
+"21.9" = { name = "Runbooks and user guide" }
+"21.10" = { name = "Decide go or no-go for the business pilot", needs = "go / no-go decision" }
