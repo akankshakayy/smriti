@@ -117,7 +117,7 @@ p0 = [
 
 # Phase 4
 "4.1" = { name = "Build a way to measure transcription accuracy and speed", notes = "Merged 03-Nov (feat/eval-asr)" }
-"4.2" = { name = "Build a checked set of real calls to measure accuracy against" }
+"4.2" = { name = "Build a checked set of real calls to measure accuracy against", notes = "Reference-writing rules eval/golden/CONVENTIONS.md (panel on the correction page; scorer: number words to digits on both sides, [unclear] left out of WER/CER and counted): reports/2026-11-25-golden-conventions.md; reports/2026-11-25-conventions-check.md" }
 "4.2.1" = { name = "Correct the 2 draft reference transcripts by ear", blocker = "Akanksha — reference transcripts need correcting by ear" }
 "4.2.2" = { name = "Add 20 Eko phone calls (and later meeting clips) to the checked set", notes = "reports/2026-11-25-golden-clips.md; reports/2026-11-25-golden-phone-only.md", blocker = "Akanksha — reference transcripts need typing and checking by ear" }
 "4.3" = { name = "Agree the accuracy target for transcripts", needs = "agree the accuracy target" }
