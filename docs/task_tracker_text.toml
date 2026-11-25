@@ -214,7 +214,7 @@ p0 = [
 "12.6" = { name = "Upload queue that resumes after network breaks" }
 "12.7" = { name = "30-minute recording test and a signed installer" }
 "12.8" = { name = "Record in-person meetings from the web browser", notes = "reports/2026-11-23-web-recorder.md" }
-"12.9" = { name = "Page to upload meeting recordings", outcome = "Meeting recordings can be uploaded easily" }
+"12.9" = { name = "Page to upload meeting recordings", outcome = "Meeting recordings can be uploaded easily", notes = "Scope: New meeting from a file button (the upload panel on a meeting page only adds tracks to an existing meeting); reports/2026-11-25-rebaseline-pilot.md" }
 
 # Phase 13
 "13.1" = { name = "Approval process where the requester cannot approve their own change", notes = "reports/2026-11-22-admin-redaction-and-maker-checker.md" }
