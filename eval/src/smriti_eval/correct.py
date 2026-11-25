@@ -42,6 +42,8 @@ from smriti_eval.golden import (
 from smriti_eval.golden_import import write_meta
 
 PAGE = Path(__file__).with_name("correct_page.html")
+# How to write a reference; shown in a panel on every page.
+CONVENTIONS = GOLDEN_DIR.parent / "CONVENTIONS.md"
 SAMPLE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 LANGUAGES = ("hi", "hinglish", "en", "bn", "other")
 TAGS = ("noisy", "overlap")
@@ -210,6 +212,7 @@ def save_reference(
 
 class Handler(BaseHTTPRequestHandler):
     root: Path = GOLDEN_DIR
+    conventions: Path = CONVENTIONS
     machine_user = "unknown"
 
     def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - stdlib name
@@ -248,6 +251,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(list_samples(self.root))
             elif path == "/api/coverage":
                 self._json(coverage(self.root))
+            elif path == "/api/conventions":
+                self._json({"markdown": self.conventions.read_text(encoding="utf-8")})
             elif path.startswith("/api/samples/"):
                 self._json(sample_detail(self.root, path.removeprefix("/api/samples/")))
             elif path.startswith("/audio/"):

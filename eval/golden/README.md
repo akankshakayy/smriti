@@ -2,8 +2,9 @@
 
 The golden sets hold real meeting content: audio, reference transcripts, speaker
 turns, and search questions with the lines that answer them. None of it is ever
-committed. `.gitignore` ignores everything here except README files and the
-`*.schema.json` files that describe the formats.
+committed. `.gitignore` ignores everything here except README files, the
+`*.schema.json` files that describe the formats, and `CONVENTIONS.md` (how to
+write a reference transcript).
 
 The data is stored and backed up on Eko's server, in
 `~/conversational_intelligence/eval-data` (mode 700), using the same SSH login as
