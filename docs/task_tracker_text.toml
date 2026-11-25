@@ -245,12 +245,12 @@ p0 = [
 
 # Phase 16
 "16.1" = { name = "Screen to inspect AI steps and what each request contained" }
-"16.2" = { name = "Screens for AI usage, speed and cost" }
-"16.3" = { name = "Accuracy history for each AI instruction and model version" }
+"16.2" = { name = "Screens for AI usage, speed and cost", notes = "reports/2026-11-25-performance-dashboard.md" }
+"16.3" = { name = "Accuracy history for each AI instruction and model version", notes = "reports/2026-11-25-performance-dashboard.md" }
 "16.4" = { name = "Try new AI instructions side by side on the checked examples" }
 "16.5" = { name = "Screen for tool off-switches and pending approvals" }
 "16.6" = { name = "Chat panel for the admin assistant" }
-"16.7" = { name = "Performance dashboard", outcome = "Team can see how well Smriti performs", notes = "Scope: per-meeting metrics and admin performance dashboard (transcription time, real-time factor, cost, words, speakers, provider, fallbacks, LLM calls/tokens/latency per stage, quality checks, eval results over time); reports/2026-11-25-plan-adjustments.md" }
+"16.7" = { name = "Performance dashboard", outcome = "Team can see how well Smriti performs", notes = "Scope: per-meeting metrics and admin performance dashboard (transcription time, real-time factor, cost, words, speakers, provider, fallbacks, LLM calls/tokens/latency per stage, quality checks, eval results over time); reports/2026-11-25-plan-adjustments.md; reports/2026-11-25-performance-dashboard.md" }
 
 # Phase 17
 "17.1" = { name = "Put Smriti on Eko's server (internal network)", notes = "reports/2026-11-24-eko-deploy.md (https://indev.eko.in/smriti/)" }

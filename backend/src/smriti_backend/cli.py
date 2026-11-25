@@ -3,6 +3,7 @@
     python -m smriti_backend.cli create-admin --username alice [--display-name "Alice"]
     python -m smriti_backend.cli token-gap    # token counters vs real counts in llm_snapshots
     python -m smriti_backend.cli bootstrap-admin   # deployment start: ADMIN_BOOTSTRAP_* (once)
+    python -m smriti_backend.cli eval-import eval/results/*/*.json   # eval results, numbers only
 
 The password is read from an interactive prompt, or from stdin with --password-stdin.
 """
@@ -98,6 +99,27 @@ def token_gap_report() -> int:
     return 0
 
 
+def eval_import(paths: list[str]) -> int:
+    """Store eval result files in eval_runs (numbers only; plan 16.3)."""
+    import json
+    from pathlib import Path
+
+    from smriti_backend.metrics.evals import import_result
+
+    failed = 0
+    with get_sessionmaker().begin() as db:
+        for name in paths:
+            path = Path(name)
+            try:
+                run = import_result(db, json.loads(path.read_text(encoding="utf-8")), path.name)
+            except (OSError, ValueError) as exc:
+                print(f"skipped {path}: {exc}", file=sys.stderr)
+                failed += 1
+                continue
+            print(f"imported {path.name}: {run.suite}, {run.sample_count} sample(s)")
+    return 1 if failed and failed == len(paths) else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="smriti_backend.cli")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -107,7 +129,11 @@ def main(argv: list[str] | None = None) -> int:
     admin.add_argument("--password-stdin", action="store_true", help="read password from stdin")
     commands.add_parser("token-gap", help="token counters against real counts in llm_snapshots")
     commands.add_parser("bootstrap-admin", help="create the first admin from ADMIN_BOOTSTRAP_*")
+    imports = commands.add_parser("eval-import", help="store eval result files (numbers only)")
+    imports.add_argument("paths", nargs="+")
     args = parser.parse_args(argv)
+    if args.command == "eval-import":
+        return eval_import(args.paths)
     if args.command == "token-gap":
         return token_gap_report()
     if args.command == "bootstrap-admin":

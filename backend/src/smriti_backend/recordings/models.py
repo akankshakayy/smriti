@@ -39,6 +39,11 @@ class AudioTrack(Base):
     original_filename: Mapped[str | None] = mapped_column(String(255))
     uploaded_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # How it arrived (CAPTURES): the desktop recorder, the web recorder or a file upload.
+    capture: Mapped[str | None] = mapped_column(String(20))
+
+
+CAPTURES = ("recorder", "web", "upload")
 
 
 class TrackChunk(Base):

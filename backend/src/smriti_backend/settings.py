@@ -113,6 +113,11 @@ class Settings(BaseSettings):
     # Credit meter: Sarvam audio hours per month; admins are told at 80% and 100%.
     # Empty or 0: usage is still counted, no alerts.
     sarvam_monthly_budget_hours: float | None = Field(default=None, ge=0)
+    # Cost rates for the performance dashboard (plan 16.7), in US dollars. Sarvam: per
+    # billed audio hour; on premises: per compute hour (ASR, diarization and LLM time).
+    # Empty: the dashboard shows the seconds and says the rate is not set.
+    sarvam_usd_per_audio_hour: float | None = Field(default=None, ge=0)
+    onprem_usd_per_compute_hour: float | None = Field(default=None, ge=0)
     asr_beam_size: int = Field(default=5, ge=1)
     # Seconds of audio per Whisper decoding window. The model emits at most 224 tokens per
     # window and fast Hindi needs ~19 a second, so 30 s windows get cut off. Padded to 30 s.
@@ -295,6 +300,8 @@ class Settings(BaseSettings):
         "backup_dir",
         "admin_bootstrap_username",
         "sarvam_monthly_budget_hours",
+        "sarvam_usd_per_audio_hour",
+        "onprem_usd_per_compute_hour",
         mode="before",
     )
     @classmethod

@@ -4,6 +4,7 @@ import {
   CircleSlash,
   Clock3,
   FileText,
+  Gauge,
   Loader2,
   MessageCircleQuestion,
   MonitorSpeaker,
@@ -13,6 +14,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import * as api from "../api/endpoints";
+import { getMeetingMetrics } from "../api/metrics";
 import type { Segment, StageName, TrackSource } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { FallbackBanner } from "../components/FallbackBanner";
@@ -25,6 +27,7 @@ import { TrackPlayer } from "../components/TrackPlayer";
 import { Transcript } from "../components/Transcript";
 import { Freshness } from "../components/Freshness";
 import { MeetingActionPoints } from "../components/MeetingActionPoints";
+import { MeetingMetricsView } from "../components/MeetingMetrics";
 import { MeetingRecorder } from "../components/MeetingRecorder";
 import { UploadPanel } from "../components/UploadPanel";
 import { Empty, ErrorAlert, Loading, StatusPill } from "../components/ui";
@@ -120,6 +123,18 @@ export function ConversationPage() {
   if (!c) return <Loading label="Opening meeting" />;
 
   const canEdit = c.my_access === "owner" || c.my_access === "editor";
+  const isOwner = c.owner_id === user.id;
+  const tab = isOwner && params.get("tab") === "metrics" ? "metrics" : "meeting";
+  const setTab = (next: "meeting" | "metrics") =>
+    setParams(
+      (prev) => {
+        const out = new URLSearchParams(prev);
+        if (next === "metrics") out.set("tab", "metrics");
+        else out.delete("tab");
+        return out;
+      },
+      { replace: true },
+    );
   const online = c.meeting_type === "online";
   const trackList = tracks.data ?? [];
 
@@ -152,6 +167,32 @@ export function ConversationPage() {
         <PipelineStepper conversation={c} trackCount={trackList.length} jobs={jobs.data} />
       </section>
 
+      {isOwner && (
+        <div className="metrics-tabs" role="tablist" aria-label="Meeting views">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "meeting"}
+            className={`btn btn-sm${tab === "meeting" ? " btn-primary" : ""}`}
+            onClick={() => setTab("meeting")}
+          >
+            <FileText size={14} /> Meeting
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "metrics"}
+            className={`btn btn-sm${tab === "metrics" ? " btn-primary" : ""}`}
+            onClick={() => setTab("metrics")}
+          >
+            <Gauge size={14} /> Metrics
+          </button>
+        </div>
+      )}
+
+      {tab === "metrics" ? (
+        <OwnerMetrics conversationId={c.id} />
+      ) : (
       <div className="detail">
         <div className="stack" style={{ gap: 24 }}>
           <ErrorAlert error={jobs.error} />
@@ -281,8 +322,17 @@ export function ConversationPage() {
           {c.owner_id === user.id && <DeleteMeetingPanel conversationId={c.id} title={c.title} />}
         </aside>
       </div>
+      )}
     </>
   );
+}
+
+/** The owner's view of the meeting's numbers (plan 16.7): speed, cost, AI calls,
+ *  quality. Numbers only. */
+function OwnerMetrics({ conversationId }: { conversationId: string }) {
+  const m = useAsync(() => getMeetingMetrics(conversationId), [conversationId]);
+  if (m.error) return <ErrorAlert error={m.error} />;
+  return m.data ? <MeetingMetricsView m={m.data} /> : <Loading label="Adding up" />;
 }
 
 function BackLink() {

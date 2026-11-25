@@ -12,6 +12,7 @@ later stages follow the newest one. `python -m smriti_worker retranscribe <id>`.
 
 import json
 import logging
+import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ from smriti_backend.conversations.models import (
     TranscriptSegment,
 )
 from smriti_backend.jobs import JobQueue
+from smriti_backend.metrics.collect import run_metrics
 from smriti_backend.notifications.admins import notify_admins
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.settings import Settings, get_settings
@@ -129,7 +131,10 @@ def transcribe_conversation(
     chain = [transcriber, *fallbacks]
     attempts: list[dict[str, str]] = []
     results: list[tuple[_Track, AsrResult]] = []
+    track_ms: list[int] = []
     used: Transcriber | None = None
+    began = time.monotonic()
+    recognition_ms = 0
     for position, candidate in enumerate(chain):
         last = position == len(chain) - 1
         name = provider_of(candidate)
@@ -157,12 +162,15 @@ def transcribe_conversation(
         # than the meeting itself on a CPU.
         try:
             results = []
+            track_ms = []
             for track in tracks:
                 logger.info(
                     "transcribing %s track of %s with %s", track.source.value, conversation_id, name
                 )
+                started = time.monotonic()
                 with storage.open(track.storage_key) as audio:
                     results.append((track, candidate.transcribe(audio)))
+                track_ms.append(round((time.monotonic() - started) * 1000))
         except ProviderUnavailable as exc:
             attempts.append(
                 {
@@ -179,6 +187,7 @@ def transcribe_conversation(
                 raise
             continue
         used = candidate
+        recognition_ms = sum(track_ms)
         break
     assert used is not None  # every path without a result raised
     transcriber = used
@@ -254,6 +263,22 @@ def transcribe_conversation(
                 words_rows(row.id, transcript_id, asr.words) for row, asr in pairs if asr.words
             )
             queue.enqueue("diarize", {"conversation_id": str(conversation_id)}, session=session)
+            session.add(
+                run_metrics(
+                    transcript_id,
+                    conversation_id,
+                    provider=provider,
+                    model=transcriber.model_name,
+                    fallback_reason=fallback_reason,
+                    attempts=attempts,
+                    tracks=[
+                        (track.source.value, result, ms)
+                        for (track, result), ms in zip(results, track_ms, strict=True)
+                    ],
+                    recognition_ms=recognition_ms,
+                    total_ms=round((time.monotonic() - began) * 1000),
+                )
+            )
             record(
                 session,
                 actor_id=None,  # the pipeline, not a user

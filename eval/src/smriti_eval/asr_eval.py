@@ -254,6 +254,9 @@ def run_sample(
         "language": sample.language,
         "meeting_type": sample.meeting_type,
         "reference_status": sample.status,
+        # The meeting the sample was drafted from, so its scores show on that meeting's
+        # metrics (plan 16.7); None for phone calls.
+        "conversation_id": sample.conversation_id,
         **totals.summary(),
         "tracks": tracks,
     }

@@ -39,6 +39,10 @@
   --mint: #33c3a1;
   --sky: #4aa8ff;
   --sun: #ffb648;
+  /* Chart series, in this order (colour-blind separation validated on --surface-raised). */
+  --chart-1: #6a4cf0;
+  --chart-2: #0f8f73;
+  --chart-3: #c46a00;
 
   --violet-soft: #e4dcff;
   --coral-soft: #ffe0e5;
@@ -103,6 +107,9 @@
   --mark-bg: rgba(255, 182, 72, 0.28);
 
   --violet-soft: #3d3170;
+  --chart-1: #937aff;
+  --chart-2: #2aa886;
+  --chart-3: #d08a26;
   --coral-soft: #4a2a45;
   --mint-soft: #1f4245;
   --sky-soft: #22365e;
