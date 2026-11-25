@@ -30,7 +30,7 @@ describe("AdminPerformancePage", () => {
     render(<AdminPerformancePage />);
     const overview = await screen.findByRole("region", { name: "Overview" });
     expect(within(overview).getByText("Meetings per day")).toBeInTheDocument();
-    expect(within(overview).getByText("$0.63")).toBeInTheDocument();
+    expect(within(overview).getByText("₹30")).toBeInTheDocument();
 
     const asr = screen.getByRole("region", { name: "Speech recognition" });
     expect(within(asr).getByText("large-v3-turbo")).toBeInTheDocument();
@@ -45,7 +45,9 @@ describe("AdminPerformancePage", () => {
     expect(within(health).getByText("LLMError 2")).toBeInTheDocument();
 
     const cost = screen.getByRole("region", { name: "Cost" });
-    expect(within(cost).getByText(/Rate not set: ONPREM_USD_PER_COMPUTE_HOUR/)).toBeInTheDocument();
+    expect(within(cost).getByText("1.00 h billed at ₹30/h")).toBeInTheDocument();
+    expect(within(cost).getByText("API-equivalent estimate (subscription — not actually charged)")).toBeInTheDocument();
+    expect(within(cost).getAllByText("₹2.64").length).toBeGreaterThan(0);
     expect(within(cost).getByText("84% of the monthly budget")).toBeInTheDocument();
   });
 

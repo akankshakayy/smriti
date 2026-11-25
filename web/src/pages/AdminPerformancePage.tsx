@@ -7,7 +7,7 @@ import { Chart, Stat } from "../components/charts";
 import { FALLBACK_REASONS } from "../components/FallbackBanner";
 import { MeetingMetricsView } from "../components/MeetingMetrics";
 import { ErrorAlert, Loading } from "../components/ui";
-import { CAPTURE_LABEL, DASH, duration, hours, num, pct, rtf, STEP_LABEL, usd } from "../lib/metricsFormat";
+import { CAPTURE_LABEL, DASH, duration, hours, num, pct, rtf, STEP_LABEL, inr, CLAUDE_ESTIMATE_LABEL, onprem } from "../lib/metricsFormat";
 import { useAsync } from "../lib/useAsync";
 
 function isoDay(d: Date): string {
@@ -159,7 +159,7 @@ function Dashboard({ d }: { d: PerformanceDashboard }) {
           <Stat label="Avg real-time factor" value={rtf(t.avg_real_time_factor)} note="transcribe time ÷ audio" />
           <Stat label="Avg upload → summary" value={duration(t.avg_to_summary_ms)} />
           <Stat label="AI calls" value={num(d.llm.total.calls)} note={`${num(llmFailures)} failed`} />
-          <Stat label="Cost" value={usd(d.cost.total_usd)} note={`${usd(d.cost.per_audio_hour_usd)} per audio hour`} />
+          <Stat label="Cost (charged)" value={inr(d.cost.total_inr)} note={`${inr(d.cost.per_audio_hour_inr)} per audio hour`} />
         </div>
         <div className="perf-charts">
           <div className="clay card">
@@ -197,16 +197,16 @@ function Dashboard({ d }: { d: PerformanceDashboard }) {
 
       <Section title="AI calls">
         <Table
-          head={["Provider", "Model", "Calls", "Errors", "Tokens in / out", "Avg latency", "p95 latency", "Cost"]}
-          rows={d.llm.by_model.map((r) => [r.provider, r.model, num(r.calls), num(r.errors), `${num(r.prompt_tokens)} / ${num(r.completion_tokens)}`, duration(r.avg_latency_ms), duration(r.p95_latency_ms), usd(r.cost_usd)])}
+          head={["Provider", "Model", "Calls", "Errors", "Tokens in / out", "Avg latency", "p95 latency", "API-equivalent (est.)"]}
+          rows={d.llm.by_model.map((r) => [r.provider, r.model, num(r.calls), num(r.errors), `${num(r.prompt_tokens)} / ${num(r.completion_tokens)}`, duration(r.avg_latency_ms), duration(r.p95_latency_ms), inr(r.cost_inr_estimate)])}
         />
         <Table
-          head={["Step", "Calls", "Errors", "Tokens in / out", "Avg latency", "p95 latency", "Cost"]}
-          rows={d.llm.by_step.map((r) => [STEP_LABEL[r.step] ?? r.step, num(r.calls), num(r.errors), `${num(r.prompt_tokens)} / ${num(r.completion_tokens)}`, duration(r.avg_latency_ms), duration(r.p95_latency_ms), usd(r.cost_usd)])}
+          head={["Step", "Calls", "Errors", "Tokens in / out", "Avg latency", "p95 latency", "API-equivalent (est.)"]}
+          rows={d.llm.by_step.map((r) => [STEP_LABEL[r.step] ?? r.step, num(r.calls), num(r.errors), `${num(r.prompt_tokens)} / ${num(r.completion_tokens)}`, duration(r.avg_latency_ms), duration(r.p95_latency_ms), inr(r.cost_inr_estimate)])}
         />
         <Table
-          head={["Prompt version", "Calls", "Errors", "Tokens in / out", "Avg latency", "p95 latency", "Cost"]}
-          rows={d.llm.by_prompt.map((r) => [<code key="p">{r.prompt}</code>, num(r.calls), num(r.errors), `${num(r.prompt_tokens)} / ${num(r.completion_tokens)}`, duration(r.avg_latency_ms), duration(r.p95_latency_ms), usd(r.cost_usd)])}
+          head={["Prompt version", "Calls", "Errors", "Tokens in / out", "Avg latency", "p95 latency", "API-equivalent (est.)"]}
+          rows={d.llm.by_prompt.map((r) => [<code key="p">{r.prompt}</code>, num(r.calls), num(r.errors), `${num(r.prompt_tokens)} / ${num(r.completion_tokens)}`, duration(r.avg_latency_ms), duration(r.p95_latency_ms), inr(r.cost_inr_estimate)])}
         />
       </Section>
 
@@ -250,19 +250,29 @@ function Dashboard({ d }: { d: PerformanceDashboard }) {
 
       <Section title="Cost">
         <div className="kpi-row">
-          <Stat label="Total" value={usd(d.cost.total_usd)} />
-          <Stat label="Per meeting" value={usd(d.cost.per_meeting_usd)} />
-          <Stat label="Per audio hour" value={usd(d.cost.per_audio_hour_usd)} />
-          <Stat label="Sarvam" value={usd(d.cost.sarvam_usd)} note={`${hours(d.cost.sarvam_seconds / 3600)} billed`} />
-          <Stat label="Claude (cloud, dev only)" value={usd(d.cost.claude_usd)} />
-          <Stat label="On premises" value={usd(d.cost.onprem_usd)} note={`${duration(d.cost.onprem_compute_seconds * 1000)} compute`} />
+          <Stat label="Total charged" value={inr(d.cost.total_inr)} note="Sarvam + on premises" />
+          <Stat label="Per meeting" value={inr(d.cost.per_meeting_inr)} />
+          <Stat label="Per audio hour" value={inr(d.cost.per_audio_hour_inr)} />
+          <Stat
+            label="Sarvam"
+            value={inr(d.cost.sarvam_inr)}
+            note={`${hours(d.cost.sarvam_seconds / 3600)} billed${d.cost.rates.sarvam_inr_per_audio_hour != null ? ` at ₹${d.cost.rates.sarvam_inr_per_audio_hour}/h` : ""}`}
+          />
+          <Stat
+            label="On premises"
+            value={d.cost.onprem_inr == null ? duration(d.cost.onprem_compute_seconds * 1000) : inr(d.cost.onprem_inr)}
+            note={onprem(d.cost.onprem_inr, d.cost.onprem_compute_seconds)}
+          />
+          <Stat label="Claude (cloud, dev only)" value={inr(d.cost.claude_inr_estimate)} note={CLAUDE_ESTIMATE_LABEL} />
         </div>
-        {d.cost.rates_missing.length > 0 && (
-          <p className="perf-note">Rate not set: {d.cost.rates_missing.join(", ")}; that part counts as $0 until it is.</p>
+        {d.cost.rates_missing.filter((r) => r !== "ONPREM_INR_PER_COMPUTE_HOUR").length > 0 && (
+          <p className="perf-note">
+            Rate not set: {d.cost.rates_missing.filter((r) => r !== "ONPREM_INR_PER_COMPUTE_HOUR").join(", ")}.
+          </p>
         )}
         <div className="perf-charts">
           <div className="clay card">
-            <Chart title="Cost per day" labels={days} series={[{ name: "Cost", values: d.series.map((p) => p.cost_usd) }]} kind="bar" format={usd} empty="No cost in this range" />
+            <Chart title="Charged cost per day (₹)" labels={days} series={[{ name: "Cost", values: d.series.map((p) => p.cost_inr) }]} kind="bar" format={inr} empty="No cost in this range" />
           </div>
           <div className="clay card">
             <h3 className="chart-title">Sarvam credit meter</h3>
@@ -282,7 +292,8 @@ function Dashboard({ d }: { d: PerformanceDashboard }) {
                   <th scope="col">Month</th>
                   <th scope="col">Meetings</th>
                   <th scope="col">Audio</th>
-                  <th scope="col">Cost</th>
+                  <th scope="col">Charged</th>
+                  <th scope="col" title={CLAUDE_ESTIMATE_LABEL}>Claude est.</th>
                 </tr>
               </thead>
               <tbody>
@@ -291,7 +302,8 @@ function Dashboard({ d }: { d: PerformanceDashboard }) {
                     <td>{m.month}</td>
                     <td>{num(m.meetings)}</td>
                     <td>{hours(m.audio_hours)}</td>
-                    <td>{usd(m.cost_usd)}</td>
+                    <td>{inr(m.cost_inr)}</td>
+                    <td>{inr(m.claude_inr_estimate)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -303,7 +315,7 @@ function Dashboard({ d }: { d: PerformanceDashboard }) {
 
       <Section title="Meetings">
         <Table
-          head={["Meeting", "Date", "Type", "Audio", "Provider", "Real-time factor", "Words", "AI calls", "Cost", ""]}
+          head={["Meeting", "Date", "Type", "Audio", "Provider", "Real-time factor", "Words", "AI calls", "Charged", ""]}
           rows={d.meetings.map((m) => [
             <code key="id">{m.conversation_id.slice(0, 8)}</code>,
             new Date(m.created_at).toLocaleDateString(),
@@ -313,7 +325,7 @@ function Dashboard({ d }: { d: PerformanceDashboard }) {
             rtf(m.real_time_factor),
             num(m.words),
             num(m.llm_calls),
-            usd(m.cost_usd),
+            inr(m.cost_inr),
             <button key="b" type="button" className="btn btn-sm" onClick={() => setMeeting(m.conversation_id)}>
               Metrics
             </button>,

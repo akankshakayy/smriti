@@ -10,19 +10,24 @@ export interface AiStep {
   latency_ms: number;
   avg_latency_ms: number | null;
   cost_usd: number | null;
+  // Claude CLI only: API-equivalent estimate in rupees (subscription, not charged).
+  cost_inr_estimate: number | null;
   retries: number | null;
   failed_jobs: number | null;
   providers: string[];
   models: string[];
 }
 
+// Rupees. total_inr is what is charged (Sarvam + on premises); Claude CLI's cost is an
+// API-equivalent estimate (subscription, not charged) and never part of the total.
 export interface Cost {
   sarvam_seconds: number;
-  sarvam_usd: number | null;
+  sarvam_inr: number | null;
   claude_usd: number | null;
+  claude_inr_estimate: number | null;
   onprem_compute_seconds: number;
-  onprem_usd: number | null;
-  total_usd: number;
+  onprem_inr: number | null;
+  total_inr: number;
   rates_missing: string[];
 }
 
@@ -100,6 +105,7 @@ export interface LlmGroup {
   avg_latency_ms: number | null;
   p95_latency_ms: number | null;
   cost_usd: number | null;
+  cost_inr_estimate: number | null;
 }
 
 export interface DayPoint {
@@ -110,10 +116,10 @@ export interface DayPoint {
   llm_tokens: number;
   llm_errors: number;
   failed_jobs: number;
-  cost_usd: number;
-  sarvam_usd: number | null;
-  claude_usd: number | null;
-  onprem_usd: number | null;
+  cost_inr: number;
+  sarvam_inr: number | null;
+  claude_inr_estimate: number | null;
+  onprem_inr: number | null;
   sarvam_seconds: number;
   onprem_compute_seconds: number;
 }
@@ -188,10 +194,17 @@ export interface PerformanceDashboard {
     slowest: { stage: string; avg_run_ms: number | null }[];
   };
   cost: Cost & {
-    per_meeting_usd: number | null;
-    per_audio_hour_usd: number | null;
-    months: { month: string; cost_usd: number; meetings: number; audio_hours: number; sarvam_seconds: number }[];
-    rates: { sarvam_usd_per_audio_hour: number | null; onprem_usd_per_compute_hour: number | null };
+    per_meeting_inr: number | null;
+    per_audio_hour_inr: number | null;
+    months: {
+      month: string;
+      cost_inr: number;
+      claude_inr_estimate: number;
+      meetings: number;
+      audio_hours: number;
+      sarvam_seconds: number;
+    }[];
+    rates: { sarvam_inr_per_audio_hour: number | null; onprem_inr_per_compute_hour: number | null; usd_to_inr: number | null };
     sarvam_meter: { today_hours: number; month_hours: number; budget_hours: number | null; budget_percent: number | null };
   };
   series: DayPoint[];
@@ -204,7 +217,7 @@ export interface PerformanceDashboard {
     real_time_factor: number | null;
     words: number;
     llm_calls: number;
-    cost_usd: number;
+    cost_inr: number;
     fallback: boolean;
   }[];
 }

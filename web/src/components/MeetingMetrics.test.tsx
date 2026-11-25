@@ -24,7 +24,9 @@ describe("MeetingMetricsView", () => {
     expect(within(steps).getByText("1 call")).toBeInTheDocument();
 
     const cost = screen.getByRole("region", { name: "Cost" });
-    expect(within(cost).getByText(/Rate not set: ONPREM_USD_PER_COMPUTE_HOUR/)).toBeInTheDocument();
+    expect(within(cost).getByText("42 s compute")).toBeInTheDocument(); // no on-prem rate: time
+    expect(within(cost).getByText(/₹4.40: API-equivalent estimate \(subscription — not actually charged\)/)).toBeInTheDocument();
+    expect(within(cost).queryByText(/Rate not set/)).not.toBeInTheDocument();
 
     const quality = screen.getByRole("region", { name: "Quality" });
     expect(within(quality).getByText("3 supported · 1 partial · 1 unsupported")).toBeInTheDocument();

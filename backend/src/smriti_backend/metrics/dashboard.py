@@ -55,7 +55,7 @@ def window(
     return lo, hi, start, end
 
 
-def _llm_group(rows: list[tuple[Any, ...]]) -> dict[str, Any]:
+def _llm_group(rows: list[tuple[Any, ...]], rates: Rates) -> dict[str, Any]:
     latencies = [r[5] for r in rows]
     costs = [r[6] for r in rows if r[6] is not None]
     return {
@@ -66,6 +66,8 @@ def _llm_group(rows: list[tuple[Any, ...]]) -> dict[str, Any]:
         "avg_latency_ms": _mean(latencies),
         "p95_latency_ms": _p95(latencies),
         "cost_usd": round(sum(costs), 4) if costs else None,
+        # Claude CLI: API-equivalent estimate, not charged (subscription).
+        "cost_inr_estimate": rates.claude_inr(sum(costs)) if costs else None,
     }
 
 
@@ -169,11 +171,12 @@ def dashboard(
         by_step[step_of(s[9])].append(s)
     llm = {
         "by_model": [
-            {"provider": p, "model": mo, **_llm_group(v)} for (p, mo), v in sorted(by_model.items())
+            {"provider": p, "model": mo, **_llm_group(v, rates)}
+            for (p, mo), v in sorted(by_model.items())
         ],
-        "by_prompt": [{"prompt": k, **_llm_group(v)} for k, v in sorted(by_prompt.items())],
-        "by_step": [{"step": k, **_llm_group(v)} for k, v in sorted(by_step.items())],
-        "total": _llm_group(snaps),
+        "by_prompt": [{"prompt": k, **_llm_group(v, rates)} for k, v in sorted(by_prompt.items())],
+        "by_step": [{"step": k, **_llm_group(v, rates)} for k, v in sorted(by_step.items())],
+        "total": _llm_group(snaps, rates),
     }
 
     # --- pipeline health: jobs created in range, and the queue now ------------------
@@ -275,20 +278,29 @@ def dashboard(
                 "llm_tokens": llm_day[d]["tokens"],
                 "llm_errors": llm_day[d]["errors"],
                 "failed_jobs": failed_day[d],
-                "cost_usd": c["total_usd"],
-                "sarvam_usd": c["sarvam_usd"],
-                "claude_usd": c["claude_usd"],
-                "onprem_usd": c["onprem_usd"],
+                "cost_inr": c["total_inr"],
+                "sarvam_inr": c["sarvam_inr"],
+                "claude_inr_estimate": c["claude_inr_estimate"],
+                "onprem_inr": c["onprem_inr"],
                 "sarvam_seconds": c["sarvam_seconds"],
                 "onprem_compute_seconds": c["onprem_compute_seconds"],
             }
         )
     months: dict[str, dict[str, float]] = defaultdict(
-        lambda: {"cost_usd": 0.0, "meetings": 0, "audio_hours": 0.0, "sarvam_seconds": 0.0}
+        lambda: {
+            "cost_inr": 0.0,
+            "claude_inr_estimate": 0.0,
+            "meetings": 0,
+            "audio_hours": 0.0,
+            "sarvam_seconds": 0.0,
+        }
     )
     for p in series:
         m = months[p["day"][:7]]
-        m["cost_usd"] = round(m["cost_usd"] + p["cost_usd"], 4)
+        m["cost_inr"] = round(m["cost_inr"] + p["cost_inr"], 2)
+        m["claude_inr_estimate"] = round(
+            m["claude_inr_estimate"] + (p["claude_inr_estimate"] or 0.0), 2
+        )
         m["meetings"] += p["meetings"]
         m["audio_hours"] = round(m["audio_hours"] + p["audio_hours"], 3)
         m["sarvam_seconds"] = round(m["sarvam_seconds"] + p["sarvam_seconds"], 1)
@@ -342,14 +354,15 @@ def dashboard(
         },
         "cost": {
             **total_cost,
-            "per_meeting_usd": round(total_cost["total_usd"] / len(rows), 4) if rows else None,
-            "per_audio_hour_usd": round(total_cost["total_usd"] / audio_hours, 4)
+            "per_meeting_inr": round(total_cost["total_inr"] / len(rows), 2) if rows else None,
+            "per_audio_hour_inr": round(total_cost["total_inr"] / audio_hours, 2)
             if audio_hours
             else None,
             "months": [{"month": k, **v} for k, v in sorted(months.items())],
             "rates": {
-                "sarvam_usd_per_audio_hour": rates.sarvam_usd_per_audio_hour,
-                "onprem_usd_per_compute_hour": rates.onprem_usd_per_compute_hour,
+                "sarvam_inr_per_audio_hour": rates.sarvam_inr_per_audio_hour,
+                "onprem_inr_per_compute_hour": rates.onprem_inr_per_compute_hour,
+                "usd_to_inr": rates.usd_to_inr,
             },
             "sarvam_meter": {
                 "today_hours": meter.today_hours,
@@ -369,7 +382,7 @@ def dashboard(
                 "real_time_factor": m["transcription"]["real_time_factor"],
                 "words": m["transcription"]["words"],
                 "llm_calls": sum(s["calls"] for s in m["ai_steps"]),
-                "cost_usd": m["cost"]["total_usd"],
+                "cost_inr": m["cost"]["total_inr"],
                 "fallback": bool(m["transcription"]["fallback_reason"]),
             }
             for m in reversed(rows)

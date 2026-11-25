@@ -12,7 +12,9 @@ import {
   pct,
   rtf,
   STEP_LABEL,
-  usd,
+  inr,
+  CLAUDE_ESTIMATE_LABEL,
+  onprem,
 } from "../lib/metricsFormat";
 
 function Card({ title, children, wide }: { title: string; children: ReactNode; wide?: boolean }) {
@@ -55,7 +57,7 @@ export function MeetingMetricsView({ m }: { m: MeetingMetrics }) {
         <Stat label="Time to transcript" value={duration(m.timeline.to_transcript_ms)} note="from upload" />
         <Stat label="Real-time factor" value={rtf(t.real_time_factor)} note={t.rtf_measured ? "measured" : "from job time"} />
         <Stat label="Words" value={num(t.words)} />
-        <Stat label="Cost" value={usd(m.cost.total_usd)} />
+        <Stat label="Cost (charged)" value={inr(m.cost.total_inr)} note="Sarvam + on premises" />
       </div>
 
       <Card title="Audio">
@@ -164,7 +166,7 @@ export function MeetingMetricsView({ m }: { m: MeetingMetrics }) {
                   <th scope="col">Avg latency</th>
                   <th scope="col">Retries</th>
                   <th scope="col">Failures</th>
-                  <th scope="col">Cost</th>
+                  <th scope="col" title={CLAUDE_ESTIMATE_LABEL}>API-equivalent (est.)</th>
                   <th scope="col">Provider · model</th>
                 </tr>
               </thead>
@@ -182,7 +184,7 @@ export function MeetingMetricsView({ m }: { m: MeetingMetrics }) {
                       {num(s.errors)} call{s.errors === 1 ? "" : "s"}
                       {s.failed_jobs ? ` · ${s.failed_jobs} job${s.failed_jobs === 1 ? "" : "s"}` : ""}
                     </td>
-                    <td>{usd(s.cost_usd)}</td>
+                    <td>{inr(s.cost_inr_estimate)}</td>
                     <td>
                       {s.providers.join(", ")} · {s.models.join(", ")}
                     </td>
@@ -199,14 +201,19 @@ export function MeetingMetricsView({ m }: { m: MeetingMetrics }) {
       <Card title="Cost">
         <Rows
           rows={[
-            ["Sarvam", `${usd(m.cost.sarvam_usd)} (${num(m.cost.sarvam_seconds)} s billed)`],
-            ["Claude (cloud, dev only)", usd(m.cost.claude_usd)],
-            ["On premises", `${usd(m.cost.onprem_usd)} (${duration(m.cost.onprem_compute_seconds * 1000)} compute)`],
-            ["Total", <strong key="t">{usd(m.cost.total_usd)}</strong>],
+            ["Sarvam", `${inr(m.cost.sarvam_inr)} (${num(m.cost.sarvam_seconds)} s billed)`],
+            ["On premises", onprem(m.cost.onprem_inr, m.cost.onprem_compute_seconds)],
+            ["Total charged", <strong key="t">{inr(m.cost.total_inr)}</strong>],
+            [
+              "Claude (cloud, dev only)",
+              m.cost.claude_usd == null ? DASH : `${inr(m.cost.claude_inr_estimate)}: ${CLAUDE_ESTIMATE_LABEL}`,
+            ],
           ]}
         />
-        {m.cost.rates_missing.length > 0 && (
-          <p className="muted">Rate not set: {m.cost.rates_missing.join(", ")} (counted as $0).</p>
+        {m.cost.rates_missing.filter((r) => r !== "ONPREM_INR_PER_COMPUTE_HOUR").length > 0 && (
+          <p className="muted">
+            Rate not set: {m.cost.rates_missing.filter((r) => r !== "ONPREM_INR_PER_COMPUTE_HOUR").join(", ")}.
+          </p>
         )}
       </Card>
 
