@@ -1,0 +1,13 @@
+# Indic-Transcribe core / flex (plan 4.13) need their own environment: their bundled model
+# code (read at the pinned revisions) breaks under transformers 5 (it returned 1-3 words per
+# turn or looped one word to the token limit with 5.24.1; correct with 4.57.6).
+#   uv venv --python 3.11 .venv-indic
+#   uv pip install --python .venv-indic -e backend -e worker -e eval \
+#       -r scripts/stt_candidates/requirements-indic.txt \
+#       --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
+transformers>=4.44,<5
+torch
+torchaudio
+sentencepiece
+soundfile
+huggingface_hub

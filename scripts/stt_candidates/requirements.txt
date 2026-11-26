@@ -3,6 +3,8 @@
 #   uv pip install -r scripts/stt_candidates/requirements.txt \
 #       --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
 # CPU wheels of torch; on the GPU server use the matching CUDA index instead.
+# Tested: torch 2.15.0, torchaudio 2.11.1, transformers 5.24.1, speechbrain 1.1.2.
+# Indic-Transcribe needs transformers 4.x: requirements-indic.txt, its own environment.
 torch
 torchaudio
 transformers
