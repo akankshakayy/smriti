@@ -19,10 +19,18 @@ python -m smriti_eval golden-clips <conversation id>=<count>...   # from golden-
 python -m smriti_eval golden-draft [--sample ...]  # on-prem recognizer drafts (ASR_PROVIDER)
 python -m smriti_eval correct [--port 8765]       # correction page: you type the reference
 
+Open-source candidates (plan 4.13; on-prem only, extra packages in
+scripts/stt_candidates/requirements.txt):
+python -m smriti_eval candidate-drafts --asr-provider tara [--variant turns|pieces]
+python -m smriti_eval diarizer-compare [--sample ...]   # Tiron vs sherpa-onnx (agreement)
+python -m smriti_eval draft-coverage [--json]           # coverage, not accuracy
+
 --llm-provider ollama|vllm|claude_cli (answers, actions, golden-pack, all) runs the LLM
 suites with that provider instead of LLM_PROVIDER, to compare them; results record it.
 --asr-provider faster_whisper --asr-provider sarvam (asr, all) scores each recognizer on
-the same samples and prints the totals side by side (WER, CER, missed speech, RTF).
+the same samples and prints the totals side by side (WER, CER, missed speech, RTF);
+the candidates tara, indic_transcribe_core and indic_transcribe_flex work the same way
+(asr, asr-turns, all), and --diarizer tiron replaces sherpa-onnx.
 claude_cli and sarvam are cloud services: development only, CLOUD_ALLOWED_RECORDINGS only
 (sarvam scores only samples drafted from an allowed meeting).
 """
@@ -31,9 +39,12 @@ import argparse
 import json
 import logging
 import os
+import platform
 import sys
+import time
 import uuid
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.settings import get_settings
@@ -42,6 +53,10 @@ from smriti_eval import actions_eval, answer_eval, asr_eval, golden_pack, qa_eva
 from smriti_eval.drafts import DraftError, write_draft
 from smriti_eval.golden import GoldenError, load_all, scorable
 from smriti_eval.golden_import import GoldenImportError
+
+if TYPE_CHECKING:
+    from smriti_worker.asr import Transcriber
+    from smriti_worker.diarization import Diarizer
 
 LLM_PROVIDERS = ("ollama", "vllm", "claude_cli")
 
@@ -60,6 +75,32 @@ def use_llm_provider(provider: str | None) -> None:
 
 
 ASR_PROVIDERS = ("faster_whisper", "sarvam")
+DIARIZERS = ("sherpa_onnx", "tiron")
+
+
+def all_asr_providers() -> tuple[str, ...]:
+    from smriti_worker.candidates import CANDIDATE_ASR_PROVIDERS
+
+    return ASR_PROVIDERS + CANDIDATE_ASR_PROVIDERS
+
+
+def transcriber_for(provider: str, settings: object) -> "Transcriber":
+    """The pipeline's recognizers by ASR_PROVIDER name, or an evaluation candidate."""
+    from smriti_worker.asr import build_transcriber
+    from smriti_worker.candidates import CANDIDATE_ASR_PROVIDERS, build_candidate_transcriber
+
+    if provider in CANDIDATE_ASR_PROVIDERS:
+        return build_candidate_transcriber(provider, settings)  # type: ignore[arg-type]
+    return build_transcriber(settings.model_copy(update={"asr_provider": provider}))  # type: ignore[attr-defined]
+
+
+def diarizer_for(name: str | None) -> "Diarizer":
+    from smriti_worker.candidates import build_candidate_diarizer
+    from smriti_worker.diarization import get_diarizer
+
+    if not name or name == "sherpa_onnx":
+        return get_diarizer()
+    return build_candidate_diarizer(name, get_settings())
 
 
 def cloud_samples(samples: list, settings: object) -> tuple[list, str | None]:  # type: ignore[type-arg]
@@ -85,10 +126,8 @@ def _asr(
     include_drafts: bool,
     providers: list[str] | None = None,
     normalize: bool = False,
+    diarizer_name: str | None = None,
 ) -> int:
-    from smriti_worker.asr import build_transcriber
-    from smriti_worker.diarization import get_diarizer
-
     samples = load_all()
     if sample_ids:
         unknown = set(sample_ids) - {s.id for s in samples}
@@ -118,7 +157,7 @@ def _asr(
     results = {}
     for provider in providers or [base.asr_provider]:
         settings = base.model_copy(update={"asr_provider": provider})
-        transcriber = build_transcriber(settings)
+        transcriber = transcriber_for(provider, base)
         scored = samples
         if getattr(transcriber, "is_cloud", False):
             scored, note = cloud_samples(samples, settings)
@@ -128,7 +167,7 @@ def _asr(
                 print(f"{provider}: no sample may be sent to it; skipped")
                 continue
         result, path = asr_eval.run(
-            scored, transcriber, get_diarizer(), settings, normalizer=normalizer
+            scored, transcriber, diarizer_for(diarizer_name), settings, normalizer=normalizer
         )
         print(f"\n== {provider} ({transcriber.model_name})")
         print(asr_eval.format_table(result))
@@ -146,10 +185,14 @@ def _asr(
     return 0
 
 
-def _asr_turns(sample_ids: list[str], include_drafts: bool, turn_source: str) -> int:
+def _asr_turns(
+    sample_ids: list[str],
+    include_drafts: bool,
+    turn_source: str,
+    provider: str | None = None,
+    diarizer_name: str | None = None,
+) -> int:
     from smriti_eval import turns_eval
-    from smriti_worker.asr import build_transcriber
-    from smriti_worker.diarization import get_diarizer
 
     samples = load_all()
     if sample_ids:
@@ -161,13 +204,13 @@ def _asr_turns(sample_ids: list[str], include_drafts: bool, turn_source: str) ->
     if include_drafts:
         print("WARNING: drafts are a pipeline's own output; their scores mean nothing yet.")
     settings = get_settings()
-    transcriber = build_transcriber(settings)
+    transcriber = transcriber_for(provider or settings.asr_provider, settings)
     if getattr(transcriber, "is_cloud", False):
         samples, note = cloud_samples(samples, settings)
         if note:
             print(f"skipping samples {note}")
     result, path = turns_eval.run(
-        samples, transcriber, get_diarizer(), settings, turn_source=turn_source
+        samples, transcriber, diarizer_for(diarizer_name), settings, turn_source=turn_source
     )
     print(turns_eval.format_comparison(result))
     print(f"cuts: {result['cuts']}")
@@ -328,6 +371,84 @@ def _golden_draft(sample_ids: list[str]) -> int:
     return 0
 
 
+def _candidate_drafts(provider: str, variants: list[str] | None, sample_ids: list[str]) -> int:
+    from smriti_eval import candidates
+    from smriti_worker.candidates.base import peak_memory_mb
+
+    settings = get_settings()
+    transcriber = transcriber_for(provider, settings)
+    diarizer = diarizer_for(None)
+    calls = []
+    dirs = candidates.call_dirs(sample_ids)
+    t0 = time.monotonic()
+    load = getattr(transcriber, "load", None)
+    if load:
+        load()
+    load_s = time.monotonic() - t0
+    load_mb = peak_memory_mb()
+    for path in dirs:
+        stats = candidates.draft_call(
+            path, transcriber, diarizer, settings, variants or candidates.VARIANTS
+        )
+        if stats is None:
+            print(f"{path.name}: drafts already there; skipped", flush=True)
+            continue
+        calls.append(stats)
+        print(f"{path.name}: {json.dumps(stats.to_json())}", flush=True)
+    summary = {
+        "provider": provider,
+        "model": transcriber.model_name,
+        "diarizer": diarizer.model_name,
+        "host": {"node": platform.node(), "cpu_count": os.cpu_count()},
+        "settings": {
+            "device": settings.candidate_device,
+            "dtype": settings.candidate_dtype,
+            "threads": settings.candidate_threads,
+            "language": settings.candidate_language,
+            "max_window_s": settings.candidate_max_window_seconds,
+        },
+        "load_s": round(load_s, 1),
+        "memory_after_load_mb": round(load_mb),
+        "peak_memory_mb": round(peak_memory_mb()),
+        "totals": candidates.summarize_runs(calls),
+        "calls": [c.to_json() for c in calls],
+    }
+    path = candidates.write_results(f"drafts-{provider}", summary)
+    print(json.dumps({k: v for k, v in summary.items() if k != "calls"}, indent=1))
+    print(f"results: {path}")
+    return 0
+
+
+def _diarizer_compare(sample_ids: list[str]) -> int:
+    from smriti_eval import candidates
+    from smriti_worker.candidates.base import peak_memory_mb
+
+    ours, tiron = diarizer_for(None), diarizer_for("tiron")
+    rows = []
+    for path in candidates.call_dirs(sample_ids):
+        row = candidates.compare_call(path, ours, tiron)
+        rows.append(row)
+        brief = [{k: v for k, v in t.items() if k != "turns"} for t in row["tracks"]]
+        print(f"{path.name}: {json.dumps(brief)}", flush=True)
+    result = {
+        "note": "agreement between diarizers, not accuracy (no verified reference turns yet)",
+        "diarizers": {"sherpa_onnx": ours.model_name, "tiron": tiron.model_name},
+        "host": {"node": platform.node(), "cpu_count": os.cpu_count()},
+        "peak_memory_mb": round(peak_memory_mb()),
+        "calls": rows,
+    }
+    print(f"results: {candidates.write_results('diarizer-compare', result)}")
+    return 0
+
+
+def _draft_coverage(sample_ids: list[str], as_json: bool) -> int:
+    from smriti_eval import draft_coverage
+
+    result = draft_coverage.coverage(draft_coverage.sahayak_dirs(sample_ids))
+    print(json.dumps(result, indent=1) if as_json else draft_coverage.format_tables(result))
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="smriti_eval")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -337,9 +458,10 @@ def main() -> int:
     asr.add_argument(
         "--asr-provider",
         action="append",
-        choices=ASR_PROVIDERS,
+        choices=all_asr_providers(),
         help="score with this recognizer (repeat to compare; default ASR_PROVIDER)",
     )
+    asr.add_argument("--diarizer", choices=DIARIZERS, help="default: sherpa-onnx")
     asr.add_argument(
         "--normalize",
         action="store_true",
@@ -356,6 +478,8 @@ def main() -> int:
         default="diarizer",
         help="where turns come from (reference = perfect diarization, an upper bound)",
     )
+    turns.add_argument("--asr-provider", choices=all_asr_providers())
+    turns.add_argument("--diarizer", choices=DIARIZERS, help="default: sherpa-onnx")
     qa = commands.add_parser("qa", help="score search on the question golden set (recall@k, MRR)")
     qa.add_argument("--include-drafts", action="store_true", help="also score unchecked drafts")
     answers = commands.add_parser("answers", help="score the Q&A agent's cited answers")
@@ -367,7 +491,8 @@ def main() -> int:
     )
     every = commands.add_parser("all", help="every suite (make eval)")
     every.add_argument("--include-drafts", action="store_true")
-    every.add_argument("--asr-provider", action="append", choices=ASR_PROVIDERS)
+    every.add_argument("--asr-provider", action="append", choices=all_asr_providers())
+    every.add_argument("--diarizer", choices=DIARIZERS, help="default: sherpa-onnx")
     for sub in (answers, acts, pack, every):
         sub.add_argument(
             "--llm-provider", choices=LLM_PROVIDERS, help="instead of LLM_PROVIDER (compare)"
@@ -383,6 +508,17 @@ def main() -> int:
     clips.add_argument("spec", nargs="+", help="<conversation id>=<number of clips>")
     gdraft = commands.add_parser("golden-draft", help="add on-prem recognizer drafts to samples")
     gdraft.add_argument("--sample", action="append", default=[])
+    cand = commands.add_parser(
+        "candidate-drafts", help="open-source candidates' drafts of the golden calls (on-prem)"
+    )
+    cand.add_argument("--asr-provider", required=True, choices=all_asr_providers())
+    cand.add_argument("--variant", action="append", choices=("pieces", "turns"))
+    cand.add_argument("--sample", action="append", default=[])
+    dcmp = commands.add_parser("diarizer-compare", help="Tiron vs sherpa-onnx on the golden calls")
+    dcmp.add_argument("--sample", action="append", default=[])
+    dcov = commands.add_parser("draft-coverage", help="words, lines, speech s per draft")
+    dcov.add_argument("--sample", action="append", default=[])
+    dcov.add_argument("--json", action="store_true", help="print JSON instead of tables")
     correct = commands.add_parser("correct", help="correction page (127.0.0.1)")
     correct.add_argument("--port", type=int, default=8765)
     draft = commands.add_parser("asr-draft", help="draft a golden sample from a stored recording")
@@ -433,9 +569,13 @@ def _dispatch(args: argparse.Namespace) -> int:
     try:
         use_llm_provider(getattr(args, "llm_provider", None))
         if args.command == "asr":
-            return _asr(args.sample, args.include_drafts, args.asr_provider, args.normalize)
+            return _asr(
+                args.sample, args.include_drafts, args.asr_provider, args.normalize, args.diarizer
+            )
         if args.command == "asr-turns":
-            return _asr_turns(args.sample, args.include_drafts, args.turns)
+            return _asr_turns(
+                args.sample, args.include_drafts, args.turns, args.asr_provider, args.diarizer
+            )
         if args.command == "qa":
             return _qa(args.include_drafts)
         if args.command == "answers":
@@ -455,6 +595,12 @@ def _dispatch(args: argparse.Namespace) -> int:
             return _golden_clips(args.spec)
         if args.command == "golden-draft":
             return _golden_draft(args.sample)
+        if args.command == "candidate-drafts":
+            return _candidate_drafts(args.asr_provider, args.variant, args.sample)
+        if args.command == "diarizer-compare":
+            return _diarizer_compare(args.sample)
+        if args.command == "draft-coverage":
+            return _draft_coverage(args.sample, args.json)
         if args.command == "correct":
             from smriti_eval.correct import serve
 
@@ -462,7 +608,7 @@ def _dispatch(args: argparse.Namespace) -> int:
             return 0
         if args.command == "all":
             return (
-                _asr([], args.include_drafts, args.asr_provider)
+                _asr([], args.include_drafts, args.asr_provider, diarizer_name=args.diarizer)
                 or _qa(args.include_drafts)
                 or _answers(args.include_drafts)
                 or _actions(args.include_drafts)
