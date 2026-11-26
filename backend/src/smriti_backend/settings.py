@@ -136,6 +136,34 @@ class Settings(BaseSettings):
     # Downloaded models are cached here; relative to the working directory.
     asr_model_dir: Path = Path("data/models")
 
+    # Open-source speech-to-text candidates under evaluation (plan 4.13; eval and golden
+    # drafts only, not the transcribe stage). All run on premises: weights are
+    # downloaded once from Hugging Face at a pinned revision into CANDIDATE_MODEL_DIR,
+    # no audio leaves the machine. Extra packages: scripts/stt_candidates/requirements.txt.
+    candidate_model_dir: Path = Path("data/models/candidates")
+    candidate_device: Literal["cpu", "cuda"] = "cpu"
+    # float32 on CPU; bfloat16 / float16 on GPU (what the model cards measure).
+    candidate_dtype: Literal["float32", "bfloat16", "float16"] = "float32"
+    # torch threads; 0 = torch's default.
+    candidate_threads: int = Field(default=0, ge=0)
+    # Language passed to every candidate ("hi" for Hindi / Hinglish).
+    candidate_language: str = "hi"
+    # Longest audio one decode hears: all candidates are trained on <=30 s clips.
+    candidate_max_window_seconds: float = Field(default=29.5, ge=5, le=30)
+    # Gated repositories (Indic-Transcribe) need a token; from the git-ignored .env.
+    hf_token: SecretStr | None = None
+    tara_model: str = "Trelis/tara"
+    tara_revision: str = "4dd4782d65ed8c9690b52478e4419d577fff40be"
+    tiron_model: str = "Trelis/tiron"
+    tiron_revision: str = "90bc0a4d198cd5cf6679b0e478375ba3a0040575"
+    indic_transcribe_core_model: str = "bodhan-ai/indic-transcribe-core"
+    indic_transcribe_core_revision: str = "e083ab7dfeeddcb5c0b4a2d7df53f53e7b0f1537"
+    indic_transcribe_flex_model: str = "bodhan-ai/indic-transcribe-flex"
+    indic_transcribe_flex_revision: str = "ecba9bac9013c0340fe814b336897ee51ed80be9"
+    # flex output: native | mixed (Hindi in Devanagari, English and digits in Latin) |
+    # romanized.
+    indic_transcribe_flex_mode: Literal["native", "mixed", "romanized"] = "mixed"
+
     # Speaker diarization (sherpa-onnx: pyannote segmentation + a speaker-embedding
     # model, both ONNX files; fetch them with `make diarization-models`).
     diarization_segmentation_model: Path = Path(

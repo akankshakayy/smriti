@@ -1,0 +1,15 @@
+# Extra packages for the open-source speech-to-text candidates (plan 4.13), installed
+# only where the evaluation runs (never in the deployed image):
+#   uv pip install -r scripts/stt_candidates/requirements.txt \
+#       --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
+# CPU wheels of torch; on the GPU server use the matching CUDA index instead.
+torch
+torchaudio
+transformers
+huggingface_hub
+sentencepiece
+soundfile
+librosa
+speechbrain
+# The Tiron harness (Apache-2.0), pinned to the commit that was read before use.
+tiron @ git+https://github.com/TrelisResearch/tiron@d249c5a81fc6e0f1ecd34fd30cf2519f06fe671c
