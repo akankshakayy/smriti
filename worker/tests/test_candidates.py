@@ -150,20 +150,15 @@ def test_indic_transcribe_passes_the_language_and_flex_its_mode(monkeypatch: Any
     calls: list[dict[str, Any]] = []
 
     class FakeAsr:
-        def __call__(self, path: str, **kw: Any) -> str:  # noqa: ANN401
+        def __call__(self, samples: np.ndarray, **kw: Any) -> str:  # noqa: ANN401
+            assert samples.dtype == np.float32
             calls.append(kw)
             return "मैंने 5 files upload कीं"
-
-    class NoGrad:
-        def no_grad(self) -> Any:  # noqa: ANN401
-            import contextlib
-
-            return contextlib.nullcontext()
 
     for variant, expected in (("core", {"lang": "hi"}), ("flex", {"lang": "hi", "mode": "mixed"})):
         t = build_candidate_transcriber(f"indic_transcribe_{variant}", settings())
         assert isinstance(t, IndicTranscribeTranscriber) and t.provider.endswith(variant)
-        t._asr, t._torch, t._loaded = FakeAsr(), NoGrad(), True
+        t._asr, t._loaded = FakeAsr(), True
         result = t.transcribe(wav_bytes(tone(5)))
         assert calls[-1] == expected
         assert result.segments[0].text == "मैंने 5 files upload कीं"

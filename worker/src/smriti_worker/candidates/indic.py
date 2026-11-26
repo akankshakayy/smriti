@@ -4,7 +4,7 @@ mixed-script output (INDIC_TRANSCRIBE_FLEX_MODE, default "mixed": Hindi in Devan
 English words and numerals in Latin).
 
 The model code ships inside the repository: `IndicTranscribe.from_pretrained(dir)`,
-then `asr(path, lang=..., [mode=...])` as the model card documents. That code runs
+then `asr(samples, lang=..., [mode=...])` (it takes a 16 kHz float array). That code runs
 here, so the revision is pinned and the code is read before a new revision is used.
 The model card says: single speaker, clips up to 30 s (it refuses > 45 s), and pass
 the language (its language ID is weak for Hindi), so windows are capped as for every
@@ -16,9 +16,6 @@ ship a module named indic_transcribe).
 import inspect
 import logging
 import sys
-import tempfile
-import wave
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from smriti_backend.settings import Settings
@@ -67,7 +64,7 @@ class IndicTranscribeTranscriber(WindowedTranscriber):
         if loaded is not None and getattr(loaded, "_smriti_variant", None) != self.variant:
             raise RuntimeError("another Indic-Transcribe variant is loaded in this process")
         s = self._settings
-        torch, dtype = torch_setup(s)
+        _, dtype = torch_setup(s)
         repo, revision = self.repo
         path = snapshot(repo, revision, s)
         sys.path.insert(0, str(path))  # the model code ships inside the download
@@ -85,21 +82,11 @@ class IndicTranscribeTranscriber(WindowedTranscriber):
             options["torch_dtype"] = dtype
         logger.info("loading %s (%s)", self.model_name, ", ".join(options) or "defaults")
         self._asr = loader(str(path), **options)
-        self._torch = torch
 
     def _decode_window(self, samples: "np.ndarray") -> tuple[str, bool]:
-        import numpy as np
-
+        # The wrapper takes a 16 kHz float array as it is (read before use: rev pinned).
         options: dict[str, Any] = {"lang": self._settings.candidate_language}
         if self.mode:
             options["mode"] = self.mode
-        with tempfile.TemporaryDirectory() as tmp:
-            wav = Path(tmp) / "piece.wav"
-            with wave.open(str(wav), "wb") as out:
-                out.setnchannels(1)
-                out.setsampwidth(2)
-                out.setframerate(16_000)
-                out.writeframes((np.clip(samples, -1, 1) * 32767).astype(np.int16).tobytes())
-            with self._torch.no_grad():
-                text = self._asr(str(wav), **options)
+        text = self._asr(samples, **options)
         return str(text), False
