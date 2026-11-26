@@ -5,7 +5,7 @@ words in Latin): the decoder starts from
 <|startoftranscript|><|hi|><|mixedcode|><|transcribe|><|notimestamps|>, greedy, at most
 448 tokens in all. CANDIDATE_LANGUAGE gives the language token. Whisper's default
 suppression and forced ids are switched off so only this prefix steers it (as the
-Trelis harness does). A decode that ends without <|endoftext|> ran out of tokens.
+Trelis harness does). A decode that used its whole token budget ran out of tokens.
 """
 
 import logging
@@ -44,6 +44,14 @@ def prompt_tokens(tokenizer: Any, language: str) -> list[int]:  # noqa: ANN401 -
 def generated_part(output: list[int], prompt: list[int]) -> list[int]:
     """The tokens generate() added after the prompt (it returns both)."""
     return output[len(prompt) :] if output[: len(prompt)] == prompt else output
+
+
+def used_up(tokens: list[int], budget: int, eot: int) -> bool:
+    """The decode stopped because it ran out of tokens, not because it finished.
+    transformers strips <|endoftext|> from Whisper's output, so its absence proves
+    nothing; a decode that produced the whole budget (without ending) ran out."""
+    generated = [t for t in tokens if t != eot]
+    return len(generated) >= budget and (not tokens or tokens[-1] != eot)
 
 
 def disable_whisper_defaults(model: Any) -> None:  # noqa: ANN401 - HF model
@@ -98,6 +106,7 @@ class TaraTranscriber(WindowedTranscriber):
 
     def _decode_window(self, samples: "np.ndarray") -> tuple[str, bool]:
         torch, s = self._torch, self._settings
+        budget = MAX_TARGET_POSITIONS - len(self._prompt)
         features = self._processor.feature_extractor(
             samples, sampling_rate=16_000, return_tensors="pt"
         ).input_features.to(s.candidate_device, self._dtype)
@@ -105,11 +114,11 @@ class TaraTranscriber(WindowedTranscriber):
             out = self._model.generate(
                 input_features=features,
                 decoder_input_ids=torch.tensor([self._prompt], device=s.candidate_device),
-                max_new_tokens=MAX_TARGET_POSITIONS - len(self._prompt),
+                max_new_tokens=budget,
                 do_sample=False,
                 num_beams=1,
             )
         tokens = generated_part(out[0].tolist(), self._prompt)
-        ran_out = self._eot not in tokens
+        ran_out = used_up(tokens, budget, self._eot)
         text = self._processor.tokenizer.decode(tokens, skip_special_tokens=True)
         return text, ran_out

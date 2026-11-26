@@ -22,6 +22,7 @@ from smriti_worker.candidates.tara import (
     disable_whisper_defaults,
     generated_part,
     prompt_tokens,
+    used_up,
 )
 from smriti_worker.candidates.tiron import TironDiarizer, turns_from_segments
 
@@ -125,6 +126,10 @@ def test_tara_prompt_is_the_model_cards_mixed_code_prefix() -> None:
         prompt_tokens(FakeTokenizer(), "xx")
     assert generated_part([1, 2, 3, 4], [1, 2]) == [3, 4]
     assert generated_part([3, 4], [1, 2]) == [3, 4]
+    # transformers strips <|endoftext|>: only a decode that filled its budget ran out.
+    assert not used_up([5] * 100, 443, 50257)
+    assert used_up([5] * 443, 443, 50257)
+    assert not used_up([5] * 442 + [50257], 443, 50257)
 
 
 def test_whisper_defaults_are_switched_off() -> None:
