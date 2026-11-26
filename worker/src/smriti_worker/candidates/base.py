@@ -42,6 +42,8 @@ QUIET_FRAME_MS = 100
 MAX_RESPLITS = 2
 # A piece shorter than this is never split again.
 MIN_RESPLIT_SECONDS = 4.0
+# Repository files never needed here.
+IGNORED_FILES = ["nemo/*", "*.nemo", "*.png"]
 
 
 def peak_memory_mb() -> float:
@@ -62,6 +64,8 @@ def snapshot(repo: str, revision: str, settings: Settings) -> Path:
             revision=revision,
             token=token,
             cache_dir=str(settings.candidate_model_dir),
+            # Indic-Transcribe also ships a NeMo copy of the same weights (4.9 GB).
+            ignore_patterns=IGNORED_FILES,
         )
     )
 
