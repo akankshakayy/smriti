@@ -106,6 +106,8 @@ EXPORT_MAX_SECONDS = 45.0
 # Exported vs torch float encoder on a second length: larger = the export baked in a
 # shape, and the ONNX encoder is not used.
 EXPORT_MAX_ABS_DIFF = 1e-2
+# Linear layers left in float32 by int8_dynamic (see quantize_linear_int8).
+KEEP_FLOAT = ("pre_encode.out",)
 
 
 def _slug(repo: str, revision: str) -> str:
@@ -119,9 +121,14 @@ def quantize_linear_int8(model: Any, dtype: str) -> None:  # noqa: ANN401 - torc
 
     if dtype != "float32":
         raise ValueError("int8_dynamic needs CANDIDATE_DTYPE=float32")
-    torch.ao.quantization.quantize_dynamic(
-        model, {torch.nn.Linear}, dtype=torch.qint8, inplace=True
-    )
+    # pre_encode.out stays float: the encoder reads its input dtype from that layer's
+    # parameters (a quantized layer has none).
+    spec = {
+        name: torch.ao.quantization.default_dynamic_qconfig
+        for name, module in model.named_modules()
+        if isinstance(module, torch.nn.Linear) and not name.endswith(KEEP_FLOAT)
+    }
+    torch.ao.quantization.quantize_dynamic(model, spec, dtype=torch.qint8, inplace=True)
 
 
 def _ort_encoder(session: Any, output_type: type) -> Any:  # noqa: ANN401 - torch module
@@ -195,7 +202,8 @@ def onnx_int8_encoder(asr: Any, folder: Path, settings: Settings) -> None:  # no
     options = ort.SessionOptions()
     options.intra_op_num_threads = threads
     if not int8.exists():
-        with torch.inference_mode():
+        # no_grad, not inference_mode: inference tensors cannot be traced by the export.
+        with torch.no_grad():
             longest, _ = features(EXPORT_MAX_SECONDS)
             encoder.pos_enc.extend_pe(
                 encoder.pre_encode.calc_lengths(torch.tensor([longest.shape[2]])).item(),
@@ -205,24 +213,11 @@ def onnx_int8_encoder(asr: Any, folder: Path, settings: Settings) -> None:  # no
         graph = _EncoderGraph(encoder).module
         feats, mask = features(12.0)
         logger.info("exporting the encoder to %s", plain)
-        torch.onnx.export(
-            graph,
-            (feats, mask),
-            str(plain),
-            input_names=["input_features", "attention_mask"],
-            output_names=["last_hidden_state", "lengths"],
-            dynamic_axes={
-                "input_features": {0: "batch", 2: "frames"},
-                "attention_mask": {0: "batch", 1: "frames"},
-                "last_hidden_state": {0: "batch", 1: "steps"},
-                "lengths": {0: "batch"},
-            },
-            opset_version=17,
-            dynamo=False,
-        )
+        with torch.no_grad():
+            _export(graph, feats, mask, plain)
         # The export must hold for another length, or it baked in a shape.
         check, check_mask = features(23.7)
-        with torch.inference_mode():
+        with torch.no_grad():
             want = encoder(check, attention_mask=check_mask).last_hidden_state.numpy()
         got = ort.InferenceSession(str(plain), options).run(
             ["last_hidden_state"],
@@ -244,3 +239,23 @@ def onnx_int8_encoder(asr: Any, folder: Path, settings: Settings) -> None:  # no
     asr.model.model.encoder = _ort_encoder(session, output_type)  # torch weights released
     if asr.model.get_encoder() is not asr.model.model.encoder:
         raise RuntimeError("generate() would not use the ONNX encoder")
+
+
+def _export(graph: Any, feats: Any, mask: Any, path: Path) -> None:  # noqa: ANN401
+    import torch
+
+    torch.onnx.export(
+        graph,
+        (feats, mask),
+        str(path),
+        input_names=["input_features", "attention_mask"],
+        output_names=["last_hidden_state", "lengths"],
+        dynamic_axes={
+            "input_features": {0: "batch", 2: "frames"},
+            "attention_mask": {0: "batch", 1: "frames"},
+            "last_hidden_state": {0: "batch", 1: "steps"},
+            "lengths": {0: "batch"},
+        },
+        opset_version=17,
+        dynamo=False,
+    )

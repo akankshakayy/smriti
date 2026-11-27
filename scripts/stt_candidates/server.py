@@ -146,7 +146,7 @@ def queue(path: str) -> int:
         return code
     return _run(
         f"cd ~/{REMOTE} && nohup bash logs/queue.sh > /dev/null 2>&1 < /dev/null & "
-        f"echo queued {len(lines)} job(s): logs/queue.out"
+        f"echo queued {len(lines)} jobs, see logs/queue.out"
     )
 
 
