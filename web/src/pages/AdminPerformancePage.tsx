@@ -2,7 +2,7 @@ import { Gauge, RefreshCw, Upload, X } from "lucide-react";
 import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 
 import * as metrics from "../api/metrics";
-import type { EvalRun, PerformanceDashboard } from "../api/metrics";
+import type { EvalRun, PerformanceDashboard, SpeakerSuggestionQuality } from "../api/metrics";
 import { Chart, Stat } from "../components/charts";
 import { FALLBACK_REASONS } from "../components/FallbackBanner";
 import { MeetingMetricsView } from "../components/MeetingMetrics";
@@ -194,6 +194,8 @@ function Dashboard({ d }: { d: PerformanceDashboard }) {
           Audio source: {Object.entries(t.captures).map(([k, v]) => `${CAPTURE_LABEL[k] ?? k} ${v}`).join(" · ") || DASH} · Screening: {num(t.pii_spans)} personal numbers, {num(t.instruction_flags)} lines that look like AI instructions
         </p>
       </Section>
+
+      {d.speaker_suggestions && <SpeakerSection s={d.speaker_suggestions} />}
 
       <Section title="AI calls">
         <Table
@@ -498,3 +500,36 @@ function SuiteCard({ suite, label, runs }: { suite: string; label: string; runs:
     </div>
   );
 }
+
+/** Speaker suggestions (plan 10.15): how often the suggested person was the one people
+ *  confirmed. Numbers only; no names. */
+function SpeakerSection({ s }: { s: SpeakerSuggestionQuality }) {
+  const days = s.days.map((p) => p.day);
+  const pct = (v: number | null) => (v == null ? DASH : `${Math.round(v * 100)}%`);
+  return (
+    <Section title="Speaker suggestions">
+      <div className="kpi-row">
+        <Stat label="Suggestions" value={num(s.suggested)} note={`${num(s.judged)} confirmed or rejected`} />
+        <Stat label="Accuracy" value={pct(s.accuracy)} note="right person ÷ judged" />
+        <Stat label="False suggestions" value={pct(s.false_suggestion_rate)} note="wrong person ÷ judged" />
+        <Stat label="Missed" value={num(s.missed)} note="enrolled attendee named, no suggestion" />
+        <Stat label="Mean match score" value={`${pct(s.mean_score_correct)} / ${pct(s.mean_score_wrong)}`} note="right / wrong" />
+      </div>
+      <div className="perf-charts">
+        <div className="clay card">
+          <Chart title="Suggestion accuracy per day" labels={days}
+                 series={[{ name: "Accuracy", values: s.days.map((p) => p.accuracy == null ? null : p.accuracy * 100) },
+                          { name: "False suggestions", values: s.days.map((p) => p.false_suggestion_rate == null ? null : p.false_suggestion_rate * 100) }]}
+                 format={(v) => `${Math.round(v)}%`} empty="No suggestion was judged in this range" />
+        </div>
+        <div className="clay card">
+          <Chart title="Suggestions per day" labels={days} kind="bar"
+                 series={[{ name: "Right", values: s.days.map((p) => p.correct) }, { name: "Wrong", values: s.days.map((p) => p.wrong) },
+                          { name: "Missed", values: s.days.map((p) => p.missed) }]}
+                 format={(v) => num(v)} empty="No suggestions in this range" />
+        </div>
+      </div>
+      <p className="muted">{s.note}.</p>
+    </Section>
+  );
+}  // prettier-ignore

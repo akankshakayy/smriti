@@ -1,0 +1,212 @@
+"""Opt-in voice enrollment (plan 10.12): my voiceprint, and nobody else's.
+
+- GET  /me/voice/consent: the consent text (version VOICE_CONSENT_VERSION, marked
+  [decide] until compliance approves it) and the reading text (Hindi and English).
+- GET  /me/voice: status only (enrolled or not, since when, consent, how many
+  confirmed meetings refined it, the last recording's state). Never the voiceprint.
+- POST /me/voice/enrollment: ~30 s of reading, with explicit consent to the current
+  version. The audio is encrypted (AES-256-GCM) into Storage and a worker job makes
+  the voiceprint, then deletes the audio. Re-recording replaces the voiceprint.
+- DELETE /me/voice: deletes the voiceprint, its update log and any recording waiting,
+  at once.
+Only the person themself: there is no admin endpoint, and no response anywhere
+carries a voiceprint. Every action is audited (rule 5), never with audio or vectors.
+"""
+
+import uuid
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Form, HTTPException, Request, UploadFile, status
+from pydantic import BaseModel
+from sqlalchemy import func, select
+
+from smriti_backend.api.deps import AppJobQueue, AppSettings, DbSession
+from smriti_backend.audit.logger import record
+from smriti_backend.audit.models import AuditAction
+from smriti_backend.auth.dependencies import CurrentUser
+from smriti_backend.speaker_id import crypto
+from smriti_backend.speaker_id.consent import CONSENT_TEXT, READING_TEXT
+from smriti_backend.speaker_id.models import (
+    EnrollmentStatus,
+    VoiceEnrollment,
+    VoiceProfile,
+    VoiceProfileUpdate,
+)
+from smriti_backend.storage import get_storage
+
+router = APIRouter(prefix="/me/voice", tags=["voice enrollment"])
+ENROLL_STAGE = "enroll_voice"
+ALLOWED_TYPES = ("audio/webm", "audio/ogg", "audio/wav", "audio/x-wav", "audio/mpeg", "audio/mp4")
+
+
+class ConsentOut(BaseModel):
+    version: str
+    text: str
+    reading: dict[str, str]
+    enabled: bool
+    min_seconds: float
+
+
+class EnrollmentOut(BaseModel):
+    status: EnrollmentStatus
+    error: str | None
+    created_at: datetime
+    finished_at: datetime | None
+
+
+class VoiceStatusOut(BaseModel):
+    # False: VOICEPRINT_KEY is not configured, enrollment is switched off.
+    enabled: bool
+    enrolled: bool
+    consent_version: str | None = None
+    consent_at: datetime | None = None
+    enrolled_at: datetime | None = None
+    updated_at: datetime | None = None
+    # Confirmed meetings that refined the voiceprint (learning from corrections).
+    learned_meetings: int = 0
+    enrolled_seconds: float | None = None
+    last_enrollment: EnrollmentOut | None = None
+
+
+def _audit(
+    db: DbSession, user: CurrentUser, request: Request, action: AuditAction, **d: object
+) -> None:
+    record(
+        db,
+        actor_id=user.id,
+        action=action,
+        resource_type="voice_profile",
+        resource_id=user.id,
+        details=d or None,
+        request=request,
+    )
+
+
+@router.get("/consent", response_model=ConsentOut)
+def consent(settings: AppSettings, user: CurrentUser) -> ConsentOut:
+    return ConsentOut(
+        version=settings.voice_consent_version,
+        text=CONSENT_TEXT,
+        reading=READING_TEXT,
+        enabled=crypto.enabled(settings),
+        min_seconds=settings.voice_enroll_min_seconds,
+    )
+
+
+def voice_status(db: DbSession, user_id: uuid.UUID, enabled: bool) -> VoiceStatusOut:
+    profile = db.get(VoiceProfile, user_id)
+    last = db.scalars(
+        select(VoiceEnrollment)
+        .where(VoiceEnrollment.user_id == user_id)
+        .order_by(VoiceEnrollment.created_at.desc())
+    ).first()
+    learned = db.scalar(
+        select(func.count(func.distinct(VoiceProfileUpdate.conversation_id))).where(
+            VoiceProfileUpdate.user_id == user_id
+        )
+    )
+    return VoiceStatusOut(
+        enabled=enabled,
+        enrolled=profile is not None,
+        consent_version=profile.consent_version if profile else None,
+        consent_at=profile.consent_at if profile else None,
+        enrolled_at=profile.created_at if profile else None,
+        updated_at=profile.updated_at if profile else None,
+        learned_meetings=int(learned or 0),
+        enrolled_seconds=round(profile.enrolled_seconds, 1) if profile else None,
+        last_enrollment=EnrollmentOut.model_validate(last, from_attributes=True) if last else None,
+    )
+
+
+@router.get("", response_model=VoiceStatusOut)
+def my_voice(
+    user: CurrentUser, db: DbSession, settings: AppSettings, request: Request
+) -> VoiceStatusOut:
+    out = voice_status(db, user.id, crypto.enabled(settings))
+    _audit(db, user, request, AuditAction.READ, enrolled=out.enrolled)
+    db.commit()
+    return out
+
+
+@router.post("/enrollment", response_model=VoiceStatusOut, status_code=status.HTTP_202_ACCEPTED)
+async def enroll(
+    file: UploadFile,
+    user: CurrentUser,
+    db: DbSession,
+    settings: AppSettings,
+    queue: AppJobQueue,
+    request: Request,
+    consent_version: str = Form(...),
+    agree: bool = Form(...),
+) -> VoiceStatusOut:
+    if not crypto.enabled(settings):
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, detail="voice enrollment is not configured"
+        )
+    if not agree or consent_version != settings.voice_consent_version:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="consent to the current text is needed",
+        )
+    content_type = (file.content_type or "").split(";")[0].strip()
+    if content_type not in ALLOWED_TYPES:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="an audio recording")
+    data = await file.read(settings.voice_enroll_max_bytes + 1)
+    if len(data) > settings.voice_enroll_max_bytes:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail="the recording is too long")
+    if not data:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="empty recording")
+    now = datetime.now(UTC)
+    row = VoiceEnrollment(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        content_type=content_type,
+        consent_version=consent_version,
+        consent_at=now,
+        status=EnrollmentStatus.PENDING,
+    )
+    row.storage_key = f"voice/{user.id}/enrollment-{row.id}.bin"
+    # Encrypted at rest from the first byte; deleted by the worker once processed.
+    get_storage().save(row.storage_key, crypto.encrypt(data, user.id, settings))
+    db.add(row)
+    db.flush()
+    queue.enqueue(ENROLL_STAGE, {"enrollment_id": str(row.id)}, session=db)
+    _audit(
+        db,
+        user,
+        request,
+        AuditAction.CREATE,
+        enrollment_id=str(row.id),
+        consent_version=consent_version,
+        bytes=len(data),
+    )
+    db.commit()
+    return voice_status(db, user.id, True)
+
+
+@router.delete("", response_model=VoiceStatusOut)
+def delete_my_voice(
+    user: CurrentUser, db: DbSession, settings: AppSettings, request: Request
+) -> VoiceStatusOut:
+    """Delete my voiceprint now (and any recording still waiting). Audited."""
+    profile = db.get(VoiceProfile, user.id)
+    waiting = list(db.scalars(select(VoiceEnrollment).where(VoiceEnrollment.user_id == user.id)))
+    keys = [e.storage_key for e in waiting if e.storage_key]
+    if profile is not None:
+        db.delete(profile)  # its update log cascades
+    for e in waiting:
+        db.delete(e)
+    _audit(
+        db,
+        user,
+        request,
+        AuditAction.DELETE,
+        had_voiceprint=profile is not None,
+        recordings_deleted=len(waiting),
+    )
+    db.commit()
+    storage = get_storage()
+    for key in keys:
+        if storage.exists(key):
+            storage.delete(key)
+    return voice_status(db, user.id, crypto.enabled(settings))

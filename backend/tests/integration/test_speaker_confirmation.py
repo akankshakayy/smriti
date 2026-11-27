@@ -129,15 +129,16 @@ def test_confirming_the_speaker_fills_in_the_assignee(
     )  # fmt: skip
     assert moved.status_code == 200 and moved.json()["status"] == "in_progress"
     with sessions() as db:
-        speaker = db.scalars(select(AuditLog).where(AuditLog.resource_type == "speaker_name")).one()
-        assert speaker.details["assignees_filled"] == 1
+        # Naming goes through the speaker editor (10.14): one audited edit.
+        speaker = db.scalars(select(AuditLog).where(AuditLog.resource_type == "speaker")).one()
+        assert speaker.details["kind"] == "rename" and speaker.details["assignees_changed"] == 1
         filled = db.scalars(
             select(AuditLog).where(
                 AuditLog.resource_type == "action_point",
                 AuditLog.action == "edit",
             )
         ).all()
-        assert any((a.details or {}).get("confirmed_speaker") == "Speaker 2" for a in filled)
+        assert any((a.details or {}).get("follows_speaker") == "Speaker 2" for a in filled)
 
 
 def test_no_notification_when_every_assignee_is_confirmed(

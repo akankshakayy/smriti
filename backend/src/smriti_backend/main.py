@@ -31,6 +31,8 @@ from smriti_backend.qa.router import router as questions_router
 from smriti_backend.recordings.chunks import router as chunks_router
 from smriti_backend.recordings.router import router as recordings_router
 from smriti_backend.search.router import router as search_router
+from smriti_backend.speaker_id.router import router as speaker_id_router
+from smriti_backend.speaker_id.voice_api import router as voice_router
 from smriti_backend.summaries.router import router as summaries_router
 from smriti_backend.telemetry.router import router as telemetry_router
 from smriti_backend.telemetry.writer import get_telemetry
@@ -63,6 +65,8 @@ def create_app() -> FastAPI:
     app.include_router(deletion_router)
     app.include_router(retranscribe_router)
     app.include_router(speakers_router)
+    app.include_router(speaker_id_router)
+    app.include_router(voice_router)
     app.include_router(sources_router)
     app.include_router(corrections_router)
     app.include_router(search_router)

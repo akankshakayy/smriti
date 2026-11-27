@@ -61,7 +61,10 @@ export interface Segment {
   /** The raw ASR segment this one was split from; null on raw segments. */
   source_segment_id: string | null;
   source: TrackSource | null;
+  /** The speaker as corrected in the speaker editor (10.14), else as diarized. */
   speaker_label: string | null;
+  /** People moved this line to another speaker (the diarized label is kept). */
+  speaker_moved?: boolean;
   language: string | null;
   start_ms: number;
   end_ms: number;
@@ -463,4 +466,67 @@ export interface MyPreferences {
   delivery_available: NotificationChannel[];
   digest_available: boolean;
   default_summary_language: string;
+}
+
+// --- Speaker identification (plans 10.11-10.15) -----------------------------------------
+
+export interface Attendee {
+  id: string;
+  user_id: string | null;
+  display_name: string;
+  /** Has a voiceprint, so can be suggested (the voiceprint itself is never shown). */
+  enrolled: boolean;
+}
+
+export interface AttendeeInput {
+  user_id?: string;
+  display_name?: string;
+}
+
+export interface SpeakerSuggestion {
+  id: string;
+  user_id: string;
+  name: string;
+  score: number;
+  threshold: number;
+}
+
+export interface EditorSpeaker {
+  label: string;
+  source: TrackSource | null;
+  lines: number;
+  seconds: number;
+  state: "confirmed" | "unknown" | "unconfirmed" | "me";
+  name: string | null;
+  user_id: string | null;
+  suggestion: SpeakerSuggestion | null;
+  merge_with: string[];
+}
+
+export interface SpeakerEditorView {
+  conversation_id: string;
+  meeting_type: MeetingType;
+  speakers: EditorSpeaker[];
+  attendees: Attendee[];
+  has_transcript: boolean;
+}
+
+export interface VoiceConsent {
+  version: string;
+  text: string;
+  reading: { hi: string; en: string };
+  enabled: boolean;
+  min_seconds: number;
+}
+
+export interface VoiceStatus {
+  enabled: boolean;
+  enrolled: boolean;
+  consent_version: string | null;
+  consent_at: string | null;
+  enrolled_at: string | null;
+  updated_at: string | null;
+  learned_meetings: number;
+  enrolled_seconds: number | null;
+  last_enrollment: { status: "pending" | "done" | "failed"; error: string | null; created_at: string; finished_at: string | null } | null;
 }
