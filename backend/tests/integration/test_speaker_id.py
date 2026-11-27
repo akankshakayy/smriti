@@ -1,0 +1,722 @@
+"""Speaker identification (plans 10.11-10.15): attendees, opt-in encrypted
+voiceprints, matching only enrolled attendees, the speaker editor on a corrected
+version, action points following speaker changes, learning only for enrolled people,
+invitations, and the suggestion eval. Synthetic audio and meetings only."""
+
+import base64
+import io
+import uuid
+import wave
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from smriti_backend.access.models import AccessLevel, ConversationAccess
+from smriti_backend.actions.models import ActionPoint, ActionPointAssignee
+from smriti_backend.audit.models import AuditLog
+from smriti_backend.auth.models import Role
+from smriti_backend.conversations.models import (
+    Conversation,
+    MeetingType,
+    SpeakerName,
+    TrackSource,
+    Transcript,
+    TranscriptKind,
+    TranscriptSegment,
+)
+from smriti_backend.jobs import Job
+from smriti_backend.notifications.models import Notification
+from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.settings import get_settings
+from smriti_backend.speaker_id import crypto, voice_api
+from smriti_backend.speaker_id.evaluation import suggestion_quality
+from smriti_backend.speaker_id.models import (
+    EnrollInvite,
+    EnrollmentStatus,
+    MeetingAttendee,
+    SegmentSpeakerOverride,
+    SpeakerEdit,
+    SpeakerSuggestion,
+    SuggestionOutcome,
+    SuggestionStatus,
+    VoiceEnrollment,
+    VoiceProfile,
+    VoiceProfileUpdate,
+)
+from smriti_backend.storage import LocalFileStorage
+from smriti_backend.telemetry import TelemetryWriter, get_telemetry
+from smriti_backend.telemetry.models import TelemetryEvent
+from smriti_worker import speakers as worker_speakers
+
+from .conftest import Actor, MakeActor
+from .test_search import meeting
+
+pytestmark = pytest.mark.integration
+
+RATE = 16_000
+KEY = base64.b64encode(bytes(range(32))).decode()
+# The synthetic voices: a speaker is a sine tone; the fake model maps tone -> vector.
+VOICES = {200: [1.0, 0.0, 0.0], 400: [0.0, 1.0, 0.0], 700: [0.0, 0.0, 1.0]}
+
+
+class ToneExtractor:
+    """A stand-in for the WeSpeaker model: the dominant tone decides the voice."""
+
+    model_name = "fake:tones"
+
+    def embed(self, pcm: np.ndarray) -> list[float] | None:
+        if not len(pcm):
+            return None
+        spectrum = np.abs(np.fft.rfft(pcm.astype("float32")))
+        freq = float(np.argmax(spectrum)) * RATE / len(pcm)
+        tone = min(VOICES, key=lambda f: abs(f - freq))
+        return VOICES[tone]
+
+
+def wav(tones: list[tuple[int, float]]) -> bytes:
+    """Consecutive (frequency, seconds) tones as a 16 kHz mono WAV."""
+    parts = []
+    for freq, seconds in tones:
+        t = np.arange(int(seconds * RATE)) / RATE
+        parts.append((8000 * np.sin(2 * np.pi * freq * t)).astype(np.int16))
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(np.concatenate(parts).tobytes())
+    return out.getvalue()
+
+
+@pytest.fixture(autouse=True)
+def voiceprint_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VOICEPRINT_KEY", KEY)
+    monkeypatch.setenv("SPEAKER_MATCH_THRESHOLD", "0.5")
+    monkeypatch.setenv("VOICE_ENROLL_MIN_SECONDS", "5")
+    monkeypatch.setenv("ENROLL_INVITE_AFTER_MEETINGS", "3")
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def storage(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> LocalFileStorage:
+    store = LocalFileStorage(tmp_path / "storage")
+    monkeypatch.setattr(voice_api, "get_storage", lambda: store)
+    return store
+
+
+@pytest.fixture
+def writer(client: TestClient, sessions: sessionmaker[Session]) -> TelemetryWriter:
+    writer = TelemetryWriter(sessions, flush_seconds=3600)
+    client.app.dependency_overrides[get_telemetry] = lambda: writer  # type: ignore[attr-defined]
+    return writer
+
+
+LINES = [
+    ("Speaker 1", "Asha will send the deck"),
+    ("Speaker 2", "I will check the numbers"),
+    ("Speaker 1", "Let us meet on Friday"),
+    ("Speaker 3", "Sounds good"),
+]
+# Speaker 1 sounds like Asha (200 Hz), Speaker 2 like Ravi (400 Hz), Speaker 3 like 700 Hz.
+TONES = [(200, 10.0), (400, 10.0), (200, 10.0), (700, 10.0)]
+
+
+def enroll_directly(sessions: sessionmaker[Session], actor: Actor, vector: list[float]) -> None:
+    with sessions.begin() as db:
+        db.add(
+            VoiceProfile(
+                user_id=actor.id,
+                embedding_encrypted=crypto.encrypt_vector(vector, actor.id, get_settings()),
+                model="fake:tones",
+                dimension=len(vector),
+                samples=1,
+                enrolled_seconds=30.0,
+                consent_version="test",
+                consent_at=datetime.now(UTC),
+            )
+        )
+
+
+@pytest.fixture
+def world(
+    client: TestClient,
+    make_actor: MakeActor,
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    writer: TelemetryWriter,
+) -> dict[str, Any]:
+    owner, editor, viewer = make_actor("owner"), make_actor("editor"), make_actor("viewer")
+    asha, ravi, guest = make_actor("asha"), make_actor("ravi"), make_actor("outsider")
+    cid = meeting(sessions, owner, "Planning", 20, LINES)
+    key = f"conversations/{cid}/audio/mic.wav"
+    storage.save(key, wav(TONES))
+    with sessions.begin() as db:
+        db.add(
+            AudioTrack(
+                conversation_id=cid,
+                source=TrackSource.MIC,
+                storage_key=key,
+                content_type="audio/wav",
+                size_bytes=1,
+                sha256="0" * 64,
+            )
+        )
+        db.add(ConversationAccess(conversation_id=cid, user_id=editor.id, level=AccessLevel.EDITOR))
+        db.add(ConversationAccess(conversation_id=cid, user_id=viewer.id, level=AccessLevel.VIEWER))
+        for person in (owner, asha):  # Ravi is NOT listed as an attendee
+            db.add(
+                MeetingAttendee(
+                    conversation_id=cid, user_id=person.id, display_name=person.username
+                )
+            )
+        db.add(MeetingAttendee(conversation_id=cid, user_id=None, display_name="Visitor"))
+        segs = list(
+            db.scalars(
+                select(TranscriptSegment)
+                .where(TranscriptSegment.conversation_id == cid)
+                .order_by(TranscriptSegment.start_ms)
+            )
+        )
+        point = ActionPoint(
+            title="Send the deck",
+            origin_conversation_id=cid,
+            evidence_segment_ids=[str(segs[0].id)],
+        )
+        db.add(point)
+        db.flush()
+        db.add(
+            ActionPointAssignee(
+                action_point_id=point.id,
+                display_name="unconfirmed (Speaker 1)",
+                speaker_label="Speaker 1",
+                confirmed=False,
+                evidence_segment_ids=[str(segs[0].id)],
+            )
+        )
+        point_id, seg_ids = point.id, [s.id for s in segs]
+    enroll_directly(sessions, asha, VOICES[200])
+    enroll_directly(sessions, ravi, VOICES[400])  # enrolled, but not at this meeting
+    return {
+        "owner": owner,
+        "editor": editor,
+        "viewer": viewer,
+        "asha": asha,
+        "ravi": ravi,
+        "outsider": guest,
+        "cid": cid,
+        "point": point_id,
+        "segs": seg_ids,
+    }
+
+
+def identify(sessions: sessionmaker[Session], storage: LocalFileStorage, cid: uuid.UUID) -> int:
+    return worker_speakers.identify_speakers(
+        cid, sessions, storage, get_settings(), ToneExtractor()
+    )  # type: ignore[arg-type]
+
+
+def editor(client: TestClient, actor: Actor, cid: uuid.UUID) -> dict[str, Any]:
+    response = client.get(f"/conversations/{cid}/speaker-editor", headers=actor.headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def speaker(view: dict[str, Any], label: str) -> dict[str, Any]:
+    return next(s for s in view["speakers"] if s["label"] == label)
+
+
+# --- crypto ----------------------------------------------------------------------------
+
+
+def test_voiceprints_are_encrypted_and_bound_to_their_owner() -> None:
+    s = get_settings()
+    alice, bob = uuid.uuid4(), uuid.uuid4()
+    blob = crypto.encrypt_vector([0.25, -0.5, 1.0], alice, s)
+    assert b"\x00\x00\x80>" not in blob  # the float 0.25 is not readable in the blob
+    assert crypto.decrypt_vector(blob, alice, s) == [0.25, -0.5, 1.0]
+    with pytest.raises(Exception):  # noqa: B017 - InvalidTag: moved to another person
+        crypto.decrypt_vector(blob, bob, s)
+    assert crypto.encrypt_vector([1.0], alice, s) != crypto.encrypt_vector([1.0], alice, s)
+    with pytest.raises(crypto.VoiceprintsDisabled):
+        crypto.encrypt(b"x", alice, s.model_copy(update={"voiceprint_key": None}))
+
+
+# --- attendees (10.11) -------------------------------------------------------------------
+
+
+def test_attendees_are_typed_at_creation_and_editable_by_editors(
+    client: TestClient, world: dict[str, Any], sessions: sessionmaker[Session]
+) -> None:
+    owner, asha = world["owner"], world["asha"]
+    created = client.post(
+        "/conversations",
+        json={
+            "title": "Standup",
+            "meeting_type": "in_room",
+            "attendees": [{"user_id": str(asha.id)}, {"display_name": "Guest from bank"}],
+        },
+        headers=owner.headers,
+    ).json()
+    listed = client.get(f"/conversations/{created['id']}/attendees", headers=owner.headers).json()
+    assert sorted((a["display_name"], a["enrolled"]) for a in listed) == [
+        ("Guest from bank", False),
+        ("asha", True),
+        ("owner", False),  # the owner is always an attendee
+    ]
+    cid = world["cid"]
+    url = f"/conversations/{cid}/attendees"
+    assert client.post(
+        url, json=[{"user_id": str(world["ravi"].id)}], headers=world["viewer"].headers
+    ).status_code in (403, 404)
+    added = client.post(
+        url, json=[{"user_id": str(world["ravi"].id)}], headers=world["editor"].headers
+    )
+    assert added.status_code == 201 and len(added.json()) == 4
+    ravi_row = next(a for a in added.json() if a["display_name"] == "ravi")
+    removed = client.delete(f"{url}/{ravi_row['id']}", headers=world["editor"].headers)
+    assert removed.status_code == 200 and len(removed.json()) == 3
+    with sessions() as db:
+        assert db.scalars(
+            select(AuditLog).where(AuditLog.resource_type == "meeting_attendees")
+        ).all()
+        # A diarized meeting is matched again when its attendees change.
+        assert db.scalars(select(Job).where(Job.stage == "identify_speakers")).all()
+
+
+# --- voice enrollment (10.12) --------------------------------------------------------------
+
+
+def test_enrollment_needs_consent_stores_only_encrypted_audio_and_can_be_deleted(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    asha = world["outsider"]
+    consent = client.get("/me/voice/consent", headers=asha.headers).json()
+    assert (
+        consent["enabled"]
+        and "[decide" in consent["text"]
+        and set(consent["reading"]) == {"hi", "en"}
+    )
+    audio = wav([(700, 8.0)])
+    url = "/me/voice/enrollment"
+    files = {"file": ("voice.wav", audio, "audio/wav")}
+    no = client.post(
+        url,
+        files=files,
+        data={"consent_version": consent["version"], "agree": "false"},
+        headers=asha.headers,
+    )
+    old = client.post(
+        url, files=files, data={"consent_version": "old", "agree": "true"}, headers=asha.headers
+    )
+    assert no.status_code == 422 and old.status_code == 422
+    ok = client.post(
+        url,
+        files=files,
+        data={"consent_version": consent["version"], "agree": "true"},
+        headers=asha.headers,
+    )
+    assert ok.status_code == 202, ok.text
+    with sessions() as db:
+        row = db.scalars(select(VoiceEnrollment).where(VoiceEnrollment.user_id == asha.id)).one()
+        stored = storage.open(row.storage_key).read()  # type: ignore[arg-type]
+        assert stored != audio and audio[44:200] not in stored  # encrypted at rest
+        assert db.scalars(select(Job).where(Job.stage == "enroll_voice")).one()
+        enrollment_id, key = row.id, row.storage_key
+    status = worker_speakers.enroll_voice(
+        enrollment_id, sessions, storage, get_settings(), ToneExtractor()
+    )  # type: ignore[arg-type]
+    assert status == EnrollmentStatus.DONE
+    assert not storage.exists(key)  # the recording is deleted once processed
+    mine = client.get("/me/voice", headers=asha.headers).json()
+    assert mine["enrolled"] and mine["last_enrollment"]["status"] == "done"
+    assert "embedding" not in str(mine).lower()  # never the voiceprint
+    with sessions() as db:
+        profile = db.get(VoiceProfile, asha.id)
+        assert profile is not None
+        assert (
+            crypto.decrypt_vector(profile.embedding_encrypted, asha.id, get_settings())
+            == VOICES[700]
+        )
+    deleted = client.delete("/me/voice", headers=asha.headers).json()
+    assert deleted["enrolled"] is False
+    with sessions() as db:
+        assert db.get(VoiceProfile, asha.id) is None
+        actions = [
+            a.action.value
+            for a in db.scalars(
+                select(AuditLog)
+                .where(AuditLog.resource_type == "voice_profile")
+                .order_by(AuditLog.id)
+            )
+        ]
+        assert "delete" in actions and "create" in actions
+
+
+def test_a_too_short_recording_fails_with_a_reason_and_is_deleted(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    person = world["outsider"]
+    version = client.get("/me/voice/consent", headers=person.headers).json()["version"]
+    client.post(
+        "/me/voice/enrollment",
+        files={"file": ("v.wav", wav([(200, 2.0)]), "audio/wav")},
+        data={"consent_version": version, "agree": "true"},
+        headers=person.headers,
+    )
+    with sessions() as db:
+        row = db.scalars(select(VoiceEnrollment).where(VoiceEnrollment.user_id == person.id)).one()
+        key, eid = row.storage_key, row.id
+    assert (
+        worker_speakers.enroll_voice(eid, sessions, storage, get_settings(), ToneExtractor())
+        == EnrollmentStatus.FAILED
+    )  # type: ignore[arg-type]
+    assert not storage.exists(key)
+    last = client.get("/me/voice", headers=person.headers).json()["last_enrollment"]
+    assert last["status"] == "failed" and "at least" in last["error"]
+
+
+def test_enrollment_is_off_without_a_key(
+    client: TestClient, world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VOICEPRINT_KEY", "")
+    get_settings.cache_clear()
+    person = world["outsider"]
+    assert client.get("/me/voice", headers=person.headers).json()["enabled"] is False
+    response = client.post(
+        "/me/voice/enrollment",
+        files={"file": ("v.wav", b"x", "audio/wav")},
+        data={"consent_version": "x", "agree": "true"},
+        headers=person.headers,
+    )
+    assert response.status_code == 503
+
+
+# --- matching (10.13) ----------------------------------------------------------------------
+
+
+def test_only_enrolled_attendees_are_suggested_and_only_above_the_threshold(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    assert identify(sessions, storage, world["cid"]) == 1
+    view = editor(client, world["owner"], world["cid"])
+    one = speaker(view, "Speaker 1")
+    assert one["state"] == "unconfirmed" and one["suggestion"]["name"] == "asha"
+    assert one["suggestion"]["score"] == pytest.approx(1.0)
+    # Speaker 2 sounds exactly like Ravi, but Ravi is not an attendee: unknown.
+    assert speaker(view, "Speaker 2")["suggestion"] is None
+    assert speaker(view, "Speaker 3")["suggestion"] is None
+    assert "embedding" not in str(view).lower()
+    with sessions() as db:
+        assert db.scalars(select(ActionPointAssignee)).one().confirmed is False  # never assigns
+
+
+def test_two_speakers_matching_one_person_get_a_merge_hint(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    # Speaker 3's audio is Asha's voice too: diarization split her in two.
+    storage.save(
+        f"conversations/{world['cid']}/audio/mic.wav",
+        wav([(200, 10.0), (400, 10.0), (200, 10.0), (200, 10.0)]),
+        overwrite=True,
+    )
+    identify(sessions, storage, world["cid"])
+    view = editor(client, world["owner"], world["cid"])
+    assert speaker(view, "Speaker 1")["merge_with"] == ["Speaker 3"]
+    assert speaker(view, "Speaker 3")["merge_with"] == ["Speaker 1"]
+
+
+# --- the speaker editor (10.14) ----------------------------------------------------------------
+
+
+def test_accepting_a_suggestion_names_the_speaker_assigns_and_learns(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    writer: TelemetryWriter,
+) -> None:
+    cid, asha = world["cid"], world["asha"]
+    identify(sessions, storage, cid)
+    url = f"/conversations/{cid}/speakers/Speaker 1/suggestion"
+    assert client.post(
+        url, json={"decision": "accept"}, headers=world["viewer"].headers
+    ).status_code in (403, 404)
+    view = client.post(url, json={"decision": "accept"}, headers=world["editor"].headers)
+    assert view.status_code == 200, view.text
+    assert speaker(view.json(), "Speaker 1")["state"] == "confirmed"
+    with sessions() as db:
+        named = db.get(SpeakerName, (cid, "Speaker 1"))
+        assert named is not None and named.user_id == asha.id
+        suggestion = db.scalars(select(SpeakerSuggestion)).one()
+        assert (suggestion.status, suggestion.outcome) == (
+            SuggestionStatus.ACCEPTED,
+            SuggestionOutcome.CORRECT,
+        )
+        # A corrected version records the edit; the diarized lines are untouched.
+        versions = {
+            t.kind for t in db.scalars(select(Transcript).where(Transcript.conversation_id == cid))
+        }
+        assert TranscriptKind.CORRECTED in versions
+        assert db.scalars(select(SpeakerEdit)).one().kind.value == "accept"
+        # The action point resting on Speaker 1 is now Asha's, and she is told.
+        a = db.scalars(select(ActionPointAssignee)).one()
+        assert (a.confirmed, a.user_id, a.display_name) == (True, asha.id, "asha")
+        assert db.scalars(
+            select(Notification).where(
+                Notification.user_id == asha.id, Notification.kind == "assignment_changed"
+            )
+        ).one()
+        learn = db.scalars(select(Job).where(Job.stage == "learn_voice")).one()
+        assert learn.payload["user_id"] == str(asha.id)
+    # Learning: Asha is enrolled, so this meeting refines her voiceprint (once).
+    assert worker_speakers.learn_voice(
+        cid, "Speaker 1", asha.id, sessions, storage, get_settings(), ToneExtractor()
+    )  # type: ignore[arg-type]
+    assert not worker_speakers.learn_voice(
+        cid, "Speaker 1", asha.id, sessions, storage, get_settings(), ToneExtractor()
+    )  # type: ignore[arg-type]
+    with sessions() as db:
+        profile = db.get(VoiceProfile, asha.id)
+        assert profile is not None and profile.samples == 2
+        assert db.scalars(select(VoiceProfileUpdate)).one().conversation_id == cid
+    writer.flush()
+    with sessions() as db:
+        kinds = [e.event_type.value for e in db.scalars(select(TelemetryEvent))]
+        assert "speaker_suggestion_decided" in kinds and "speaker_edited" in kinds
+
+
+def test_rejecting_counts_as_wrong_and_assigns_nobody(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    cid = world["cid"]
+    identify(sessions, storage, cid)
+    client.post(
+        f"/conversations/{cid}/speakers/Speaker 1/suggestion",
+        json={"decision": "reject"},
+        headers=world["owner"].headers,
+    )
+    with sessions() as db:
+        s = db.scalars(select(SpeakerSuggestion)).one()
+        assert (s.status, s.outcome) == (SuggestionStatus.REJECTED, SuggestionOutcome.WRONG)
+        assert db.get(SpeakerName, (cid, "Speaker 1")) is None
+        assert db.scalars(select(ActionPointAssignee)).one().confirmed is False
+    # A new matching run does not suggest the rejected person again.
+    assert identify(sessions, storage, cid) == 0
+
+
+def test_never_a_voiceprint_for_someone_who_did_not_enroll_but_an_invite(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    make_actor: MakeActor,
+) -> None:
+    owner, nina = world["owner"], make_actor("nina")
+    meetings = [world["cid"]] + [
+        meeting(sessions, owner, f"Sync {i}", 21 + i, LINES) for i in range(2)
+    ]
+    for cid in meetings:
+        r = client.post(
+            f"/conversations/{cid}/speakers/Speaker 2/name",
+            json={"user_id": str(nina.id)},
+            headers=owner.headers,
+        )
+        assert r.status_code == 200, r.text
+    with sessions() as db:
+        assert db.get(VoiceProfile, nina.id) is None
+        assert not db.scalars(select(Job).where(Job.stage == "learn_voice")).all()
+        assert db.get(EnrollInvite, nina.id) is not None
+        invites = db.scalars(
+            select(Notification).where(
+                Notification.user_id == nina.id, Notification.kind == "invite_to_enroll"
+            )
+        ).all()
+        assert len(invites) == 1  # once
+    assert not worker_speakers.learn_voice(
+        world["cid"], "Speaker 2", nina.id, sessions, None, get_settings(), ToneExtractor()
+    )  # type: ignore[arg-type]
+
+
+def test_merge_and_move_correct_lines_without_touching_the_diarized_rows(
+    client: TestClient, world: dict[str, Any], sessions: sessionmaker[Session]
+) -> None:
+    cid, owner, segs = world["cid"], world["owner"], world["segs"]
+    merged = client.post(
+        f"/conversations/{cid}/speakers/Speaker 3/merge",
+        json={"into": "Speaker 2"},
+        headers=owner.headers,
+    )
+    assert merged.status_code == 200, merged.text
+    assert [s["label"] for s in merged.json()["speakers"]] == ["Speaker 1", "Speaker 2"]
+    lines = client.get(f"/conversations/{cid}/segments", headers=owner.headers).json()
+    assert [(x["speaker_label"], x["speaker_moved"]) for x in lines] == [
+        ("Speaker 1", False),
+        ("Speaker 2", False),
+        ("Speaker 1", False),
+        ("Speaker 2", True),
+    ]
+    moved = client.post(
+        f"/conversations/{cid}/segments/{segs[2]}/speaker", json={"to": None}, headers=owner.headers
+    )
+    assert moved.status_code == 200 and "Speaker 4" in [
+        s["label"] for s in moved.json()["speakers"]
+    ]
+    # The action point's line moved? No: it rests on line 0, still Speaker 1.
+    with sessions() as db:
+        rows = db.scalars(
+            select(TranscriptSegment)
+            .where(TranscriptSegment.conversation_id == cid)
+            .order_by(TranscriptSegment.start_ms)
+        ).all()
+        assert [r.speaker_label for r in rows] == [
+            "Speaker 1",
+            "Speaker 2",
+            "Speaker 1",
+            "Speaker 3",
+        ]
+        assert len(db.scalars(select(SegmentSpeakerOverride)).all()) == 2
+        assert {e.kind.value for e in db.scalars(select(SpeakerEdit))} == {"merge", "move"}
+    # Sources (the "why" panel) show the corrected speaker too.
+    source = client.get(
+        "/sources", params={"segment_ids": [str(segs[3])]}, headers=owner.headers
+    ).json()
+    assert source[0]["speaker"] == "Speaker 2"
+    bad = client.post(
+        f"/conversations/{cid}/speakers/Speaker 1/merge",
+        json={"into": "Speaker 1"},
+        headers=owner.headers,
+    )
+    assert bad.status_code == 409
+
+
+def test_moving_a_cited_line_and_unknown_take_back_an_assignment_with_notice(
+    client: TestClient, world: dict[str, Any], sessions: sessionmaker[Session]
+) -> None:
+    cid, owner, asha, segs = world["cid"], world["owner"], world["asha"], world["segs"]
+    client.post(
+        f"/conversations/{cid}/speakers/Speaker 1/name",
+        json={"user_id": str(asha.id)},
+        headers=owner.headers,
+    )
+    client.post(
+        f"/conversations/{cid}/speakers/Speaker 2/name",
+        json={"display_name": "ravi"},
+        headers=owner.headers,
+    )
+    # The cited line was really said by Speaker 2 (Ravi): the action point follows it.
+    client.post(
+        f"/conversations/{cid}/segments/{segs[0]}/speaker",
+        json={"to": "Speaker 2"},
+        headers=owner.headers,
+    )
+    with sessions() as db:
+        a = db.scalars(select(ActionPointAssignee)).one()
+        assert (a.speaker_label, a.display_name, a.user_id) == (
+            "Speaker 2",
+            "ravi",
+            world["ravi"].id,
+        )
+        told = {
+            n.user_id
+            for n in db.scalars(
+                select(Notification).where(Notification.kind == "assignment_changed")
+            )
+        }
+        assert {asha.id, world["ravi"].id} <= told
+    client.post(f"/conversations/{cid}/speakers/Speaker 2/unknown", headers=owner.headers)
+    view = editor(client, owner, cid)
+    assert speaker(view, "Speaker 2")["state"] == "unknown"
+    with sessions() as db:
+        a = db.scalars(select(ActionPointAssignee)).one()
+        assert (a.confirmed, a.user_id, a.display_name) == (False, None, "unconfirmed (Speaker 2)")
+
+
+def test_the_mic_of_an_online_meeting_is_the_recording_user(
+    client: TestClient, world: dict[str, Any], sessions: sessionmaker[Session]
+) -> None:
+    cid, owner = world["cid"], world["owner"]
+    with sessions.begin() as db:
+        conversation = db.get(Conversation, cid)
+        assert conversation is not None
+        conversation.meeting_type = MeetingType.ONLINE
+        for s in db.scalars(
+            select(TranscriptSegment).where(
+                TranscriptSegment.conversation_id == cid,
+                TranscriptSegment.speaker_label == "Speaker 1",
+            )
+        ):
+            s.speaker_label = "Me"
+    r = client.post(
+        f"/conversations/{cid}/speakers/Me/name",
+        json={"display_name": "someone"},
+        headers=owner.headers,
+    )
+    assert r.status_code == 409
+    assert speaker(editor(client, owner, cid), "Me")["state"] == "me"
+
+
+# --- the eval (10.15) ------------------------------------------------------------------------
+
+
+def test_suggestion_quality_comes_from_confirmations(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    cid, owner = world["cid"], world["owner"]
+    storage.save(
+        f"conversations/{cid}/audio/mic.wav",
+        wav([(200, 10.0), (400, 10.0), (200, 10.0), (200, 10.0)]),
+        overwrite=True,
+    )
+    assert identify(sessions, storage, cid) == 2  # Speaker 1 and 3 both sound like Asha
+    client.post(
+        f"/conversations/{cid}/speakers/Speaker 1/suggestion",
+        json={"decision": "accept"},
+        headers=owner.headers,
+    )
+    client.post(
+        f"/conversations/{cid}/speakers/Speaker 3/suggestion",
+        json={"decision": "reject"},
+        headers=owner.headers,
+    )
+    from zoneinfo import ZoneInfo
+
+    now = datetime.now(UTC)
+    with sessions() as db:
+        q = suggestion_quality(
+            db, now - timedelta(days=1), now + timedelta(days=1), ZoneInfo("Asia/Kolkata")
+        )
+    assert (q["suggested"], q["judged"], q["correct"], q["wrong"]) == (2, 2, 1, 1)
+    assert (q["accuracy"], q["false_suggestion_rate"]) == (0.5, 0.5)
+
+
+def test_the_dashboard_shows_suggestion_quality(
+    client: TestClient, world: dict[str, Any], make_actor: MakeActor
+) -> None:
+    admin = make_actor("root", Role.ADMIN)
+    body = client.get("/admin/performance", headers=admin.headers).json()
+    assert {"accuracy", "false_suggestion_rate", "missed", "days"} <= set(
+        body["speaker_suggestions"]
+    )

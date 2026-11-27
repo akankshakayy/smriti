@@ -33,6 +33,7 @@ from smriti_backend.search.chunks import SegmentRow, build_chunks
 from smriti_backend.search.models import SearchChunk
 from smriti_backend.search.reindex import INDEX_STAGE
 from smriti_backend.settings import Settings
+from smriti_backend.speaker_id.labels import effective_labels
 
 logger = logging.getLogger(__name__)
 
@@ -70,11 +71,12 @@ def index_conversation(
         ).all()
         # The redacted view: PII is never indexed, embedded or shown in results (6.2).
         texts = redacted_texts(session, segments)
+        labels = effective_labels(session, segments)  # speakers as corrected (10.14)
         rows = [
             SegmentRow(
                 str(s.id),
                 s.source.value if s.source else None,
-                s.speaker_label,
+                labels[s.id],
                 s.start_ms,
                 s.end_ms,
                 texts[s.id],

@@ -30,6 +30,11 @@ import type {
   MyCounts,
   MyHome,
   MyPreferences,
+  Attendee,
+  AttendeeInput,
+  SpeakerEditorView,
+  VoiceConsent,
+  VoiceStatus,
 } from "./types";
 
 export async function login(username: string, password: string): Promise<void> {
@@ -45,8 +50,8 @@ export const listConversations = () => request<Conversation[]>("/conversations")
 
 export const getConversation = (id: string) => request<Conversation>(`/conversations/${id}`);
 
-export const createConversation = (title: string, meeting_type: MeetingType) =>
-  request<Conversation>("/conversations", { method: "POST", json: { title, meeting_type } });
+export const createConversation = (title: string, meeting_type: MeetingType, attendees: AttendeeInput[] = []) =>
+  request<Conversation>("/conversations", { method: "POST", json: { title, meeting_type, attendees } });
 
 export const listSegments = (id: string) => request<Segment[]>(`/conversations/${id}/segments`);
 
@@ -318,3 +323,49 @@ export const getMyPreferences = () => request<MyPreferences>("/me/preferences");
 export const saveMyPreferences = (
   prefs: Partial<Pick<MyPreferences, "summary_language" | "notification_channel" | "digest_time" | "home_page" | "action_board_view">>,
 ) => request<MyPreferences>("/me/preferences", { method: "PUT", json: prefs });
+
+// --- Speaker identification (plans 10.11-10.15) -----------------------------------------
+
+export const listAttendees = (id: string) => request<Attendee[]>(`/conversations/${id}/attendees`);
+
+export const addAttendees = (id: string, people: AttendeeInput[]) =>
+  request<Attendee[]>(`/conversations/${id}/attendees`, { method: "POST", json: people });
+
+export const removeAttendee = (id: string, attendeeId: string) =>
+  request<Attendee[]>(`/conversations/${id}/attendees/${attendeeId}`, { method: "DELETE" });
+
+export const getSpeakerEditor = (id: string) => request<SpeakerEditorView>(`/conversations/${id}/speaker-editor`);
+
+const speakerUrl = (id: string, label: string, action: string) =>
+  `/conversations/${id}/speakers/${encodeURIComponent(label)}/${action}`;
+
+export const renameSpeaker = (id: string, label: string, who: { user_id?: string; display_name?: string }) =>
+  request<SpeakerEditorView>(speakerUrl(id, label, "name"), { method: "POST", json: who });
+
+export const decideSpeakerSuggestion = (id: string, label: string, decision: "accept" | "reject") =>
+  request<SpeakerEditorView>(speakerUrl(id, label, "suggestion"), { method: "POST", json: { decision } });
+
+export const mergeSpeaker = (id: string, label: string, into: string) =>
+  request<SpeakerEditorView>(speakerUrl(id, label, "merge"), { method: "POST", json: { into } });
+
+export const markSpeakerUnknown = (id: string, label: string) =>
+  request<SpeakerEditorView>(speakerUrl(id, label, "unknown"), { method: "POST" });
+
+/** `to` null: the line starts a new speaker. */
+export const moveLine = (id: string, segmentId: string, to: string | null) =>
+  request<SpeakerEditorView>(`/conversations/${id}/segments/${segmentId}/speaker`, { method: "POST", json: { to } });
+
+export const getVoiceConsent = () => request<VoiceConsent>("/me/voice/consent");
+
+export const getMyVoice = () => request<VoiceStatus>("/me/voice");
+
+export function enrollVoice(recording: Blob, consentVersion: string): Promise<VoiceStatus> {
+  const form = new FormData();
+  const type = recording.type.split(";")[0] || "audio/webm";
+  form.append("file", new File([recording], `voice.${type.split("/")[1] ?? "webm"}`, { type }));
+  form.append("consent_version", consentVersion);
+  form.append("agree", "true");
+  return request<VoiceStatus>("/me/voice/enrollment", { method: "POST", body: form });
+}
+
+export const deleteMyVoice = () => request<VoiceStatus>("/me/voice", { method: "DELETE" });

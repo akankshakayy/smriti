@@ -184,10 +184,12 @@ def test_writes_a_labelled_version_and_leaves_raw_untouched(
     assert audit.actor_user_id is None
     assert audit.details["speaker_count"] == 3
     with sessions() as session:
-        # Next: the PII screen (which then queues summarize and index).
+        # Next: the PII screen (which then queues summarize and index), and speaker
+        # suggestions from enrolled attendees (10.13), in the same transaction.
         next_jobs = session.scalars(select(Job).where(Job.stage != "diarize")).all()
-    assert [(j.stage, j.payload) for j in next_jobs] == [
-        ("screen", {"conversation_id": str(transcribed)})
+    assert sorted((j.stage, j.payload["conversation_id"]) for j in next_jobs) == [
+        ("identify_speakers", str(transcribed)),
+        ("screen", str(transcribed)),
     ]
 
     output = json.loads(storage.open(version.raw_output_key).read())

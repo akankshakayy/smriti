@@ -18,12 +18,19 @@ interface Props {
   /** The line's unredacted text, to correct. */
   loadEditable?: (segment: Segment) => Promise<string>;
   onCorrect?: (segment: Segment, text: string) => Promise<void>;
+  /** Names people confirmed for speaker labels (speaker editor, 10.14). */
+  speakerNames?: Record<string, string | undefined>;
+  /** Editors may move a line to another speaker of its track (10.14). */
+  speakerChoices?: { label: string; source: TrackSource | null }[];
+  onMoveSpeaker?: (segment: Segment, to: string | null) => Promise<void>;
 }
 
 /** Mic lines on the left, system-audio lines on the right. A track is not a person;
- *  speakers come only from diarization, as anonymous labels ("Speaker 1"), never names. */
+ *  speakers come from diarization as anonymous labels ("Speaker 1"); a name is shown
+ *  only where a person confirmed it in the speaker editor, never guessed. */
 export function Transcript({
   segments, activeId, focusId, onPlay, lowConfidenceThreshold, canEdit = false, loadEditable, onCorrect,
+  speakerNames = {}, speakerChoices, onMoveSpeaker,
 }: Props) {
   const focusRef = useRef<HTMLDivElement>(null);
 
@@ -43,9 +50,12 @@ export function Transcript({
           </span>
         ))}
         {speakers.size > 0 ? (
-          <span className="pill pill-violet" title="Labels are anonymous: who each speaker is isn't known">
+          <span className="pill pill-violet" title="Names appear only where a person confirmed them">
             <UserRound size={13} />
-            {speakers.size === 1 ? "1 speaker" : `${speakers.size} speakers`} · unnamed
+            {speakers.size === 1 ? "1 speaker" : `${speakers.size} speakers`} ·{" "}
+            {[...speakers].filter((l) => speakerNames[l]).length === 0
+              ? "unnamed"
+              : `${[...speakers].filter((l) => speakerNames[l]).length} named`}
           </span>
         ) : (
           <span className="pill">Speakers not identified yet</span>
@@ -68,6 +78,10 @@ export function Transcript({
           canEdit={canEdit && !!onCorrect}
           load={loadEditable ? () => loadEditable(segment) : undefined}
           onCorrect={(text) => onCorrect?.(segment, text) ?? Promise.resolve()}
+          name={segment.speaker_label ? speakerNames[segment.speaker_label] : undefined}
+          choices={segment.speaker_label === "Me" ? undefined
+            : speakerChoices?.filter((c) => c.source === segment.source && c.label !== segment.speaker_label)}
+          onMove={onMoveSpeaker ? (to) => onMoveSpeaker(segment, to) : undefined}
         />
       ))}
     </div>
@@ -83,6 +97,9 @@ function SegmentBubble({
   canEdit,
   load,
   onCorrect,
+  name,
+  choices,
+  onMove,
 }: {
   segment: Segment;
   active: boolean;
@@ -92,6 +109,9 @@ function SegmentBubble({
   canEdit: boolean;
   load?: () => Promise<string>;
   onCorrect: (text: string) => Promise<void>;
+  name?: string;
+  choices?: { label: string }[];
+  onMove?: (to: string | null) => Promise<void>;
 }) {
   const [copied, setCopied] = useState(false);
   const source: TrackSource = segment.source ?? "mic";
@@ -126,7 +146,24 @@ function SegmentBubble({
       >
         <div className="seg-head">
           <span className="mono">{formatTimestamp(segment.start_ms)}</span>
-          {segment.speaker_label && <span className="seg-speaker">{segment.speaker_label}</span>}
+          {segment.speaker_label && (
+            <span className="seg-speaker">
+              {segment.speaker_label}
+              {name && <> · {name}</>}
+            </span>
+          )}
+          {segment.speaker_moved && (
+            <span className="pill" style={{ padding: "0 8px" }} title="A person moved this line to this speaker">moved</span>
+          )}
+          {choices && onMove && (
+            <select className="select select-sm seg-move" aria-label={`Move line at ${formatTimestamp(segment.start_ms)} to speaker`}
+                    value="" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}
+                    onChange={(e) => { const v = e.target.value; if (v) void onMove(v === "__new" ? null : v); }}>
+              <option value="">Move to…</option>
+              {choices.map((c) => <option key={c.label} value={c.label}>{c.label}</option>)}
+              <option value="__new">A new speaker</option>
+            </select>
+          )}
           {segment.language && <span className="pill" style={{ padding: "0 8px" }}>{segment.language}</span>}
           {segment.edited && <span className="pill pill-mint" style={{ padding: "0 8px" }} title="A person corrected this line; the original recognition is kept">corrected</span>}
           <div className="spacer" />

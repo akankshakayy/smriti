@@ -35,6 +35,7 @@ from smriti_backend.guardrails.output import OutputSchemaError, check_schema
 from smriti_backend.llm import ContextItem, LLMGateway, get_prompt
 from smriti_backend.pii.service import redacted_texts
 from smriti_backend.qa.claims import QAOutputError, parse_object
+from smriti_backend.speaker_id.labels import effective_labels
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
 
 logger = logging.getLogger(__name__)
@@ -108,6 +109,7 @@ def evaluate_summary(
             )
         }
         texts = redacted_texts(db, segments.values())
+        labels = effective_labels(db, segments.values())  # speakers as corrected (10.14)
         summary_id = summary.id
         work = [(i.id, i.kind.value, i.text, i.owner, i.due, cites.get(i.id, [])) for i in items]
     if not work:
@@ -123,7 +125,7 @@ def evaluate_summary(
                 text + (f" Owner: {owner}." if owner else "") + (f" Due: {due}." if due else "")
             )
             evidence = "\n".join(
-                f"<line>{escape(_line(segments[s], texts[s]))}</line>"
+                f"<line>{escape(_line(segments[s], texts[s], labels[s]))}</line>"
                 for s in segs
                 if s in segments
             )
@@ -185,7 +187,7 @@ def evaluate_summary(
     return rate
 
 
-def _line(segment: TranscriptSegment, text: str) -> str:
+def _line(segment: TranscriptSegment, text: str, label: str | None) -> str:
     seconds = segment.start_ms // 1000
-    who = segment.speaker_label or "unknown speaker"
+    who = label or "unknown speaker"
     return f"{seconds // 60:02d}:{seconds % 60:02d} {who}: {' '.join(text.split())}"

@@ -44,11 +44,29 @@ from smriti_backend.pii.models import PiiScreening, PiiSpan
 from smriti_backend.qa.models import Question, QuestionSource
 from smriti_backend.recordings.models import AudioTrack, TrackChunk
 from smriti_backend.search.models import SearchChunk
+from smriti_backend.speaker_id.models import (
+    EnrollInvite,
+    MeetingAttendee,
+    SegmentSpeakerOverride,
+    SpeakerEdit,
+    SpeakerSuggestion,
+    VoiceEnrollment,
+    VoiceProfile,
+    VoiceProfileUpdate,
+)
 from smriti_backend.summaries.edits import SummaryItemEdit
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
 from smriti_backend.telemetry.models import TelemetryEvent
 
 __all__ = [
+    "EnrollInvite",
+    "MeetingAttendee",
+    "SegmentSpeakerOverride",
+    "SpeakerEdit",
+    "SpeakerSuggestion",
+    "VoiceEnrollment",
+    "VoiceProfile",
+    "VoiceProfileUpdate",
     "UserPreferences",
     "EvalRun",
     "TranscriptionRun",

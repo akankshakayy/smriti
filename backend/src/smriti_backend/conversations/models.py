@@ -139,6 +139,9 @@ class SpeakerName(Base):
     )
     speaker_label: Mapped[str] = mapped_column(String(100), primary_key=True)
     display_name: Mapped[str] = mapped_column(String(200))
+    # The Smriti user this name is, when a person picked them (speaker editor, 10.14);
+    # None for a typed name (resolved by name where needed, only when unique).
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     set_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

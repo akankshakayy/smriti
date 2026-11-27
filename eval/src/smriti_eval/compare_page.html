@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Golden calls side by side</title>
+<style>
+  :root {
+    --bg: #f4f2fb; --panel: #ffffff; --sunken: #ebe8f6; --text: #1f1b2e; --muted: #5d5873;
+    --accent: #5b3fd6; --accent-soft: #e6e0ff; --warn-bg: #fff4d6; --warn-text: #6b4e00;
+    --active: #fff1b8; --border: #d9d4ec; --cloud: #8a3b00; --onprem: #1f6b3a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17142a; --panel: #221e3a; --sunken: #2b2648; --text: #ece9fb; --muted: #b0aacb;
+      --accent: #b9a8ff; --accent-soft: #3a3266; --warn-bg: #3d3214; --warn-text: #ffd97a;
+      --active: #4a4020; --border: #3b355e; --cloud: #ffb37a; --onprem: #8fe0aa;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  header { padding: 14px 18px 10px; }
+  h1 { margin: 0 0 6px; font-size: 20px; }
+  .banner { background: var(--warn-bg); color: var(--warn-text); border-radius: 10px; padding: 8px 12px; font-weight: 600; }
+  .layout { display: grid; grid-template-columns: 230px 1fr; gap: 14px; padding: 0 18px 18px; }
+  nav { background: var(--panel); border-radius: 12px; padding: 8px; max-height: calc(100vh - 120px); overflow: auto; position: sticky; top: 8px; }
+  nav button { display: block; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 7px 9px; border-radius: 8px; cursor: pointer; font: inherit; }
+  nav button:hover { background: var(--sunken); }
+  nav button.on { background: var(--accent-soft); font-weight: 700; }
+  nav small { color: var(--muted); display: block; }
+  main { min-width: 0; }
+  .bar { position: sticky; top: 0; z-index: 2; background: var(--panel); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+  .bar h2 { margin: 0 0 6px; font-size: 16px; }
+  audio { width: 100%; }
+  .toggles { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .toggles label { display: inline-flex; gap: 6px; align-items: center; background: var(--sunken); border-radius: 999px; padding: 3px 10px; cursor: pointer; font-size: 13px; }
+  .toggles .words { color: var(--muted); }
+  .tools { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  .tools button { border: 1px solid var(--border); background: var(--panel); color: var(--text); border-radius: 8px; padding: 3px 10px; cursor: pointer; font: inherit; font-size: 13px; }
+  .cols { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 8px; align-items: flex-start; }
+  .col { flex: 0 0 320px; background: var(--panel); border-radius: 12px; padding: 8px; }
+  .col h3 { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+  .col .meta { color: var(--muted); font-size: 12px; margin: 2px 0 6px; overflow-wrap: anywhere; }
+  .badge { font-size: 11px; font-weight: 700; border-radius: 6px; padding: 1px 6px; margin-left: 4px; }
+  .badge.cloud { color: var(--cloud); border: 1px solid var(--cloud); }
+  .badge.onprem { color: var(--onprem); border: 1px solid var(--onprem); }
+  .line { display: block; width: 100%; text-align: left; border: 0; background: none; color: var(--text); padding: 5px 6px; border-radius: 8px; cursor: pointer; font: inherit; }
+  .line:hover { background: var(--sunken); }
+  .line.now { background: var(--active); }
+  .line .t { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .line .s { font-weight: 700; font-size: 12px; color: var(--accent); }
+  .line .x { display: block; overflow-wrap: anywhere; }
+  .empty { color: var(--muted); padding: 30px; text-align: center; }
+  @media (max-width: 760px) {
+    .layout { grid-template-columns: 1fr; padding: 0 10px 10px; }
+    nav { position: static; max-height: 180px; }
+    .col { flex-basis: 85vw; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Golden calls side by side</h1>
+  <div class="banner" id="banner">Coverage, not accuracy: these are drafts from different systems. More words or lines do not mean a better transcript. Accuracy needs the typed references.</div>
+</header>
+<div class="layout">
+  <nav id="calls" aria-label="Calls"></nav>
+  <main>
+    <div class="bar" id="bar">
+      <h2 id="title">Choose a call</h2>
+      <audio id="player" controls preload="metadata"></audio>
+      <div class="toggles" id="toggles" aria-label="Show or hide systems"></div>
+      <div class="tools">
+        <button type="button" id="all">Show all</button>
+        <button type="button" id="none">Hide all</button>
+        <label><input type="checkbox" id="follow" checked> Follow playback</label>
+      </div>
+    </div>
+    <div class="cols" id="cols"><div class="empty">Pick a call on the left.</div></div>
+  </main>
+</div>
+<script>
+"use strict";
+const HIDDEN_KEY = "compare.hidden";
+let hidden = new Set();
+try { hidden = new Set(JSON.parse(localStorage.getItem(HIDDEN_KEY) || "[]")); } catch (e) { /* private window */ }
+let current = null;
+const player = document.getElementById("player");
+
+const NAMES = {
+  sarvam: "Sarvam",
+  groq_whisper_local_voices: "Groq Whisper + local voices",
+  sahayak_live: "Sahayak live",
+  "faster_whisper_large-v3-turbo": "faster-whisper large-v3-turbo",
+};
+function label(name) {
+  if (NAMES[name]) return NAMES[name];
+  let m = name.match(/^indic_transcribe_(core|flex)_([a-z]+)_(pieces|turns)(?:_(.+))?$/);
+  if (m) return `Indic-Transcribe ${m[1]} (${m[3]}${m[4] ? ", " + m[4].replace(/_/g, " ") : ""})`;
+  m = name.match(/^tara_([a-z]+)_(pieces|turns)(?:_(.+))?$/);
+  if (m) return `Tara (${m[2]}${m[3] ? ", " + m[3].replace(/_/g, " ") : ""})`;
+  m = name.match(/^indic_conformer_([a-z0-9]+)_(pieces|turns)(?:_(.+))?$/);
+  if (m) return `IndicConformer ${m[1]} (${m[2]}${m[3] ? ", " + m[3].replace(/_/g, " ") : ""})`;
+  return name.replace(/_/g, " ");
+}
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const time = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const save = () => { try { localStorage.setItem(HIDDEN_KEY, JSON.stringify([...hidden])); } catch (e) { /* ignore */ } };
+
+async function getJSON(url) {
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  return r.json();
+}
+
+async function loadCalls() {
+  const data = await getJSON("/api/calls");
+  const nav = document.getElementById("calls");
+  nav.textContent = "";
+  for (const c of data.calls) {
+    const b = el("button");
+    b.dataset.id = c.id;
+    b.append(el("span", null, c.title));
+    b.append(el("small", null, `${c.duration_s ? Math.round(c.duration_s) + " s · " : ""}${c.language || ""} · ${Object.keys(c.words).length} drafts`));
+    b.onclick = () => openCall(c.id, true);
+    nav.append(b);
+  }
+  const fromUrl = location.pathname.startsWith("/call/") ? decodeURIComponent(location.pathname.slice(6)) : null;
+  const first = fromUrl || (data.calls[0] && data.calls[0].id);
+  if (first) openCall(first, false);
+}
+
+async function openCall(id, push) {
+  current = await getJSON(`/api/calls/${encodeURIComponent(id)}`);
+  if (push) history.pushState(null, "", `/call/${encodeURIComponent(id)}`);
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.id === id));
+  document.getElementById("title").textContent = `${current.title} · ${current.language || ""} · reference: ${current.reference_status}`;
+  const track = current.tracks[0];
+  player.src = track ? `/audio/${encodeURIComponent(current.id)}/${track.audio.split("/").map(encodeURIComponent).join("/")}` : "";
+  renderToggles();
+  renderCols();
+}
+
+function renderToggles() {
+  const box = document.getElementById("toggles");
+  box.textContent = "";
+  for (const d of current.drafts) {
+    const l = el("label");
+    const cb = el("input"); cb.type = "checkbox"; cb.checked = !hidden.has(d.name);
+    cb.onchange = () => { if (cb.checked) hidden.delete(d.name); else hidden.add(d.name); save(); renderCols(); };
+    l.append(cb, el("span", null, label(d.name)), el("span", "words", `${d.words} words`));
+    box.append(l);
+  }
+}
+
+function renderCols() {
+  const cols = document.getElementById("cols");
+  cols.textContent = "";
+  const shown = current.drafts.filter((d) => !hidden.has(d.name));
+  if (!shown.length) { cols.append(el("div", "empty", "No system shown. Tick one above.")); return; }
+  for (const d of shown) {
+    const col = el("section", "col");
+    col.setAttribute("aria-label", label(d.name));
+    const h = el("h3", null, label(d.name));
+    h.append(el("span", `badge ${d.on_prem ? "onprem" : "cloud"}`, d.on_prem ? "on-prem" : "cloud"));
+    col.append(h);
+    col.append(el("div", "meta", `${d.words} words · ${d.lines.length} lines · speakers: ${d.speakers.join(", ") || "none"}`));
+    col.append(el("div", "meta", d.model));
+    for (const line of d.lines) {
+      const b = el("button", "line");
+      b.dataset.start = line.start_ms; b.dataset.end = line.end_ms;
+      b.append(el("span", "t", `${time(line.start_ms)}–${time(line.end_ms)} `), el("span", "s", line.speaker || "no speaker"));
+      b.append(el("span", "x", line.text));
+      b.onclick = () => { player.currentTime = line.start_ms / 1000; player.play(); };
+      col.append(b);
+    }
+    cols.append(col);
+  }
+  highlight();
+}
+
+function highlight() {
+  const ms = player.currentTime * 1000;
+  const follow = document.getElementById("follow").checked && !player.paused;
+  const view = document.getElementById("cols").getBoundingClientRect();
+  let target = null;
+  document.querySelectorAll(".col").forEach((col) => {
+    const box = col.getBoundingClientRect();
+    const visible = box.right > view.left && box.left < view.right;
+    col.querySelectorAll(".line").forEach((b) => {
+      const on = ms >= +b.dataset.start && ms < +b.dataset.end;
+      b.classList.toggle("now", on);
+      if (on && visible && !target) target = b;
+    });
+  });
+  // Follow up and down only (never sideways), on a column that is in view.
+  if (follow && target) {
+    const r = target.getBoundingClientRect();
+    const top = document.getElementById("bar").getBoundingClientRect().bottom + 8;
+    if (r.top < top || r.bottom > window.innerHeight) window.scrollBy({ top: r.top - top - 40, behavior: "smooth" });
+  }
+}
+player.addEventListener("timeupdate", highlight);
+document.getElementById("all").onclick = () => { hidden.clear(); save(); renderToggles(); renderCols(); };
+document.getElementById("none").onclick = () => { current.drafts.forEach((d) => hidden.add(d.name)); save(); renderToggles(); renderCols(); };
+window.addEventListener("popstate", () => { if (location.pathname.startsWith("/call/")) openCall(decodeURIComponent(location.pathname.slice(6)), false); });
+loadCalls().catch((e) => { document.getElementById("cols").textContent = String(e); });
+</script>
+</body>
+</html>

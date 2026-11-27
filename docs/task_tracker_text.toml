@@ -14,6 +14,7 @@
 # here covers the phase row and all its tasks). Everything else is P2.
 p0 = [
   "10",                                             # action points
+  "10.11", "10.12", "10.13", "10.14", "10.15",      # speaker identification
   "4.11",                                           # transcription fallback
   "4.12", "4.13", "4.14", "4.15", "4.16", "4.17",   # open-source speech-to-text plan, speaker identification
   "5.8",                                            # development-only cloud providers
@@ -128,7 +129,7 @@ p0 = [
 "4.7" = { name = "Choose default settings and block changes that lower accuracy" }
 "4.11" = { name = "Keep transcribing with Whisper when Sarvam is unavailable or out of credit", outcome = "Transcription keeps working when Sarvam is unavailable", notes = "reports/2026-11-24-asr-fallback.md" }
 "4.12" = { name = "Fairer accuracy scores for mixed Hindi-English speech", notes = "reports/2026-11-25-stt-eval-metrics.md" }
-"4.13" = { name = "Compare free open-source transcription models with Sarvam on Eko calls", needs = "GPU on the server", notes = "reports/2026-11-26-stt-candidates.md" }
+"4.13" = { name = "Compare free open-source transcription models with Sarvam on Eko calls", needs = "GPU on the server", notes = "reports/2026-11-26-stt-candidates.md; reports/2026-11-27-speakers-and-stt.md" }
 "4.14" = { name = "Self-hosted transcription that can replace Sarvam, switchable for comparison" }
 "4.15" = { name = "Fix names, Eko terms and English words in transcripts", notes = "reports/2026-11-25-stt-eval-metrics.md" }
 "4.16" = { name = "Identify speakers by name (meeting participants or consented voice samples)", needs = "consent for voice samples (DPDP)" }
@@ -197,6 +198,11 @@ p0 = [
 "10.8" = { name = "Alert people when a task they wait on is done or overdue", notes = "reports/2026-11-23-action-points-part2.md" }
 "10.9" = { name = "Checked examples to measure how well action points are found", notes = "reports/2026-11-23-action-points-part2.md", blocker = "Akanksha — choose meetings and write the checked action points" }
 "10.10" = { name = "Action board by meeting, person and team", notes = "reports/2026-11-23-action-points-part2.md" }
+"10.11" = { outcome = "Speakers named only with people's confirmation and consent", name = "List who attended each meeting", notes = "reports/2026-11-27-speakers-and-stt.md" }
+"10.12" = { outcome = "Speakers named only with people's confirmation and consent", name = "Let people record their voice (by choice) so Smriti can suggest their name", needs = "approve the voice consent text before people enrol", notes = "reports/2026-11-27-speakers-and-stt.md" }
+"10.13" = { outcome = "Speakers named only with people's confirmation and consent", name = "Suggest who each speaker is, only from enrolled attendees", notes = "reports/2026-11-27-speakers-and-stt.md" }
+"10.14" = { outcome = "Speakers named only with people's confirmation and consent", name = "Correct speakers in a meeting; action points follow the corrections", notes = "reports/2026-11-27-speakers-and-stt.md" }
+"10.15" = { outcome = "Speakers named only with people's confirmation and consent", name = "Measure how often speaker suggestions are right", notes = "reports/2026-11-27-speakers-and-stt.md" }
 
 # Phase 11
 "11.1" = { name = "Question-answering assistant built on the recorded AI steps", notes = "reports/2026-11-22-qa-agent.md" }

@@ -193,6 +193,27 @@ class Settings(BaseSettings):
     echo_max_delay_ms: int = Field(default=500, ge=0, le=2000)
     echo_window_ms: int = Field(default=1000, ge=250, le=5000)
 
+    # Speaker identification (plans 10.11-10.15): opt-in voiceprints from the
+    # diarization embedding model (DIARIZATION_EMBEDDING_MODEL), compared only with a
+    # meeting's enrolled attendees. Everything on premises; no voiceprint leaves.
+    # 32 random bytes, base64 (AES-256-GCM key for voiceprints and enrollment audio at
+    # rest). Unset: enrollment is switched off. A secret: eko-deploy / the .env only.
+    voiceprint_key: SecretStr | None = None
+    # A speaker gets a suggested name only at or above this cosine similarity [decide].
+    speaker_match_threshold: float = Field(default=0.5, gt=0, le=1)
+    # Speech used per speaker for matching and learning (all of it, up to this cap).
+    speaker_match_max_seconds: float = Field(default=600, ge=5)
+    # Less speech than this: no suggestion ("unknown").
+    speaker_match_min_seconds: float = Field(default=3, ge=0.5)
+    # An enrollment recording must hold at least this much audio (~30 s are read).
+    voice_enroll_min_seconds: float = Field(default=15, ge=3)
+    voice_enroll_max_seconds: float = Field(default=120, ge=10)
+    voice_enroll_max_bytes: int = Field(default=20_000_000, ge=100_000)
+    # Version of the consent text the person agreed to [decide: compliance].
+    voice_consent_version: str = "2026-11-draft"
+    # Someone named in this many meetings without a voiceprint is invited to enroll.
+    enroll_invite_after_meetings: int = Field(default=3, ge=1)
+
     # LLM for summaries and answers: any OpenAI-compatible endpoint on premises
     # (Ollama in dev, vLLM in production). Never a cloud API (CLAUDE.md rule 1).
     llm_base_url: str = "http://127.0.0.1:11434/v1"

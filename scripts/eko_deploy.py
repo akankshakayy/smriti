@@ -18,6 +18,7 @@ server outside eko-deploy's own store. Changed secrets take effect on the next
 `deploy` (eko-deploy injects them when it creates a container; `restart` does not).
 """
 
+import base64
 import secrets
 import subprocess
 import sys
@@ -32,6 +33,9 @@ REMOTE_DIR = "conversational_intelligence/smriti"  # below the home directory
 GENERATED = {  # created once on the server, never copied from the laptop
     "POSTGRES_PASSWORD": lambda: secrets.token_urlsafe(32),
     "JWT_SECRET": lambda: secrets.token_urlsafe(48),
+    # AES-256-GCM key for voiceprints at rest (plan 10.12): 32 random bytes, base64.
+    # Lost key = voiceprints unreadable (people re-enroll); it is never rotated silently.
+    "VOICEPRINT_KEY": lambda: base64.b64encode(secrets.token_bytes(32)).decode(),
 }
 FROM_ENV = ("SARVAM_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLOUD_ALLOWED_RECORDINGS")
 
