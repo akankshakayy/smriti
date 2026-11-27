@@ -523,3 +523,41 @@ def test_the_assembler_ignores_search_chunks_the_user_cannot_open(
     assert [b.source_id for b in chunks] == [str(mine)]
     assert SECRET not in context.text
     assert chunks[0].cites and 'meeting="Launch plan"' in chunks[0].text
+
+
+def test_a_my_work_question_searches_only_my_meetings(
+    client: TestClient, world: dict, sessions: sessionmaker[Session]
+) -> None:
+    # Plan 14.8: My Smriti's Ask box. Carol shared a meeting with alice, but alice
+    # neither owns it nor attended it, so a "mine" question never searches it.
+    alice, carol = world["alice"], world["carol"]
+    shared = meeting(
+        sessions, carol, "Carol notes", 27, [("Speaker 1", "The DMT launch is in April")]
+    )
+    with sessions.begin() as db:
+        db.add(
+            ConversationAccess(conversation_id=shared, user_id=alice.id, level=AccessLevel.VIEWER)
+        )
+    asked = ask(client, alice, question="When is the DMT launch?", scope="mine")
+    assert asked["scope"] == "mine"
+    with sessions() as db:
+        stored = db.get(Question, uuid.UUID(asked["id"]))
+        assert stored is not None and stored.switches["only_ids"] == [str(world["launch"])]
+
+    def answer_any(prompt: str) -> object:
+        assert "April" not in prompt  # carol's meeting never reaches the prompt
+        return answer_launch(prompt)
+
+    llm = PromptAwareClient(plan_dmt, answer_any, support_all)
+    run_question(uuid.UUID(asked["id"]), sessions, make_agent(sessions, llm))
+    done = client.get(f"/questions/{asked['id']}", headers=alice.headers).json()
+    assert done["status"] == "answered"
+    cited = {c["conversation_id"] for claim in done["claims"] for c in claim["citations"]}
+    assert cited == {str(world["launch"])}
+    with sessions() as db:
+        row = db.get(Question, uuid.UUID(asked["id"]))
+        assert row is not None
+        assert all(s["conversation_ids"] == [str(world["launch"])] for s in row.searches)
+    # Without the scope, the shared meeting is searched as before.
+    plain = ask(client, alice, question="When is the DMT launch?")
+    assert plain["scope"] == "all"

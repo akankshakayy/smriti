@@ -187,6 +187,8 @@ class QAAgent:
         if not getattr(self._gateway, "is_cloud", False):
             return switches
         scope = llm_cloud_scope(get_settings()) or frozenset()
+        if switches.meetings is not None:  # also a "my work" question: both limits
+            scope = scope & switches.meetings
         return replace(switches, meetings=scope)
 
     def _run(
@@ -280,6 +282,9 @@ class QAAgent:
             args = {**planned.arguments(), "limit": self._config.results_per_search}
             if conversation_id is not None:
                 args["conversation_id"] = str(conversation_id)
+            elif switches is not None and switches.meetings is not None:
+                # Only these meetings ("my work", or a cloud LLM's allowed ones): SQL.
+                args["conversation_ids"] = sorted(str(c) for c in switches.meetings)
             call = session.call_tool(SEARCH_TOOL, args, decided_by=plan)
             hits = call.result if call.status == StepStatus.OK else []
             result.searches.append(
@@ -293,7 +298,13 @@ class QAAgent:
             # Meetings the user switched off never take a passage slot (14.5); the
             # assembler drops them too.
             allowed = [
-                h for h in hits or [] if switches is None or switches.allows(h["conversation_id"])
+                h
+                for h in hits or []
+                if switches is None
+                or (
+                    switches.allows(h["conversation_id"])
+                    and switches.allows_meeting(uuid.UUID(str(h["conversation_id"])))
+                )
             ]
             for rank, hit in enumerate(allowed, start=1):
                 chunk_id = str(hit["chunk_id"])

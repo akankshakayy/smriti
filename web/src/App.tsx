@@ -13,6 +13,7 @@ import { InboxPage } from "./pages/InboxPage";
 import { AskPage } from "./pages/AskPage";
 import { ConversationPage } from "./pages/ConversationPage";
 import { ConversationsPage } from "./pages/ConversationsPage";
+import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { SearchPage } from "./pages/SearchPage";
 
@@ -39,7 +40,7 @@ function NotFound() {
   return (
     <div className="clay">
       <Empty icon={<Compass size={30} />} tone="orb-sun" title="Nothing here">
-        <Link to="/">Back to your meetings</Link>
+        <Link to="/">Back to My Smriti</Link>
       </Empty>
     </div>
   );
@@ -53,7 +54,8 @@ export function App() {
         <Gate>
           <Routes>
             <Route element={<Layout />}>
-              <Route index element={<ConversationsPage />} />
+              <Route index element={<HomePage />} />
+              <Route path="conversations" element={<ConversationsPage />} />
               <Route path="conversations/:id" element={<ConversationPage />} />
               <Route path="search" element={<SearchPage />} />
               <Route path="ask" element={<AskPage />} />

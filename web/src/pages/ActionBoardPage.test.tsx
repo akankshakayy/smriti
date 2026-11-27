@@ -41,14 +41,15 @@ const POINTS: ActionPoint[] = [
 
 type Call = { url: string; method: string; body?: unknown };
 
-function serve(points: ActionPoint[] = POINTS) {
+function serve(points: ActionPoint[] = POINTS, view = "mine") {
   const calls: Call[] = [];
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     calls.push({ url, method: init?.method ?? "GET", body: init?.body });
     const method = init?.method ?? "GET";
     const body =
-      method === "GET" ? points
+      url.endsWith("/me/preferences") ? { action_board_view: view }
+      : method === "GET" ? points
       : url.includes("/decision") ? { ...points[1], status: "done", proposals: [] }
       : points.find((p) => url.includes(`/action-points/${p.id}/`)) ?? points[1];
     return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
@@ -71,11 +72,18 @@ describe("ActionBoardPage", () => {
       .toMatch(/^Set by Smriti · accepted by Priya · /);
   });
 
+  it("opens on the view chosen in My Smriti's preferences", async () => {
+    const calls = serve(POINTS, "all");
+    render(<MemoryRouter><ActionBoardPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByRole("button", { name: "All I can see" })).toHaveAttribute("aria-pressed", "true"));
+    await waitFor(() => expect(calls.at(-1)!.url).not.toContain("mine=true"));
+  });
+
   it("shows mine by default, overdue in red, and links to the cited moment", async () => {
     const calls = serve();
     render(<MemoryRouter><ActionBoardPage /></MemoryRouter>);
     const overdue = await screen.findByRole("article", { name: "Send the deck" });
-    expect(calls[0].url).toContain("mine=true");
+    expect(calls.find((c) => c.url.includes("/action-points"))!.url).toContain("mine=true");
     expect(within(overdue).getByText("Overdue")).toHaveClass("pill-danger");
     expect(overdue).toHaveClass("is-overdue");
     expect(within(overdue).getByRole("link", { name: /hear where it was said/ })).toHaveAttribute(

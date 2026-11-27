@@ -51,13 +51,17 @@ class ContextPromptBuilder:
 
     @classmethod
     def from_settings(
-        cls, sessions: sessionmaker[Session], conversation_id: uuid.UUID, settings: Settings
+        cls,
+        sessions: sessionmaker[Session],
+        conversation_id: uuid.UUID,
+        settings: Settings,
+        language: str | None = None,
     ) -> "ContextPromptBuilder":
         counter = get_token_counter()
         return cls(
             sessions,
             conversation_id,
-            settings.summary_language,
+            language or settings.summary_language,
             Assembler(counter, Budgets.from_settings(settings)),
             counter,
             settings.context_session_tokens,

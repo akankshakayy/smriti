@@ -159,7 +159,7 @@ function MeetingCard({ conversation: c, index, mine }: { conversation: Conversat
   );
 }
 
-function NewMeetingModal({ onClose }: { onClose: () => void }) {
+export function NewMeetingModal({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const [title, setTitle] = useState("");
   const [type, setType] = useState<MeetingType>("online");

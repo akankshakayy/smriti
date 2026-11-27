@@ -85,6 +85,7 @@ def test_the_engine_is_off_by_default_and_the_stage_then_builds_no_context(
     monkeypatch.setattr(stages, "summarize_conversation", lambda *a, **k: seen.update(args=a))
     monkeypatch.setattr(stages, "get_storage", lambda: None)
     monkeypatch.setattr(stages, "get_gateway", lambda: None)
+    monkeypatch.setattr(stages, "summary_language_for", lambda db, cid, default: default)
 
     stages.summarize({"conversation_id": str(uuid.uuid4())})
 
@@ -151,3 +152,16 @@ def test_with_the_engine_on_prompts_carry_relevant_context(
     assert snapshot.template_name == "summary.extract" and snapshot.template_version == 5
     assert {c["layer"] for c in snapshot.context} == {"global", "session"}
     assert all(c["tokens"] for c in snapshot.context)
+
+
+def test_the_stage_writes_in_the_meeting_owners_language(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Plan 14.8: the owner's summary language (My Smriti preferences) reaches the prompt.
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(stages, "summarize_conversation", lambda *a, **k: seen.update(args=a))
+    monkeypatch.setattr(stages, "get_storage", lambda: None)
+    monkeypatch.setattr(stages, "get_gateway", lambda: None)
+    monkeypatch.setattr(stages, "summary_language_for", lambda db, cid, default: "Hindi")
+
+    stages.summarize({"conversation_id": str(uuid.uuid4())})
+
+    assert "Hindi" in seen["args"]

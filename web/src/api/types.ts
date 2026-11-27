@@ -242,6 +242,8 @@ export interface Question {
   /** Statements left out because they cited nothing or their sources did not support them. */
   dropped_count: number;
   error: string | null;
+  /** "mine": searched only my meetings (My Smriti's Ask box). */
+  scope?: "all" | "mine";
 }
 
 export interface QuestionListItem {
@@ -318,8 +320,11 @@ export interface ActionPoint {
   assignees: ActionAssignee[];
   deadline: ActionDeadline | null;
   deadline_history: ActionDeadline[];
+  /** Dependencies you can open; others are only counted (hidden_*). */
   blocked_by: string[];
   blocks: string[];
+  hidden_blocked_by?: number;
+  hidden_blocks?: number;
   mentions: { conversation_id: string; kind: string; segment_ids: string[] }[];
   proposals: StatusProposal[];
   closed_at: string | null;
@@ -372,4 +377,90 @@ export interface AppNotification {
   conversation_id: string | null;
   payload: Record<string, unknown>;
   read_at: string | null;
+}
+
+// --- My Smriti (GET /me/home, /me/counts, /me/preferences; plan 14.8) ---------------
+
+export interface PointRef {
+  id: string;
+  title: string;
+  status: ActionStatus;
+  origin_conversation_id: string;
+  origin_conversation_title: string | null;
+}
+
+export interface Blocker {
+  point: PointRef;
+  /** visible false: an action point you cannot open (nothing about it is shown). */
+  waiting_on: { visible: boolean; point: PointRef | null; assignees: string[] } | null;
+  since: string;
+  kind: "dependency" | "status";
+}
+
+export interface SpeakersToConfirm {
+  conversation_id: string;
+  conversation_title: string;
+  speaker_labels: string[];
+  action_point_count: number;
+}
+
+export interface Notice {
+  kind: "break_glass_started" | "deletion_pending" | string;
+  conversation_id: string | null;
+  conversation_title: string | null;
+  created_at: string;
+  notification_id: string | null;
+  details: Record<string, unknown>;
+}
+
+export interface MyMeeting {
+  id: string;
+  title: string;
+  meeting_type: MeetingType;
+  created_at: string;
+  role: "owner" | "attended";
+  pipeline_state: string;
+  summary_status: "ready" | "processing" | "failed" | "not_yet";
+  my_action_points: PointRef[];
+}
+
+export interface MyCounts {
+  overdue: number;
+  to_confirm: number;
+}
+
+export interface MyHome {
+  my_day: {
+    today: string;
+    week_ends: string;
+    due_today: ActionPoint[];
+    due_this_week: ActionPoint[];
+    overdue: ActionPoint[];
+    awaiting_acceptance: ActionPoint[];
+  };
+  blockers: { blocking_me: Blocker[]; waiting_on_me: Blocker[] };
+  to_confirm: {
+    speakers: SpeakersToConfirm[];
+    proposals: PendingProposal[];
+    approvals: { id: string; tool_name: string; risk: string; created_at: string }[];
+    notices: Notice[];
+  };
+  meetings: MyMeeting[];
+  commitments: ActionPoint[];
+  counts: MyCounts;
+}
+
+export type NotificationChannel = "in_app" | "email" | "teams";
+
+export interface MyPreferences {
+  /** null: the organization's default (default_summary_language). */
+  summary_language: "English" | "Hindi" | null;
+  notification_channel: NotificationChannel;
+  /** "HH:MM:SS" local time, or null for no digest. */
+  digest_time: string | null;
+  home_page: "my_smriti" | "conversations";
+  action_board_view: "mine" | "all" | "meeting";
+  delivery_available: NotificationChannel[];
+  digest_available: boolean;
+  default_summary_language: string;
 }

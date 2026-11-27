@@ -1,5 +1,9 @@
-import { Activity, Gauge, Inbox, LayoutGrid, ListChecks, LogOut, MessageCircleQuestion, Search, ShieldCheck } from "lucide-react";
+import { Activity, Gauge, Home, Inbox, LayoutGrid, ListChecks, LogOut, MessageCircleQuestion, Search, ShieldCheck } from "lucide-react";
+import { useEffect } from "react";
 import { Link, NavLink, Outlet } from "react-router-dom";
+
+import * as api from "../api/endpoints";
+import { useAsync, useInterval } from "../lib/useAsync";
 
 import { useAuth, useUser } from "../auth/AuthContext";
 import { initials } from "../lib/format";
@@ -10,6 +14,16 @@ import { Logo } from "./ui";
 export function Layout() {
   const user = useUser();
   const { signOut } = useAuth();
+  // Sidebar numbers (plan 14.8): refreshed on load, after changes, and every 2 minutes.
+  const counts = useAsync(() => api.getMyCounts(), []);
+  useInterval(() => void counts.reload(), 120_000, true);
+  useEffect(() => {
+    const refresh = () => void counts.reload();
+    window.addEventListener("smriti:counts", refresh);
+    return () => window.removeEventListener("smriti:counts", refresh);
+  }, [counts.reload]);
+  const overdue = counts.data?.overdue ?? 0;
+  const toConfirm = counts.data?.to_confirm ?? 0;
 
   return (
     <div className="shell">
@@ -26,6 +40,21 @@ export function Layout() {
 
         <nav className="nav" aria-label="Main">
           <NavLink to="/" end>
+            <Home size={19} /> My Smriti
+            <span className="nav-counts">
+              {overdue > 0 && (
+                <span className="pill pill-danger nav-count" title="Overdue action points" aria-label={`${overdue} overdue`}>
+                  {overdue}
+                </span>
+              )}
+              {toConfirm > 0 && (
+                <span className="pill pill-sun nav-count" title="Things to confirm" aria-label={`${toConfirm} to confirm`}>
+                  {toConfirm}
+                </span>
+              )}
+            </span>
+          </NavLink>
+          <NavLink to="/conversations">
             <LayoutGrid size={19} /> Conversations
           </NavLink>
           <NavLink to="/search">

@@ -35,6 +35,9 @@ export function AskPage() {
   const [params, setParams] = useSearchParams();
   const scope = params.get("conversation");
   const openId = params.get("q");
+  // My Smriti's "my work" scope (plan 14.8): only meetings I own, spoke in, or where
+  // my action points come from.
+  const [mine, setMine] = useState(params.get("scope") === "mine");
   const [text, setText] = useState("");
   const [off, setOff] = useState<Set<SwitchableSource>>(new Set());
   // Meetings switched off for the next question (plan 14.5).
@@ -72,9 +75,13 @@ export function AskPage() {
       const asked = await api.askQuestion({
         question: q, conversation_id: scope, exclude_sources: [...off],
         exclude_conversation_ids: scope ? [] : [...offMeetings],
+        scope: !scope && mine ? "mine" : "all",
       });
       setQuestion(asked);
-      setParams(scope ? { conversation: scope, q: asked.id } : { q: asked.id }, { replace: true });
+      setParams(
+        scope ? { conversation: scope, q: asked.id } : { q: asked.id, ...(mine ? { scope: "mine" } : {}) },
+        { replace: true },
+      );
       void recent.reload();
     } catch (err) {
       setError(err as Error);
@@ -122,6 +129,12 @@ export function AskPage() {
           }}
         />
         <div className="row" style={{ marginTop: 12, flexWrap: "wrap", gap: 10 }}>
+          {!scope && (
+            <label className="row faint" style={{ gap: 6, fontWeight: 800, fontSize: 13 }}>
+              <input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} />
+              Only my work
+            </label>
+          )}
           <span className="faint" style={{ fontWeight: 800, fontSize: 13 }}>
             <Layers size={14} style={{ verticalAlign: "-2px" }} /> Use
           </span>
@@ -261,6 +274,11 @@ function AnswerCard({ question: q }: { question: Question }) {
         <p className="faint" style={{ fontSize: 13, marginTop: 8 }}>
           {q.excluded_conversation_ids!.length} meeting{q.excluded_conversation_ids!.length === 1 ? " was" : "s were"} switched
           off for this question.
+        </p>
+      )}
+      {q.scope === "mine" && (
+        <p className="faint" style={{ fontSize: 13, marginTop: 8 }}>
+          Searched only your meetings: ones you recorded, spoke in, or where your action points come from.
         </p>
       )}
     </section>

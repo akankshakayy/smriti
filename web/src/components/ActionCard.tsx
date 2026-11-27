@@ -57,6 +57,7 @@ export function ActionCard({
   const [changing, setChanging] = useState(false);
   const [newDate, setNewDate] = useState("");
   const pending = p.proposals.filter((x) => x.state === "pending");
+  const waitsOn = p.blocked_by.length + (p.hidden_blocked_by ?? 0);
 
   return (
     <article className={`clay card action-card${p.status === "overdue" ? " is-overdue" : ""}`} aria-label={p.title}>
@@ -144,9 +145,10 @@ export function ActionCard({
           ))}
         </div>
       )}
-      {p.blocked_by.length > 0 && (
+      {waitsOn > 0 && (
         <p className="faint" style={{ fontSize: 13, margin: "8px 0 0" }}>
-          <CircleSlash size={13} /> Waits on {p.blocked_by.length} other action point{p.blocked_by.length === 1 ? "" : "s"}.
+          <CircleSlash size={13} /> Waits on {waitsOn} other action point{waitsOn === 1 ? "" : "s"}
+          {p.hidden_blocked_by ? ` (${p.hidden_blocked_by} you cannot open)` : ""}.
         </p>
       )}
     </article>
