@@ -25,7 +25,7 @@ function renderPanel() {
   render(
     <MemoryRouter initialEntries={["/conversations/c1"]}>
       <Routes>
-        <Route path="/" element={<Home />} />
+        <Route path="/conversations" element={<Home />} />
         <Route path="/conversations/c1" element={<DeleteMeetingPanel conversationId="c1" title="Weekly sync" />} />
       </Routes>
     </MemoryRouter>,
@@ -35,7 +35,7 @@ function renderPanel() {
 describe("DeleteMeetingPanel", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("deletes only after the exact title is typed, then goes home with a notice", async () => {
+  it("deletes only after the exact title is typed, then goes to the meetings list with a notice", async () => {
     const calls = serve("deleted");
     renderPanel();
     await userEvent.click(await screen.findByRole("button", { name: /Delete this meeting/ }));

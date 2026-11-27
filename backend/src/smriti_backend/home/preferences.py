@@ -1,0 +1,55 @@
+"""Reading personal preferences (plan 14.8), for the API and the worker."""
+
+import uuid
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from smriti_backend.conversations.models import Conversation
+from smriti_backend.home.models import (
+    ActionBoardView,
+    HomePage,
+    NotificationChannel,
+    UserPreferences,
+)
+from smriti_backend.settings import get_settings
+
+
+def get_preferences(
+    db: Session, user_id: uuid.UUID, *, create: bool = False
+) -> UserPreferences | None:
+    row = db.get(UserPreferences, user_id)
+    if row is None and create:
+        row = UserPreferences(
+            user_id=user_id,
+            notification_channel=NotificationChannel.IN_APP.value,
+            home_page=HomePage.MY_SMRITI.value,
+            action_board_view=ActionBoardView.MINE.value,
+        )
+        db.add(row)
+        db.flush()
+    return row
+
+
+def preferences_of(row: UserPreferences | None) -> dict[str, Any]:
+    """The effective values (defaults where nothing was saved)."""
+    return {
+        "summary_language": row.summary_language if row else None,
+        "notification_channel": row.notification_channel if row else NotificationChannel.IN_APP,
+        "digest_time": row.digest_time if row else None,
+        "home_page": row.home_page if row else HomePage.MY_SMRITI,
+        "action_board_view": row.action_board_view if row else ActionBoardView.MINE,
+        "default_summary_language": get_settings().summary_language,
+    }
+
+
+def summary_language_for(db: Session, conversation_id: uuid.UUID, default: str) -> str:
+    """The language new summaries of a meeting are written in: its owner's choice,
+    else the organization's SUMMARY_LANGUAGE."""
+    chosen = db.scalar(
+        select(UserPreferences.summary_language)
+        .join(Conversation, Conversation.owner_id == UserPreferences.user_id)
+        .where(Conversation.id == conversation_id)
+    )
+    return chosen or default

@@ -34,6 +34,7 @@ from smriti_backend.conversations.models import (
 )
 from smriti_backend.governance.models import ApprovalRequest
 from smriti_backend.guardrails.models import InstructionFlag
+from smriti_backend.home.models import UserPreferences
 from smriti_backend.jobs.models import Job
 from smriti_backend.killswitch.models import AppSetting
 from smriti_backend.llm.models import LLMSnapshot
@@ -48,6 +49,7 @@ from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryIte
 from smriti_backend.telemetry.models import TelemetryEvent
 
 __all__ = [
+    "UserPreferences",
     "EvalRun",
     "TranscriptionRun",
     "ActionFollowUp",

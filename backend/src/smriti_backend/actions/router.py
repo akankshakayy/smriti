@@ -8,6 +8,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import Select, and_, or_, select
+from sqlalchemy.orm import Session
 
 from smriti_backend.access.models import AccessLevel
 from smriti_backend.access.query import accessible_conversation_ids
@@ -105,8 +106,12 @@ class ActionPointOut(BaseModel):
     assignees: list[AssigneeOut]
     deadline: DeadlineOut | None
     deadline_history: list[DeadlineOut]
+    # Dependencies the caller may open (rule 4), and how many others there are: an
+    # action point the caller cannot open is counted, never named.
     blocked_by: list[uuid.UUID]
     blocks: list[uuid.UUID]
+    hidden_blocked_by: int = 0
+    hidden_blocks: int = 0
     mentions: list[MentionOut]
     # Status changes proposed from later meetings; a person confirms or rejects each.
     proposals: list[ProposalOut] = []
@@ -193,7 +198,7 @@ def visible(db: DbSession, user: CurrentUser, point_id: uuid.UUID) -> ActionPoin
     return row
 
 
-def _outs(db: DbSession, user: CurrentUser, points: list[ActionPoint]) -> list[ActionPointOut]:
+def action_point_outs(db: Session, user: User, points: list[ActionPoint]) -> list[ActionPointOut]:
     """The output rows, each saying whether the caller may edit it."""
     editable = set(
         db.scalars(
@@ -203,8 +208,24 @@ def _outs(db: DbSession, user: CurrentUser, points: list[ActionPoint]) -> list[A
         )
     )
     outs = [to_out(load(db, p)) for p in points]
+    linked = {i for o in outs for i in (*o.blocked_by, *o.blocks)}
+    seen = (
+        set(
+            db.scalars(
+                restrict_action_points(
+                    select(ActionPoint.id).where(ActionPoint.id.in_(linked)), user
+                )
+            )
+        )
+        if linked
+        else set()
+    )
     for o in outs:
         o.can_edit = o.id in editable
+        o.hidden_blocked_by = sum(i not in seen for i in o.blocked_by)
+        o.hidden_blocks = sum(i not in seen for i in o.blocks)
+        o.blocked_by = [i for i in o.blocked_by if i in seen]
+        o.blocks = [i for i in o.blocks if i in seen]
     return outs
 
 
@@ -248,7 +269,7 @@ def list_action_points(
                 )
             )
         )
-    outs = _outs(db, user, list(db.scalars(stmt.limit(500))))
+    outs = action_point_outs(db, user, list(db.scalars(stmt.limit(500))))
     if action_status is not None:
         outs = [o for o in outs if o.status == action_status]  # derived, e.g. overdue
     _audit(
@@ -308,6 +329,14 @@ def my_pending_proposals(
     user: CurrentUser, db: DbSession, request: Request
 ) -> list[PendingProposalOut]:
     """Status changes proposed from later meetings that wait for my decision (14.6)."""
+    outs = pending_proposal_outs(db, user)
+    _audit(db, user, request, AuditAction.READ, None, proposals=True, count=len(outs))
+    db.commit()
+    return outs
+
+
+def pending_proposal_outs(db: Session, user: User) -> list[PendingProposalOut]:
+    """The proposals `user` may decide, as output rows (the caller audits)."""
     rows = db.execute(decidable_proposals(user).limit(200)).all()
     titles = dict(
         db.execute(
@@ -332,8 +361,6 @@ def my_pending_proposals(
         )
         for p, point in rows
     ]
-    _audit(db, user, request, AuditAction.READ, None, proposals=True, count=len(outs))
-    db.commit()
     return outs
 
 
@@ -341,7 +368,7 @@ def my_pending_proposals(
 def get_action_point(
     point_id: uuid.UUID, user: CurrentUser, db: DbSession, request: Request
 ) -> ActionPointOut:
-    out = _outs(db, user, [visible(db, user, point_id)])[0]
+    out = action_point_outs(db, user, [visible(db, user, point_id)])[0]
     _audit(db, user, request, AuditAction.READ, point_id)
     db.commit()
     return out
@@ -392,7 +419,7 @@ def set_assignee_status(
         status={"from": before.value, "to": body.status.value},
     )
     db.commit()
-    return _outs(db, user, [point])[0]
+    return action_point_outs(db, user, [point])[0]
 
 
 class CloseIn(BaseModel):
@@ -450,7 +477,7 @@ def edit_action_point(
                 properties={"field": "title"},
             )
         )
-    return _outs(db, user, [point])[0]
+    return action_point_outs(db, user, [point])[0]
 
 
 @router.post("/{point_id}/close", response_model=ActionPointOut)
@@ -470,7 +497,7 @@ def close_action_point(
     on_status_change(db, point, old, point.status)  # dependency alerts (10.8)
     _audit(db, user, request, AuditAction.EDIT, point.id, closed=body.status, reason=body.reason)
     db.commit()
-    return _outs(db, user, [point])[0]
+    return action_point_outs(db, user, [point])[0]
 
 
 def _assignee_of(db: DbSession, point: ActionPoint, user: CurrentUser) -> bool:
@@ -510,7 +537,7 @@ def accept_deadline(
         due_date=str(row.due_date),
     )
     db.commit()
-    return _outs(db, user, [point])[0]
+    return action_point_outs(db, user, [point])[0]
 
 
 class DeadlineIn(BaseModel):
@@ -542,7 +569,7 @@ def change_deadline(
         reason=body.reason,
     )
     db.commit()
-    return _outs(db, user, [point])[0]
+    return action_point_outs(db, user, [point])[0]
 
 
 class ProposalDecisionIn(BaseModel):
@@ -604,4 +631,4 @@ def decide_proposal(
         from_meeting=str(proposal.conversation_id),
     )
     db.commit()
-    return _outs(db, user, [point])[0]
+    return action_point_outs(db, user, [point])[0]

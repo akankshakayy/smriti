@@ -8,7 +8,7 @@ telemetry (asynchronously).
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
@@ -20,6 +20,7 @@ from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.context.assembler import Source
+from smriti_backend.home.service import my_meeting_ids
 from smriti_backend.killswitch.service import ai_enabled
 from smriti_backend.qa.models import Question
 from smriti_backend.qa.service import (
@@ -47,6 +48,9 @@ class AskIn(BaseModel):
     workspace_ids: list[uuid.UUID] | None = None
     # Meetings to leave out of searches and context (plan 14.5).
     exclude_conversation_ids: list[uuid.UUID] = Field(default_factory=list, max_length=200)
+    # "mine" (My Smriti, 14.8): only meetings I own, attended as a confirmed speaker, or
+    # that my action points come from. Ignored when asking about one meeting.
+    scope: Literal["all", "mine"] = "all"
 
 
 class CitationOut(BaseModel):
@@ -84,6 +88,8 @@ class QuestionOut(BaseModel):
     # Claims not shown because they cited nothing or their sources did not support them.
     dropped_count: int
     error: str | None
+    # "mine": searched only my meetings (My Smriti's Ask box).
+    scope: str = "all"
 
 
 class QuestionListItem(BaseModel):
@@ -108,6 +114,7 @@ def _out(db: DbSession, user: CurrentUser, row: Question) -> QuestionOut:
         sources=v.sources,
         excluded_sources=list(row.switches.get("exclude", [])),
         excluded_conversation_ids=list(row.switches.get("exclude_ids", [])),
+        scope="mine" if row.switches.get("only_ids") is not None else "all",
         dropped_count=0 if v.withheld else len(row.dropped or []),
         error=v.error,
     )
@@ -159,6 +166,11 @@ def ask_question(
             exclude=body.exclude_sources,
             workspaces=body.workspace_ids,
             exclude_conversations=body.exclude_conversation_ids,
+            only_conversations=(
+                my_meeting_ids(db, user)
+                if body.scope == "mine" and body.conversation_id is None
+                else None
+            ),
         )
     except QuestionNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="conversation not found") from exc
@@ -172,6 +184,7 @@ def ask_question(
             "conversation_id": str(body.conversation_id) if body.conversation_id else None,
             "excluded_sources": row.switches["exclude"],
             "excluded_conversations": row.switches["exclude_ids"],
+            "scope": "mine" if row.switches.get("only_ids") is not None else "all",
         },
         request=request,
     )

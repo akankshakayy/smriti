@@ -1,5 +1,5 @@
 import { ListChecks } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import * as api from "../api/endpoints";
 import type { ActionPoint, ActionStatus } from "../api/types";
@@ -14,7 +14,21 @@ const FILTERS: (ActionStatus | "all")[] = ["all", "open", "in_progress", "blocke
 
 
 export function ActionBoardPage() {
-  const [view, setView] = useState<View>("mine");
+  const [view, setViewState] = useState<View>("mine");
+  const chosen = useRef(false);
+  const setView = (v: View) => {
+    chosen.current = true;
+    setViewState(v);
+  };
+  // Opens on the view chosen in My Smriti's preferences (plan 14.8), until one is clicked.
+  useEffect(() => {
+    api.getMyPreferences().then(
+      (p) => {
+        if (!chosen.current && ["mine", "all", "meeting"].includes(p.action_board_view)) setViewState(p.action_board_view);
+      },
+      () => undefined,
+    );
+  }, []);
   const [status, setStatus] = useState<ActionStatus | "all">("all");
   const list = useAsync(
     () => api.listActionPoints({ mine: view === "mine", action_status: status === "all" ? undefined : status }),

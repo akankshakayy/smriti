@@ -16,6 +16,17 @@ const CONVERSATIONS = [
   { id: "c2", title: "Design review", owner_id: "u2", meeting_type: "in_room", created_at: "2026-10-28T10:00:00Z", recording_completed_at: null, has_transcript: false, has_speakers: false, has_summary: false },
 ];
 
+const EMPTY_HOME = {
+  my_day: { today: "2026-12-02", week_ends: "2026-12-06", due_today: [], due_this_week: [], overdue: [], awaiting_acceptance: [] },
+  blockers: { blocking_me: [], waiting_on_me: [] },
+  to_confirm: { speakers: [], proposals: [], approvals: [], notices: [] },
+  meetings: [], commitments: [], counts: { overdue: 0, to_confirm: 0 },
+};
+const PREFS = {
+  summary_language: null, notification_channel: "in_app", digest_time: null, home_page: "my_smriti",
+  action_board_view: "mine", delivery_available: ["in_app"], digest_available: false, default_summary_language: "English",
+};
+
 describe("App", () => {
   beforeEach(() => {
     sessionStorage.clear();
@@ -23,12 +34,15 @@ describe("App", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("signs in and shows the meetings dashboard", async () => {
+  it("signs in to My Smriti, then shows the meetings dashboard", async () => {
     const fetchMock = vi.fn((url: string, _init?: RequestInit) => {
       if (url === "/api/auth/login")
         return Promise.resolve(json({ access_token: "a", refresh_token: "r", token_type: "bearer", expires_in: 900 }));
       if (url === "/api/auth/me") return Promise.resolve(json(USER));
       if (url === "/api/conversations") return Promise.resolve(json(CONVERSATIONS));
+      if (url === "/api/me/home") return Promise.resolve(json(EMPTY_HOME));
+      if (url === "/api/me/counts") return Promise.resolve(json({ overdue: 2, to_confirm: 1 }));
+      if (url === "/api/me/preferences") return Promise.resolve(json(PREFS));
       return Promise.resolve(json({ detail: "not found" }, 404));
     });
     vi.stubGlobal("fetch", fetchMock);
@@ -38,6 +52,12 @@ describe("App", () => {
     await user.type(await screen.findByLabelText("Username"), "akanksha");
     await user.type(screen.getByLabelText("Password"), "correct horse");
     await user.click(screen.getByRole("button", { name: /sign in/i }));
+
+    // The default page after login (plan 14.8), with the sidebar's counts.
+    expect(await screen.findByRole("heading", { name: "My Smriti" })).toBeInTheDocument();
+    expect(await screen.findByLabelText("2 overdue")).toBeInTheDocument();
+    expect(screen.getByLabelText("1 to confirm")).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: /Conversations/ }));
 
     expect(await screen.findByText("Launch sync")).toBeInTheDocument();
     expect(screen.getByText(/, Akanksha$/)).toBeInTheDocument();

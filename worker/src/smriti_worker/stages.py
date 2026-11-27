@@ -15,6 +15,7 @@ from smriti_backend.actions.follow_up import follow_up as run_follow_up
 from smriti_backend.cloud import CloudNotAllowedError
 from smriti_backend.conversations.deletion import purge_files as purge_meeting_files
 from smriti_backend.db import get_sessionmaker
+from smriti_backend.home.preferences import summary_language_for
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.llm import LLMConfigError, PromptError, get_gateway
 from smriti_backend.llm.embeddings import get_embedding_gateway
@@ -135,9 +136,12 @@ def summarize(payload: dict[str, Any]) -> None:
     settings = get_settings()
     conversation_id = _conversation_id(payload)
     sessions = get_sessionmaker()
+    # The meeting owner's choice (My Smriti preferences, 14.8), else SUMMARY_LANGUAGE.
+    with sessions() as db:
+        language = summary_language_for(db, conversation_id, settings.summary_language)
     # Off by default: summary.extract@2 exactly, until the summary golden set says otherwise.
     builder = (
-        ContextPromptBuilder.from_settings(sessions, conversation_id, settings)
+        ContextPromptBuilder.from_settings(sessions, conversation_id, settings, language)
         if settings.context_engine_for_summaries
         else None
     )
@@ -148,7 +152,7 @@ def summarize(payload: dict[str, Any]) -> None:
             get_storage(),
             get_gateway(),
             settings.summary_chunk_chars,
-            settings.summary_language,
+            language,
             builder,
             get_job_queue(),
         )

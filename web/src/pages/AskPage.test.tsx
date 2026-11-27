@@ -67,6 +67,7 @@ describe("AskPage", () => {
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === "POST")!;
     expect(JSON.parse(String(post[1]!.body))).toEqual({
       question: "When is the DMT launch?", conversation_id: null, exclude_sources: ["people"], exclude_conversation_ids: [],
+      scope: "all",
     });
 
     const claim = (await screen.findByText(/The DMT launch moved to March\./, {}, { timeout: 6000 })).closest("li")!;

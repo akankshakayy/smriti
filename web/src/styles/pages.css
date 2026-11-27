@@ -1062,3 +1062,25 @@ mark {
 .perf-filter { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
 .perf-filter label { display: grid; gap: 4px; font-size: 13px; font-weight: 800; color: var(--text-muted); }
 .perf-note { margin: 0; font-weight: 700; color: var(--sun-text); }
+
+/* My Smriti (plan 14.8) */
+.nav-counts { margin-left: auto; display: inline-flex; gap: 4px; }
+.nav-count { padding: 1px 8px; font-size: 12px; min-width: 22px; justify-content: center; }
+.my-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 20px; align-items: start; }
+.my-day, .my-commitments, .my-prefs { grid-column: 1 / -1; }
+.my-section .card-title .pill { margin-left: 6px; }
+.my-group { margin-top: 14px; }
+.my-group-title { font-size: 15px; font-weight: 850; margin: 14px 0 8px; }
+.my-group-title.danger-text { color: var(--danger-text); }
+.my-note { font-size: 13px; font-weight: 700; margin: 0 0 8px; }
+.my-hint { font-size: 12px; font-weight: 700; }
+.my-point-link { font-weight: 800; overflow-wrap: anywhere; }
+.my-mini { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13px; font-weight: 700; }
+.my-mini li { display: flex; gap: 8px; align-items: center; overflow-wrap: anywhere; }
+.my-more { display: inline-block; margin-top: 12px; font-size: 13px; font-weight: 800; }
+.my-history { margin-top: 6px; font-size: 12px; font-weight: 700; }
+.my-history summary { cursor: pointer; color: var(--text-muted); }
+.my-history ul { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 2px; }
+.my-prefs-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 14px; }
+.my-prefs-grid .field { display: grid; gap: 6px; }
+.my-item-body { flex: 1 1 200px; min-width: 0; }

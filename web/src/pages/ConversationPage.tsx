@@ -337,7 +337,7 @@ function OwnerMetrics({ conversationId }: { conversationId: string }) {
 
 function BackLink() {
   return (
-    <Link to="/" className="back-link">
+    <Link to="/conversations" className="back-link">
       <ArrowLeft size={17} /> All meetings
     </Link>
   );

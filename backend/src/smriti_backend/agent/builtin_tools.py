@@ -44,6 +44,17 @@ class SearchArgs(BaseModel):
     speaker: str | None = Field(default=None, description="Exact speaker name or label")
     conversation_id: uuid.UUID | None = None
     workspace_id: uuid.UUID | None = None
+    # Only these meetings (None: every meeting the user may open).
+    conversation_ids: list[uuid.UUID] | None = Field(default=None, max_length=500)
+
+
+def _only(
+    cloud: frozenset[uuid.UUID] | None, asked: list[uuid.UUID] | None
+) -> frozenset[uuid.UUID] | None:
+    """Both limits at once: a cloud LLM's allowed meetings and the meetings asked for."""
+    if asked is None:
+        return cloud
+    return frozenset(asked) if cloud is None else cloud & frozenset(asked)
 
 
 # Tests replace this with a fake; in production, the server's bge-m3.
@@ -70,7 +81,7 @@ def search_transcripts(ctx: ToolContext, args: SearchArgs) -> list[dict[str, obj
         args.conversation_id,
         # What this tool finds goes to the agent's LLM: with a cloud LLM, only the
         # meetings allowed for it (CLAUDE.md rule 1), as a SQL condition.
-        only_conversations=llm_cloud_scope(settings),
+        only_conversations=_only(llm_cloud_scope(settings), args.conversation_ids),
     )
     results = search(
         ctx.db,

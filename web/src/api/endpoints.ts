@@ -27,6 +27,9 @@ import type {
   Track,
   TrackSource,
   User,
+  MyCounts,
+  MyHome,
+  MyPreferences,
 } from "./types";
 
 export async function login(username: string, password: string): Promise<void> {
@@ -64,6 +67,8 @@ export const askQuestion = (body: {
   conversation_id?: string | null;
   exclude_sources?: SwitchableSource[];
   exclude_conversation_ids?: string[];
+  /** "mine": only my meetings (owned, attended, or where my action points come from). */
+  scope?: "all" | "mine";
 }) => request<Question>("/questions", { method: "POST", json: body });
 
 export const getQuestion = (id: string) => request<Question>(`/questions/${id}`);
@@ -300,3 +305,16 @@ export const getDeletionState = (id: string) => request<DeletionResult>(`/conver
 
 export const deleteConversation = (id: string, confirmTitle: string) =>
   request<DeletionResult>(`/conversations/${id}/delete`, { method: "POST", json: { confirm_title: confirmTitle } });
+
+// --- My Smriti (plan 14.8) ------------------------------------------------------------
+
+export const getMyHome = () => request<MyHome>("/me/home");
+
+export const getMyCounts = () => request<MyCounts>("/me/counts");
+
+export const getMyPreferences = () => request<MyPreferences>("/me/preferences");
+
+/** Only the fields given change; null clears summary_language or digest_time. */
+export const saveMyPreferences = (
+  prefs: Partial<Pick<MyPreferences, "summary_language" | "notification_channel" | "digest_time" | "home_page" | "action_board_view">>,
+) => request<MyPreferences>("/me/preferences", { method: "PUT", json: prefs });

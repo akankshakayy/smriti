@@ -25,7 +25,7 @@ export function DeleteMeetingPanel({ conversationId, title }: { conversationId: 
     try {
       const result = await api.deleteConversation(conversationId, typed);
       if (result.status === "deleted") {
-        navigate("/", { replace: true, state: { notice: `“${title}” was deleted.` } });
+        navigate("/conversations", { replace: true, state: { notice: `“${title}” was deleted.` } });
         return;
       }
       setPending(true);
