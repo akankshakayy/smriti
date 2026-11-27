@@ -15,13 +15,15 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import * as api from "../api/endpoints";
 import { getMeetingMetrics } from "../api/metrics";
-import type { Segment, StageName, TrackSource } from "../api/types";
+import type { Segment, SpeakerEditorView, StageName, TrackSource } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { FallbackBanner } from "../components/FallbackBanner";
 import { PipelineProblems } from "../components/PipelineProblems";
 import { PipelineStepper } from "../components/PipelineStepper";
 import { DeleteMeetingPanel } from "../components/DeleteMeetingPanel";
 import { SharePanel } from "../components/SharePanel";
+import { AttendeesPanel } from "../components/AttendeesPanel";
+import { SpeakerEditor } from "../components/SpeakerEditor";
 import { SummaryPanel } from "../components/SummaryPanel";
 import { TrackPlayer } from "../components/TrackPlayer";
 import { Transcript } from "../components/Transcript";
@@ -46,6 +48,10 @@ export function ConversationPage() {
   const uiSettings = useAsync(() => api.getUiSettings(), []);
   const summary = useAsync(() => api.getSummary(id), [id]);
   const jobs = useAsync(() => api.getStatus(id), [id]);
+  // Who each speaker is, and the attendees (plans 10.11-10.14).
+  const speakerEditor = useAsync(() => api.getSpeakerEditor(id), [id]);
+  const [speakerEdits, setSpeakerEdits] = useState<SpeakerEditorView>();
+  const speakers = speakerEdits ?? speakerEditor.data;
 
   const c = conversation.data;
   const status = c ? pipelineStatus(c) : undefined;
@@ -124,6 +130,14 @@ export function ConversationPage() {
 
   const canEdit = c.my_access === "owner" || c.my_access === "editor";
   const isOwner = c.owner_id === user.id;
+  const ownerName = isOwner ? user.display_name || user.username : "the person who recorded";
+  const speakerNames = Object.fromEntries(
+    (speakers?.speakers ?? []).map((s) => [s.label, s.state === "me" ? ownerName : s.name ?? undefined]),
+  );
+  const onSpeakers = (next: SpeakerEditorView) => {
+    setSpeakerEdits(next);
+    void segments.reload();
+  };
   const tab = isOwner && params.get("tab") === "metrics" ? "metrics" : "meeting";
   const setTab = (next: "meeting" | "metrics") =>
     setParams(
@@ -258,6 +272,16 @@ export function ConversationPage() {
             </>
           )}
 
+          {speakers?.has_transcript && (
+            <section className="clay card rise" aria-label="Speakers">
+              <h2 className="card-title">
+                <Users size={20} /> Speakers
+              </h2>
+              <ErrorAlert error={speakerEditor.error} />
+              <SpeakerEditor conversationId={c.id} view={speakers} canEdit={canEdit} onChange={onSpeakers} ownerName={ownerName} />
+            </section>
+          )}
+
           {status && hasText(status) && (
             <section className="clay card rise">
               <h2 className="card-title">
@@ -287,6 +311,9 @@ export function ConversationPage() {
                     await api.correctLine(c.id, s.id, text);
                     await segments.reload();
                   }}
+                  speakerNames={speakerNames}
+                  speakerChoices={canEdit && speakers ? speakers.speakers.filter((x) => x.state !== "me").map((x) => ({ label: x.label, source: x.source })) : undefined}
+                  onMoveSpeaker={async (s, to) => onSpeakers(await api.moveLine(c.id, s.id, to))}
                 />
               ) : (
                 <Empty icon={<FileText size={30} />} title="No speech found">
@@ -317,6 +344,10 @@ export function ConversationPage() {
                 ))}
               </div>
             </section>
+          )}
+          {speakers && (
+            <AttendeesPanel conversationId={c.id} attendees={speakers.attendees} canEdit={canEdit}
+                            onChange={(attendees) => setSpeakerEdits({ ...speakers, attendees })} />
           )}
           {c.owner_id === user.id && <SharePanel conversationId={c.id} ownerId={c.owner_id} />}
           {c.owner_id === user.id && <DeleteMeetingPanel conversationId={c.id} title={c.title} />}

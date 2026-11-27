@@ -11,6 +11,10 @@ class EventType(StrEnum):
     ACTION_POINT_EDITED = "action_point_edited"
     # The worker finished a job (properties: stage, outcome, attempt, duration_ms, ...).
     PIPELINE_STAGE_FINISHED = "pipeline_stage_finished"
+    # Speaker identification (10.13-10.15): a suggestion accepted or rejected (score,
+    # decision), and every speaker-editor change (kind). No names, no voiceprints.
+    SPEAKER_SUGGESTION_DECIDED = "speaker_suggestion_decided"
+    SPEAKER_EDITED = "speaker_edited"
 
 
 # Events that carry before/after text; their edit distance is computed.

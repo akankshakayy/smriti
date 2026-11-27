@@ -159,6 +159,9 @@ export interface PerformanceDashboard {
     proposals: Record<string, number>;
     edits: Record<string, { count: number; total_distance: number }>;
   };
+  /** Speaker suggestions judged by people's confirmations (plan 10.15); optional on
+   *  older servers. */
+  speaker_suggestions?: SpeakerSuggestionQuality;
   asr: {
     provider: string;
     model: string;
@@ -254,3 +257,27 @@ export const listEvalRuns = () => request<EvalRuns>("/admin/eval-runs");
 
 export const importEvalRun = (result: unknown, filename: string) =>
   request<EvalRun>(`/admin/eval-runs?${new URLSearchParams({ filename })}`, { method: "POST", json: result });
+
+export interface SpeakerSuggestionDay {
+  day: string;
+  suggested: number;
+  correct: number;
+  wrong: number;
+  missed: number;
+  accuracy: number | null;
+  false_suggestion_rate: number | null;
+}
+
+export interface SpeakerSuggestionQuality {
+  note: string;
+  suggested: number;
+  judged: number;
+  correct: number;
+  wrong: number;
+  missed: number;
+  accuracy: number | null;
+  false_suggestion_rate: number | null;
+  mean_score_correct: number | null;
+  mean_score_wrong: number | null;
+  days: SpeakerSuggestionDay[];
+}

@@ -45,6 +45,7 @@ from smriti_backend.guardrails.output import (
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.llm import ContextItem, LLMGateway, RenderedPrompt, get_prompt
 from smriti_backend.pii.service import redacted_texts
+from smriti_backend.speaker_id.labels import effective_labels
 from smriti_backend.storage import Storage
 from smriti_backend.summaries.models import (
     Summary,
@@ -118,10 +119,13 @@ class Exchange:
 
 
 def number_lines(
-    segments: Sequence[TranscriptSegment], texts: Mapping[uuid.UUID, str] | None = None
+    segments: Sequence[TranscriptSegment],
+    texts: Mapping[uuid.UUID, str] | None = None,
+    labels: Mapping[uuid.UUID, str | None] | None = None,
 ) -> list[Line]:
     """The lines as the LLM sees them; `texts` (the redacted view) replaces each
-    segment's raw text when given."""
+    segment's raw text and `labels` (speakers as corrected, 10.14) its diarized label
+    when given."""
     ordered = sorted(segments, key=lambda s: (s.start_ms, s.source.value if s.source else ""))
     return [
         Line(
@@ -129,7 +133,7 @@ def number_lines(
             s.id,
             s.start_ms,
             s.source.value if s.source else None,
-            s.speaker_label,
+            labels[s.id] if labels is not None else s.speaker_label,
             " ".join((texts[s.id] if texts is not None else s.text).split()),
         )
         for i, s in enumerate(ordered, start=1)
@@ -475,7 +479,12 @@ def _load_input(sessions: sessionmaker[Session], conversation_id: uuid.UUID) -> 
             select(TranscriptSegment).where(TranscriptSegment.transcript_id == transcript_id)
         ).all()
         # PII never reaches the LLM (plan 6.2): the redacted view.
-        return _Input(transcript_id, number_lines(segments, redacted_texts(session, segments)))
+        return _Input(
+            transcript_id,
+            number_lines(
+                segments, redacted_texts(session, segments), effective_labels(session, segments)
+            ),
+        )
 
 
 def summarize_conversation(

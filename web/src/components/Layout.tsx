@@ -1,4 +1,4 @@
-import { Activity, Gauge, Home, Inbox, LayoutGrid, ListChecks, LogOut, MessageCircleQuestion, Search, ShieldCheck } from "lucide-react";
+import { Activity, Gauge, Home, Inbox, Mic2, LayoutGrid, ListChecks, LogOut, MessageCircleQuestion, Search, ShieldCheck } from "lucide-react";
 import { useEffect } from "react";
 import { Link, NavLink, Outlet } from "react-router-dom";
 
@@ -68,6 +68,9 @@ export function Layout() {
           </NavLink>
           <NavLink to="/inbox">
             <Inbox size={19} /> Inbox
+          </NavLink>
+          <NavLink to="/voice">
+            <Mic2 size={19} /> My voice
           </NavLink>
           {user.role === "admin" && (
             <NavLink to="/admin/users">

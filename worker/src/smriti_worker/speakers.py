@@ -1,0 +1,410 @@
+"""Speaker identification stages (plans 10.12-10.14). On premises only: audio and
+voiceprints never leave Eko's machines, and no voiceprint is ever made for someone
+who did not enroll.
+
+- identify_speakers (queued by `diarize`, and again when attendees change or someone
+  enrolls): for each diarized speaker, ALL of that speaker's speech (up to
+  SPEAKER_MATCH_MAX_SECONDS) is embedded and compared with the voiceprints of the
+  meeting's ENROLLED ATTENDEES only. The best match at or above
+  SPEAKER_MATCH_THRESHOLD becomes a pending suggestion with its score; otherwise the
+  speaker stays "unknown". The online mic ("Me"), speakers already named or marked
+  unknown, and a person already rejected for that speaker are skipped. A new run
+  replaces the open suggestions. Speaker embeddings live only in memory.
+- enroll_voice: an enrollment recording (decrypted from Storage) becomes the
+  person's voiceprint (encrypted), and the recording is deleted.
+- learn_voice: a person confirmed that a speaker is an enrolled user: that speaker's
+  speech in this meeting refines the voiceprint (running average). Once per meeting
+  and speaker; skipped if the name was changed since.
+"""
+
+import logging
+import uuid
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from smriti_backend.audit.logger import record
+from smriti_backend.audit.models import AuditAction
+from smriti_backend.conversations.models import (
+    Conversation,
+    SpeakerName,
+    TrackSource,
+    Transcript,
+    TranscriptKind,
+    TranscriptSegment,
+)
+from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.settings import Settings
+from smriti_backend.speaker_id import crypto
+from smriti_backend.speaker_id.labels import effective_labels
+from smriti_backend.speaker_id.models import (
+    EnrollmentStatus,
+    MeetingAttendee,
+    SpeakerEdit,
+    SpeakerEditKind,
+    SpeakerSuggestion,
+    SuggestionStatus,
+    VoiceEnrollment,
+    VoiceProfile,
+    VoiceProfileUpdate,
+)
+from smriti_backend.storage import Storage
+from smriti_worker.asr import SAMPLE_RATE
+from smriti_worker.voiceprint import VoiceprintExtractor, average, cosine, decode
+
+if TYPE_CHECKING:
+    import numpy as np
+
+logger = logging.getLogger(__name__)
+
+MIC_LABEL = "Me"
+MATCH_STAGE = "identify_speakers"
+# After enrolling, suggestions are refreshed in this many of the person's latest meetings.
+REMATCH_AFTER_ENROLL = 10
+
+
+class SpeakerAudio:
+    """The current version's lines and each track's audio, decoded once."""
+
+    def __init__(self, db: Session, storage: Storage, conversation_id: uuid.UUID) -> None:
+        self._storage = storage
+        self.tracks = {
+            t.source: t.storage_key
+            for t in db.scalars(
+                select(AudioTrack).where(AudioTrack.conversation_id == conversation_id)
+            )
+        }
+        self._pcm: dict[TrackSource, np.ndarray] = {}
+
+    def pcm(self, source: TrackSource) -> "np.ndarray | None":
+        if source not in self._pcm:
+            key = self.tracks.get(source)
+            if key is None:
+                return None
+            with self._storage.open(key) as f:
+                self._pcm[source] = decode(f)
+        return self._pcm[source]
+
+    def speech(
+        self, lines: Sequence[TranscriptSegment], max_seconds: float
+    ) -> tuple["np.ndarray | None", float]:
+        """The lines' audio joined (longest lines first, up to max_seconds)."""
+        import numpy as np
+
+        parts = []
+        total = 0
+        limit = int(max_seconds * SAMPLE_RATE)
+        for line in sorted(lines, key=lambda s: s.end_ms - s.start_ms, reverse=True):
+            if line.source is None or total >= limit:
+                continue
+            pcm = self.pcm(line.source)
+            if pcm is None:
+                continue
+            part = pcm[line.start_ms * SAMPLE_RATE // 1000 : line.end_ms * SAMPLE_RATE // 1000]
+            part = part[: limit - total]
+            parts.append(part)
+            total += len(part)
+        if not parts:
+            return None, 0.0
+        return np.concatenate(parts), total / SAMPLE_RATE
+
+
+def _current(db: Session, conversation_id: uuid.UUID) -> Transcript | None:
+    return db.scalars(
+        select(Transcript).where(
+            Transcript.conversation_id == conversation_id,
+            Transcript.id.in_(current_transcript_ids()),
+        )
+    ).first()
+
+
+def identify_speakers(
+    conversation_id: uuid.UUID,
+    sessions: sessionmaker[Session],
+    storage: Storage,
+    settings: Settings,
+    extractor: VoiceprintExtractor,
+) -> int:
+    """Suggestions for this meeting's speakers; returns how many were made."""
+    with sessions() as db:
+        conversation = db.get(Conversation, conversation_id)
+        base = _current(db, conversation_id)
+        if conversation is None or base is None or base.kind != TranscriptKind.DIARIZED:
+            return 0
+        segments = list(
+            db.scalars(select(TranscriptSegment).where(TranscriptSegment.transcript_id == base.id))
+        )
+        labels = effective_labels(db, segments)
+        named = set(
+            db.scalars(
+                select(SpeakerName.speaker_label).where(
+                    SpeakerName.conversation_id == conversation_id
+                )
+            )
+        )
+        last_edit: dict[str, SpeakerEditKind] = {}
+        for label, kind in db.execute(
+            select(SpeakerEdit.speaker_label, SpeakerEdit.kind)
+            .where(SpeakerEdit.conversation_id == conversation_id)
+            .order_by(SpeakerEdit.created_at)
+        ):
+            last_edit[label] = kind
+        rejected = {
+            (s.speaker_label, s.user_id)
+            for s in db.scalars(
+                select(SpeakerSuggestion).where(
+                    SpeakerSuggestion.conversation_id == conversation_id,
+                    SpeakerSuggestion.status == SuggestionStatus.REJECTED,
+                )
+            )
+        }
+        # Only the meeting's attendees, and only those who enrolled (rule: consent).
+        enrolled = list(
+            db.execute(
+                select(VoiceProfile.user_id, VoiceProfile.embedding_encrypted)
+                .join(MeetingAttendee, MeetingAttendee.user_id == VoiceProfile.user_id)
+                .where(MeetingAttendee.conversation_id == conversation_id)
+            )
+        )
+        wanted = sorted(
+            {
+                lb
+                for lb in labels.values()
+                if lb
+                and lb != MIC_LABEL  # the person recording, never matched
+                and lb not in named
+                and last_edit.get(lb) != SpeakerEditKind.UNKNOWN
+            }
+        )
+        audio = SpeakerAudio(db, storage, conversation_id)
+        transcript_id = base.id
+    voices: dict[uuid.UUID, list[float]] = {}
+    if enrolled and crypto.enabled(settings):
+        voices = {
+            user_id: crypto.decrypt_vector(blob, user_id, settings) for user_id, blob in enrolled
+        }
+    found: list[tuple[str, uuid.UUID, float, float]] = []
+    for label in wanted if voices else []:
+        lines = [s for s in segments if labels[s.id] == label]
+        pcm, seconds = audio.speech(lines, settings.speaker_match_max_seconds)
+        if pcm is None or seconds < settings.speaker_match_min_seconds:
+            continue  # too little speech: unknown
+        voice = extractor.embed(pcm)
+        if voice is None:
+            continue
+        scores = [
+            (cosine(voice, print_), user)
+            for user, print_ in voices.items()
+            if (label, user) not in rejected
+        ]
+        if not scores:
+            continue
+        score, user = max(scores)
+        if score >= settings.speaker_match_threshold:
+            found.append((label, user, score, seconds))
+    with sessions.begin() as db:
+        for old in db.scalars(
+            select(SpeakerSuggestion).where(
+                SpeakerSuggestion.conversation_id == conversation_id,
+                SpeakerSuggestion.status == SuggestionStatus.PENDING,
+            )
+        ):
+            old.status = SuggestionStatus.SUPERSEDED
+        for label, user, score, seconds in found:
+            db.add(
+                SpeakerSuggestion(
+                    conversation_id=conversation_id,
+                    transcript_id=transcript_id,
+                    speaker_label=label,
+                    user_id=user,
+                    score=score,
+                    threshold=settings.speaker_match_threshold,
+                    seconds=round(seconds, 1),
+                    model=extractor.model_name,
+                    status=SuggestionStatus.PENDING,
+                )
+            )
+        record(
+            db,
+            actor_id=None,
+            action=AuditAction.CREATE,
+            resource_type="speaker_suggestions",
+            resource_id=conversation_id,
+            details={
+                "speakers": len(wanted),
+                "enrolled_attendees": len(voices),
+                "suggested": len(found),
+                "threshold": settings.speaker_match_threshold,
+            },
+        )
+    logger.info(
+        "conversation %s: %d of %d speakers suggested", conversation_id, len(found), len(wanted)
+    )
+    return len(found)
+
+
+def enroll_voice(
+    enrollment_id: uuid.UUID,
+    sessions: sessionmaker[Session],
+    storage: Storage,
+    settings: Settings,
+    extractor: VoiceprintExtractor,
+    queue: object | None = None,
+) -> EnrollmentStatus:
+    with sessions() as db:
+        row = db.get(VoiceEnrollment, enrollment_id)
+        if row is None or row.status != EnrollmentStatus.PENDING or not row.storage_key:
+            return row.status if row else EnrollmentStatus.FAILED
+        user_id, key = row.user_id, row.storage_key
+        consent_version, consent_at = row.consent_version, row.consent_at
+    error: str | None = None
+    vector: list[float] | None = None
+    seconds = 0.0
+    try:
+        with storage.open(key) as f:
+            pcm = decode(crypto.decrypt(f.read(), user_id, settings))
+        pcm = pcm[: int(settings.voice_enroll_max_seconds * SAMPLE_RATE)]
+        seconds = len(pcm) / SAMPLE_RATE
+        if seconds < settings.voice_enroll_min_seconds:
+            error = (
+                f"the recording is {seconds:.0f} s long; please read the whole text "
+                f"(at least {settings.voice_enroll_min_seconds:.0f} s)"
+            )
+        else:
+            vector = extractor.embed(pcm)
+            if vector is None:
+                error = "no voice was heard in the recording"
+    except Exception as exc:  # noqa: BLE001 - recorded for the person, then re-raised below
+        if isinstance(exc, crypto.VoiceprintsDisabled):
+            raise
+        error = f"the recording could not be read ({type(exc).__name__})"
+    with sessions.begin() as db:
+        row = db.get(VoiceEnrollment, enrollment_id)
+        if row is None:
+            return EnrollmentStatus.FAILED
+        if vector is not None:
+            profile = db.get(VoiceProfile, user_id)
+            blob = crypto.encrypt_vector(vector, user_id, settings)
+            if profile is None:
+                db.add(
+                    VoiceProfile(
+                        user_id=user_id,
+                        embedding_encrypted=blob,
+                        model=extractor.model_name,
+                        dimension=len(vector),
+                        samples=1,
+                        enrolled_seconds=seconds,
+                        consent_version=consent_version,
+                        consent_at=consent_at,
+                    )
+                )
+            else:  # re-recorded: the new recording replaces the voiceprint
+                profile.embedding_encrypted, profile.model = blob, extractor.model_name
+                profile.dimension, profile.samples = len(vector), 1
+                profile.enrolled_seconds = seconds
+                profile.consent_version, profile.consent_at = consent_version, consent_at
+                for update in db.scalars(
+                    select(VoiceProfileUpdate).where(VoiceProfileUpdate.user_id == user_id)
+                ):
+                    db.delete(update)
+        row.status = EnrollmentStatus.DONE if vector is not None else EnrollmentStatus.FAILED
+        row.error, row.seconds = error, round(seconds, 1)
+        row.storage_key, row.finished_at = None, datetime.now(UTC)
+        record(
+            db,
+            actor_id=None,
+            action=AuditAction.CREATE if vector is not None else AuditAction.EDIT,
+            resource_type="voice_profile",
+            resource_id=user_id,
+            details={
+                "enrollment_id": str(enrollment_id),
+                "status": row.status.value,
+                "seconds": round(seconds, 1),
+                "recording_deleted": True,
+            },
+        )
+        if vector is not None and queue is not None:
+            meetings = db.scalars(
+                select(MeetingAttendee.conversation_id)
+                .where(MeetingAttendee.user_id == user_id)
+                .order_by(MeetingAttendee.created_at.desc())
+                .limit(REMATCH_AFTER_ENROLL)
+            ).all()
+            for cid in meetings:
+                queue.enqueue(MATCH_STAGE, {"conversation_id": str(cid)}, session=db)  # type: ignore[attr-defined]
+        status = row.status
+    storage.delete(key)  # the recording is never kept
+    return status
+
+
+def learn_voice(
+    conversation_id: uuid.UUID,
+    label: str,
+    user_id: uuid.UUID,
+    sessions: sessionmaker[Session],
+    storage: Storage,
+    settings: Settings,
+    extractor: VoiceprintExtractor,
+) -> bool:
+    """Refine an ENROLLED person's voiceprint from a meeting where people confirmed
+    they were `label`. Returns whether it was updated."""
+    with sessions() as db:
+        profile = db.get(VoiceProfile, user_id)
+        named = db.get(SpeakerName, (conversation_id, label))
+        if profile is None or named is None or named.user_id != user_id:
+            return False  # not enrolled (never create one), or the name changed since
+        done = db.scalars(
+            select(VoiceProfileUpdate).where(
+                VoiceProfileUpdate.user_id == user_id,
+                VoiceProfileUpdate.conversation_id == conversation_id,
+                VoiceProfileUpdate.speaker_label == label,
+            )
+        ).first()
+        base = _current(db, conversation_id)
+        if done is not None or base is None:
+            return False
+        segments = list(
+            db.scalars(select(TranscriptSegment).where(TranscriptSegment.transcript_id == base.id))
+        )
+        labels = effective_labels(db, segments)
+        lines = [s for s in segments if labels[s.id] == label]
+        audio = SpeakerAudio(db, storage, conversation_id)
+    pcm, seconds = audio.speech(lines, settings.speaker_match_max_seconds)
+    if pcm is None or seconds < settings.speaker_match_min_seconds:
+        return False
+    voice = extractor.embed(pcm)
+    if voice is None:
+        return False
+    with sessions.begin() as db:
+        profile = db.get(VoiceProfile, user_id, with_for_update=True)
+        if profile is None:
+            return False  # deleted meanwhile
+        old = crypto.decrypt_vector(profile.embedding_encrypted, user_id, settings)
+        new = average([old, voice], [float(profile.samples), 1.0])
+        profile.embedding_encrypted = crypto.encrypt_vector(new, user_id, settings)
+        profile.samples += 1
+        db.add(
+            VoiceProfileUpdate(
+                user_id=user_id,
+                conversation_id=conversation_id,
+                speaker_label=label,
+                seconds=round(seconds, 1),
+            )
+        )
+        record(
+            db,
+            actor_id=None,
+            action=AuditAction.EDIT,
+            resource_type="voice_profile",
+            resource_id=user_id,
+            details={
+                "learned_from": str(conversation_id),
+                "seconds": round(seconds, 1),
+                "samples": profile.samples,
+            },
+        )
+    return True

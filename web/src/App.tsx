@@ -16,6 +16,7 @@ import { ConversationsPage } from "./pages/ConversationsPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { SearchPage } from "./pages/SearchPage";
+import { VoicePage } from "./pages/VoicePage";
 
 function Gate({ children }: { children: ReactNode }) {
   const { state } = useAuth();
@@ -61,6 +62,7 @@ export function App() {
               <Route path="ask" element={<AskPage />} />
               <Route path="actions" element={<ActionBoardPage />} />
               <Route path="inbox" element={<InboxPage />} />
+              <Route path="voice" element={<VoicePage />} />
               <Route
                 path="admin/status"
                 element={

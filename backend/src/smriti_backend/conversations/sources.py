@@ -16,8 +16,9 @@ from smriti_backend.api.deps import DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
-from smriti_backend.conversations.models import Conversation, SpeakerName, TranscriptSegment
+from smriti_backend.conversations.models import Conversation, TranscriptSegment
 from smriti_backend.pii.service import redacted_texts
+from smriti_backend.speaker_id.labels import speakers_of
 
 router = APIRouter(tags=["conversations"])
 MAX_IDS = 100
@@ -45,25 +46,23 @@ def sources(
     """The given segments, in the order asked, leaving out any the caller may not see."""
     rows = db.execute(
         restrict_to_accessible(
-            select(TranscriptSegment, Conversation.title, SpeakerName.display_name)
+            select(TranscriptSegment, Conversation.title)
             .join(Conversation, Conversation.id == TranscriptSegment.conversation_id)
-            .outerjoin(
-                SpeakerName,
-                (SpeakerName.conversation_id == TranscriptSegment.conversation_id)
-                & (SpeakerName.speaker_label == TranscriptSegment.speaker_label),
-            )
             .where(TranscriptSegment.id.in_(segment_ids)),
             user,
             TranscriptSegment.conversation_id,
         )
     ).all()
     texts = redacted_texts(db, [r[0] for r in rows])
+    # The speaker as corrected in the speaker editor, and its confirmed name (10.14).
+    speakers = speakers_of(db, [r[0] for r in rows])
     by_id = {r[0].id: r for r in rows}
     out = []
     for sid in dict.fromkeys(segment_ids):
         if sid not in by_id:
             continue
-        seg, title, name = by_id[sid]
+        seg, title = by_id[sid]
+        label, name = speakers[seg.id]
         out.append(
             SourceLineOut(
                 segment_id=seg.id,
@@ -71,7 +70,7 @@ def sources(
                 conversation_title=title,
                 start_ms=seg.start_ms,
                 end_ms=seg.end_ms,
-                speaker=name or seg.speaker_label,
+                speaker=name or label,
                 source=seg.source.value if seg.source else None,
                 text=texts[seg.id],
             )

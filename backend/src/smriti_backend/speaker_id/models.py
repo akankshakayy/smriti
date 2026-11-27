@@ -1,0 +1,235 @@
+"""Speaker identification (plans 10.11-10.15).
+
+- meeting_attendees: who was in a meeting (typed at recording/upload, editable). Only
+  attendees can ever be suggested as a speaker.
+- voice_profiles: an OPT-IN voiceprint per user (one speaker embedding from the
+  diarization model), AES-256-GCM encrypted at rest (VOICEPRINT_KEY). No API ever
+  returns it; the person sees only its status and can re-record or delete it.
+- voice_enrollments: a recording waiting to become a voiceprint (the audio is
+  encrypted in Storage and deleted once processed).
+- voice_profile_updates: which confirmed meetings refined a voiceprint (numbers only).
+- speaker_suggestions: "Speaker 2 may be Priya (0.71)" for one transcript version;
+  never assigns anything; its outcome (correct / wrong) feeds the eval (10.15).
+- speaker_edits / segment_speaker_overrides: the speaker editor's changes on the
+  `corrected` transcript version, append-only (raw and diarized rows untouched).
+- enroll_invites: one "invite to enroll" per person named in enough meetings.
+"""
+
+import uuid
+from datetime import datetime
+from enum import StrEnum
+from typing import Any
+
+from sqlalchemy import (
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from smriti_backend.db import Base, str_enum
+
+
+class MeetingAttendee(Base):
+    __tablename__ = "meeting_attendees"
+    __table_args__ = (
+        Index(
+            "uq_meeting_attendee_user",
+            "conversation_id",
+            "user_id",
+            unique=True,
+            postgresql_where=text("user_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    # A Smriti user, or None for a guest known only by name (never suggested by voice).
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    display_name: Mapped[str] = mapped_column(String(200))
+    added_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class VoiceProfile(Base):
+    __tablename__ = "voice_profiles"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    # nonce (12 bytes) + AES-256-GCM ciphertext of the float32 embedding; the user id
+    # is the associated data, so a voiceprint cannot be moved to another person.
+    embedding_encrypted: Mapped[bytes] = mapped_column(LargeBinary)
+    model: Mapped[str] = mapped_column(String(200))
+    dimension: Mapped[int] = mapped_column(Integer)
+    # How many recordings / confirmed meetings it averages (enrollment counts as one).
+    samples: Mapped[int] = mapped_column(Integer, default=1)
+    enrolled_seconds: Mapped[float] = mapped_column(Float)
+    consent_version: Mapped[str] = mapped_column(String(50))
+    consent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class EnrollmentStatus(StrEnum):
+    PENDING = "pending"
+    DONE = "done"
+    FAILED = "failed"
+
+
+class VoiceEnrollment(Base):
+    __tablename__ = "voice_enrollments"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    # Encrypted audio in Storage until processed; None afterwards.
+    storage_key: Mapped[str | None] = mapped_column(String(500))
+    content_type: Mapped[str] = mapped_column(String(100))
+    consent_version: Mapped[str] = mapped_column(String(50))
+    consent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[EnrollmentStatus] = mapped_column(
+        str_enum(EnrollmentStatus, "voice_enrollment_status"), default=EnrollmentStatus.PENDING
+    )
+    # Why it failed, in plain words (e.g. too short); never audio content.
+    error: Mapped[str | None] = mapped_column(Text)
+    seconds: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class VoiceProfileUpdate(Base):
+    """A confirmed meeting refined someone's voiceprint (learning from corrections)."""
+
+    __tablename__ = "voice_profile_updates"
+    __table_args__ = (UniqueConstraint("user_id", "conversation_id", "speaker_label"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("voice_profiles.user_id", ondelete="CASCADE"), index=True
+    )
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    speaker_label: Mapped[str] = mapped_column(String(100))
+    seconds: Mapped[float] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SuggestionStatus(StrEnum):
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+    # Replaced by a newer matching run, or the speaker was named otherwise.
+    SUPERSEDED = "superseded"
+
+
+class SuggestionOutcome(StrEnum):
+    """For the eval (10.15): was the suggested person the one people confirmed?"""
+
+    CORRECT = "correct"
+    WRONG = "wrong"
+
+
+class SpeakerSuggestion(Base):
+    __tablename__ = "speaker_suggestions"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    transcript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("transcripts.id", ondelete="CASCADE")
+    )
+    speaker_label: Mapped[str] = mapped_column(String(100))
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    score: Mapped[float] = mapped_column(Float)
+    threshold: Mapped[float] = mapped_column(Float)
+    seconds: Mapped[float] = mapped_column(Float)
+    model: Mapped[str] = mapped_column(String(200))
+    status: Mapped[SuggestionStatus] = mapped_column(
+        str_enum(SuggestionStatus, "speaker_suggestion_status"), default=SuggestionStatus.PENDING
+    )
+    outcome: Mapped[SuggestionOutcome | None] = mapped_column(
+        str_enum(SuggestionOutcome, "speaker_suggestion_outcome")
+    )
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SpeakerEditKind(StrEnum):
+    RENAME = "rename"
+    ACCEPT = "accept"
+    REJECT = "reject"
+    MERGE = "merge"
+    MOVE = "move"
+    UNKNOWN = "unknown"
+
+
+class SpeakerEdit(Base):
+    """One speaker-editor change, on the `corrected` version. Never updated."""
+
+    __tablename__ = "speaker_edits"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    transcript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("transcripts.id", ondelete="CASCADE"), index=True
+    )
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[SpeakerEditKind] = mapped_column(str_enum(SpeakerEditKind, "speaker_edit_kind"))
+    speaker_label: Mapped[str] = mapped_column(String(100))
+    # rename/accept: the name (and user); merge: into which label; move: the line.
+    details: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
+    edited_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SegmentSpeakerOverride(Base):
+    """A line's speaker as people corrected it (move, merge); the newest per line
+    wins. The line itself keeps its diarized label (rule 2). Never updated."""
+
+    __tablename__ = "segment_speaker_overrides"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    transcript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("transcripts.id", ondelete="CASCADE"), index=True
+    )
+    segment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("transcript_segments.id", ondelete="CASCADE"), index=True
+    )
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    before_label: Mapped[str | None] = mapped_column(String(100))
+    speaker_label: Mapped[str] = mapped_column(String(100))
+    edit_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("speaker_edits.id", ondelete="CASCADE"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class EnrollInvite(Base):
+    __tablename__ = "enroll_invites"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    meetings: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

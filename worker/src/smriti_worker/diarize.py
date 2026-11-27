@@ -491,6 +491,10 @@ def diarize_conversation(
             # The current version changed: screen it for PII (plan 6.2), which then
             # queues summarize and the search re-index.
             queue.enqueue("screen", {"conversation_id": str(conversation_id)}, session=session)
+            # Suggest names for the new speakers from enrolled attendees (10.13).
+            queue.enqueue(
+                "identify_speakers", {"conversation_id": str(conversation_id)}, session=session
+            )
     except BaseException:
         if storage.exists(output_key):
             storage.delete(output_key)

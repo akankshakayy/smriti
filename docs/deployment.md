@@ -37,7 +37,7 @@ only" and "Sarvam (cloud) – dev only".
 
 | Secret | Where it comes from |
 |---|---|
-| `POSTGRES_PASSWORD`, `JWT_SECRET` | generated once by `eko_deploy.py secrets` (never copied from the laptop) |
+| `POSTGRES_PASSWORD`, `JWT_SECRET`, `VOICEPRINT_KEY` | generated once by `eko_deploy.py secrets` (never copied from the laptop). `VOICEPRINT_KEY` encrypts voiceprints (plan 10.12): losing it makes them unreadable (people re-enroll); backups hold only the encrypted voiceprints |
 | `SARVAM_API_KEY` | your `.env` → `eko_deploy.py secrets` |
 | `CLAUDE_CODE_OAUTH_TOKEN` | run `claude setup-token` on your laptop, put the token in `.env` → `eko_deploy.py secrets` |
 | `CLOUD_ALLOWED_RECORDINGS` | comma-separated conversation ids in your `.env` → `eko_deploy.py secrets` |

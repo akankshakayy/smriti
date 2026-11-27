@@ -3,7 +3,8 @@ import { useMemo, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import * as api from "../api/endpoints";
-import type { Conversation, MeetingType } from "../api/types";
+import type { AttendeeInput, Conversation, MeetingType } from "../api/types";
+import { AttendeePicker } from "../components/AttendeesPanel";
 import { useUser } from "../auth/AuthContext";
 import { Freshness } from "../components/Freshness";
 import { Empty, ErrorAlert, Loading, Modal, StatusPill } from "../components/ui";
@@ -165,12 +166,14 @@ export function NewMeetingModal({ onClose }: { onClose: () => void }) {
   const [type, setType] = useState<MeetingType>("online");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // Who is in the meeting (plan 10.11): only attendees can be suggested as speakers.
+  const [attendees, setAttendees] = useState<{ who: AttendeeInput; label: string }[]>([]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     try {
-      const created = await api.createConversation(title.trim(), type);
+      const created = await api.createConversation(title.trim(), type, attendees.map((a) => a.who));
       navigate(`/conversations/${created.id}`);
     } catch (err) {
       setError((err as Error).message);
@@ -213,6 +216,23 @@ export function NewMeetingModal({ onClose }: { onClose: () => void }) {
               text="One microphone track for everyone present."
             />
           </div>
+        </div>
+        <div className="field">
+          <span className="field-label">Who is in it? (you are added)</span>
+          {attendees.length > 0 && (
+            <ul className="attendee-list">
+              {attendees.map((a, i) => (
+                <li key={`${a.label}-${i}`}>
+                  <span>{a.label}</span>
+                  {!a.who.user_id && <span className="pill">guest</span>}
+                  <button className="btn btn-icon btn-sm btn-ghost" type="button" aria-label={`Remove ${a.label}`}
+                          onClick={() => setAttendees((prev) => prev.filter((_, j) => j !== i))}>×</button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <AttendeePicker onAdd={(who, label) => setAttendees((prev) =>
+            prev.some((p) => p.who.user_id && p.who.user_id === who.user_id) ? prev : [...prev, { who, label }])} />
         </div>
         <ErrorAlert error={error} />
         <div className="row" style={{ justifyContent: "flex-end", marginTop: 4 }}>

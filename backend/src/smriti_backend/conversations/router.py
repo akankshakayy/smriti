@@ -32,6 +32,8 @@ from smriti_backend.guardrails.service import flagged_segments
 from smriti_backend.pii.detect import PiiKind
 from smriti_backend.pii.service import can_see_raw, redacted_texts
 from smriti_backend.pipeline.status import PipelineState, pipeline_states, processed_at
+from smriti_backend.speaker_id.attendees import AttendeeError, AttendeeIn, add_initial
+from smriti_backend.speaker_id.labels import overridden_labels
 from smriti_backend.summaries.models import Summary
 
 router = APIRouter(tags=["conversations"])
@@ -40,6 +42,8 @@ router = APIRouter(tags=["conversations"])
 class CreateConversationRequest(BaseModel):
     title: str = Field(min_length=1, max_length=300)
     meeting_type: MeetingType
+    # Who was there (plan 10.11): Smriti users or guests by name; the owner is added.
+    attendees: list[AttendeeIn] = Field(default_factory=list, max_length=100)
 
 
 class ConversationOut(BaseModel):
@@ -81,7 +85,10 @@ class SegmentOut(BaseModel):
     # The raw ASR segment this one was derived from (None for raw segments).
     source_segment_id: uuid.UUID | None
     source: TrackSource | None
+    # The speaker as corrected in the speaker editor (10.14), else as diarized.
     speaker_label: str | None
+    # True when people moved this line to another speaker (the diarized label stays).
+    speaker_moved: bool = False
     language: str | None
     start_ms: int
     end_ms: int
@@ -165,13 +172,17 @@ def create_conversation(
     conversation = Conversation(title=body.title, owner_id=user.id, meeting_type=body.meeting_type)
     db.add(conversation)
     db.flush()
+    try:
+        added = add_initial(db, conversation, body.attendees, user)
+    except AttendeeError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     record(
         db,
         actor_id=user.id,
         action=AuditAction.CREATE,
         resource_type="conversation",
         resource_id=conversation.id,
-        details={"meeting_type": body.meeting_type.value},
+        details={"meeting_type": body.meeting_type.value, "attendees": len(added)},
         request=request,
     )
     db.commit()
@@ -293,12 +304,15 @@ def list_segments(
     db.commit()
     flags = flagged_segments(db, [s.id for s in segments])
     corrected = corrected_texts(db, [s.id for s in segments])
+    moved = overridden_labels(db, [s.id for s in segments])
     words = words_for(db, segments)
     for segment_id in corrected:  # the recognizer's confidence no longer applies
         words.pop(segment_id, None)
     threshold = settings.asr_low_confidence_threshold
 
     def confidence(out: SegmentOut) -> SegmentOut:
+        if out.id in moved:
+            out.speaker_label, out.speaker_moved = moved[out.id], True
         if out.id in words:
             out.confidence_known = True
             out.low_confidence = low_confidence_spans(out.text, words[out.id], threshold)

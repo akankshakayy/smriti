@@ -7,6 +7,7 @@ raise PermanentError when retrying cannot help (e.g. invalid input).
 import logging
 import uuid
 from collections.abc import Callable
+from functools import lru_cache
 from typing import Any
 
 from smriti_backend.actions import overdue
@@ -23,6 +24,7 @@ from smriti_backend.notifications.admins import notify_admins
 from smriti_backend.qa.agent import QAAgent
 from smriti_backend.qa.service import run_question
 from smriti_backend.settings import get_settings
+from smriti_backend.speaker_id.crypto import VoiceprintsDisabled
 from smriti_backend.storage import get_storage
 from smriti_backend.summaries.evaluator import evaluate_summary as run_evaluation
 from smriti_worker.actions import run_extraction
@@ -33,9 +35,13 @@ from smriti_worker.echo import EchoConfig
 from smriti_worker.index import IndexInputError, index_conversation
 from smriti_worker.sarvam import SarvamAuthError, SarvamConfigError
 from smriti_worker.screen import ScreenInputError, screen_conversation
+from smriti_worker.speakers import enroll_voice as run_enroll
+from smriti_worker.speakers import identify_speakers as run_identify
+from smriti_worker.speakers import learn_voice as run_learn
 from smriti_worker.summarize import SummaryInputError, summarize_conversation
 from smriti_worker.summary_context import ContextPromptBuilder
 from smriti_worker.transcribe import TranscriptionInputError, transcribe_conversation
+from smriti_worker.voiceprint import VoiceprintExtractor
 
 logger = logging.getLogger(__name__)
 
@@ -244,6 +250,57 @@ def evaluate_summary(payload: dict[str, Any]) -> None:
         raise PermanentError(str(exc)) from exc
 
 
+@lru_cache(maxsize=1)
+def _voiceprints() -> VoiceprintExtractor:
+    return VoiceprintExtractor(get_settings())
+
+
+def identify_speakers(payload: dict[str, Any]) -> None:
+    """Suggest names for a meeting's speakers from its enrolled attendees (10.13)."""
+    try:
+        run_identify(
+            _conversation_id(payload),
+            get_sessionmaker(),
+            get_storage(),
+            get_settings(),
+            _voiceprints(),
+        )
+    except DiarizationModelMissingError as exc:
+        raise PermanentError(str(exc)) from exc
+
+
+def enroll_voice(payload: dict[str, Any]) -> None:
+    """Turn an enrollment recording into a voiceprint, then delete it (10.12)."""
+    try:
+        enrollment_id = uuid.UUID(str(payload["enrollment_id"]))
+        run_enroll(
+            enrollment_id,
+            get_sessionmaker(),
+            get_storage(),
+            get_settings(),
+            _voiceprints(),
+            get_job_queue(),
+        )
+    except (KeyError, ValueError, VoiceprintsDisabled, DiarizationModelMissingError) as exc:
+        raise PermanentError(str(exc)) from exc
+
+
+def learn_voice(payload: dict[str, Any]) -> None:
+    """Refine an enrolled person's voiceprint from a confirmed meeting (10.14)."""
+    try:
+        run_learn(
+            _conversation_id(payload),
+            str(payload["speaker_label"]),
+            uuid.UUID(str(payload["user_id"])),
+            get_sessionmaker(),
+            get_storage(),
+            get_settings(),
+            _voiceprints(),
+        )
+    except (KeyError, ValueError, VoiceprintsDisabled, DiarizationModelMissingError) as exc:
+        raise PermanentError(str(exc)) from exc
+
+
 HANDLERS: dict[str, Handler] = {
     "ping": ping,
     "transcribe": transcribe,
@@ -257,4 +314,7 @@ HANDLERS: dict[str, Handler] = {
     "mark_overdue": mark_overdue,
     "answer_question": answer_question,
     "purge_files": purge_files,
+    "identify_speakers": identify_speakers,
+    "enroll_voice": enroll_voice,
+    "learn_voice": learn_voice,
 }

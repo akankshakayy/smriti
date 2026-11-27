@@ -17,13 +17,14 @@ from smriti_backend.agent.harness import STOP_MESSAGES, AgentStopped
 from smriti_backend.agent.models import StopReason
 from smriti_backend.auth.models import User
 from smriti_backend.context.assembler import Source, Switches
-from smriti_backend.conversations.models import Conversation, SpeakerName, TranscriptSegment
+from smriti_backend.conversations.models import Conversation, TranscriptSegment
 from smriti_backend.guardrails.output import scrub_text
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.llm import AIDisabledError
 from smriti_backend.pii.service import redacted_texts
 from smriti_backend.qa.agent import QAAgent
 from smriti_backend.qa.models import DONE, Question, QuestionSource, QuestionStatus
+from smriti_backend.speaker_id.labels import speakers_of
 
 STAGE = "answer_question"
 # Sources a user may switch off for a question (the question and the passages
@@ -188,23 +189,20 @@ def view(db: Session, user: User, row: Question) -> QuestionView:
         return QuestionView(row, status, True, [], [], error)
     segment_ids = [uuid.UUID(s) for claim in row.claims or [] for s in claim.get("segment_ids", [])]
     segments = {
-        str(seg.id): (seg, title, name)
-        for seg, title, name in db.execute(
+        str(seg.id): (seg, title)
+        for seg, title in db.execute(
             restrict_to_accessible(
-                select(TranscriptSegment, Conversation.title, SpeakerName.display_name)
+                select(TranscriptSegment, Conversation.title)
                 .join(Conversation, Conversation.id == TranscriptSegment.conversation_id)
-                .outerjoin(
-                    SpeakerName,
-                    (SpeakerName.conversation_id == TranscriptSegment.conversation_id)
-                    & (SpeakerName.speaker_label == TranscriptSegment.speaker_label),
-                )
                 .where(TranscriptSegment.id.in_(segment_ids)),
                 user,
                 TranscriptSegment.conversation_id,
             )
         )
     }
-    texts = redacted_texts(db, [seg for seg, _, _ in segments.values()])
+    texts = redacted_texts(db, [seg for seg, _ in segments.values()])
+    # The speaker as corrected in the speaker editor, and its confirmed name (10.14).
+    speakers = speakers_of(db, [seg for seg, _ in segments.values()])
     claims = []
     for claim in row.claims or []:
         citations = []
@@ -212,7 +210,8 @@ def view(db: Session, user: User, row: Question) -> QuestionView:
             found = segments.get(sid)
             if found is None:
                 continue
-            seg, title, name = found
+            seg, title = found
+            label, name = speakers[seg.id]
             citations.append(
                 {
                     "segment_id": sid,
@@ -220,7 +219,7 @@ def view(db: Session, user: User, row: Question) -> QuestionView:
                     "conversation_title": title,
                     "start_ms": seg.start_ms,
                     "end_ms": seg.end_ms,
-                    "speaker": name or seg.speaker_label,
+                    "speaker": name or label,
                     "source": seg.source.value if seg.source else None,
                     "text": texts[seg.id],
                 }
