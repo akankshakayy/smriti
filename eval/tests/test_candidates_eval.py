@@ -173,3 +173,100 @@ def test_coverage_counts_words_lines_and_speech_seconds(tmp_path: Path) -> None:
     table = draft_coverage.format_tables(result)
     assert "coverage, not accuracy" in table and "4 / 2 / 6" in table
     assert "एक" not in table  # counts only, never the text
+
+
+# --- shrinking and IndicConformer (4.13) --------------------------------------------
+
+
+def test_shrunk_drafts_get_a_suffix_and_never_replace_the_float32_ones() -> None:
+    assert candidates.draft_name("indic_transcribe_core", "pieces", settings()) == (
+        "indic_transcribe_core_native_pieces"
+    )
+    bf16 = settings(candidate_dtype="bfloat16")
+    assert candidates.draft_name("indic_transcribe_flex", "turns", bf16) == (
+        "indic_transcribe_flex_mixed_turns_bf16"
+    )
+    int8 = settings(candidate_quantization="int8_dynamic")
+    assert candidates.draft_name("indic_transcribe_core", "turns", int8).endswith("_turns_int8")
+    onnx = settings(candidate_quantization="onnx_int8_encoder")
+    assert candidates.draft_name("indic_transcribe_core", "pieces", onnx).endswith("_onnx_int8")
+    # IndicConformer runs its shipped ONNX graphs: named by decoder, never suffixed.
+    assert candidates.draft_name("indic_conformer", "pieces", onnx) == "indic_conformer_rnnt_pieces"
+    ctc = settings(indic_conformer_decoder="ctc")
+    assert candidates.draft_name("indic_conformer", "turns", ctc) == "indic_conformer_ctc_turns"
+
+
+def test_the_float32_draft_of_each_shrunk_one() -> None:
+    from smriti_eval.__main__ import shrunk_base
+
+    assert shrunk_base("indic_transcribe_core_native_pieces_onnx_int8") == (
+        "indic_transcribe_core_native_pieces"
+    )
+    assert shrunk_base("indic_transcribe_core_native_pieces_int8") == (
+        "indic_transcribe_core_native_pieces"
+    )
+    assert (
+        shrunk_base("indic_transcribe_flex_mixed_turns_bf16") == "indic_transcribe_flex_mixed_turns"
+    )
+    assert shrunk_base("sarvam") is None
+
+
+def _write(call: Path, name: str, texts: list[str]) -> None:
+    lines = [
+        DraftLine("call", i * 1000, i * 1000 + 900, "Speaker 1", t) for i, t in enumerate(texts)
+    ]
+    write_draft(call, Draft(name, "p", "m", True, "today", "", lines))
+
+
+def test_agreement_is_wer_against_the_float32_draft(tmp_path: Path) -> None:
+    one, two = make_call(tmp_path, "sahayak-call-1"), make_call(tmp_path, "sahayak-call-2")
+    _write(one, "x_pieces", ["हाँ जी मैडम", "मेल नहीं आया"])
+    _write(one, "x_pieces_int8", ["हाँ जी मैडम", "मेल नहीं आया"])
+    _write(two, "x_pieces", ["one two three four"])
+    _write(two, "x_pieces_int8", ["one two tree four"])
+    result = candidates.agreement([one, two], "x_pieces", "x_pieces_int8")
+    assert result["calls"] == 2 and result["identical_calls"] == 1
+    assert result["wer_basic"] == pytest.approx(1 / 10, abs=1e-4)  # 1 error in 10 words
+    assert "not accuracy" in result["note"]
+    assert [r["identical"] for r in result["rows"]] == [True, False]
+
+
+def test_timing_only_runs_every_variant_and_writes_nothing(tmp_path: Path) -> None:
+    call = make_call(tmp_path, "sahayak-call-1")
+    s = settings()
+    candidates.draft_call(call, FakeTranscriber(), FakeDiarizer(TURNS), s)
+    before = sorted(p.name for p in (call / "drafts").iterdir())
+    stats = candidates.draft_call(call, FakeTranscriber(), FakeDiarizer(TURNS), s, write=False)
+    assert stats is not None and set(stats.asr_s) == {"pieces", "turns"}
+    assert sorted(p.name for p in (call / "drafts").iterdir()) == before
+
+
+def test_the_sequential_pipeline_unloads_the_diarizer_before_loading_the_recognizer(
+    tmp_path: Path,
+) -> None:
+    calls = [make_call(tmp_path, "sahayak-call-1"), make_call(tmp_path, "sahayak-call-2")]
+    order: list[str] = []
+
+    def diarizer() -> FakeDiarizer:
+        order.append("diarizer")
+        return FakeDiarizer(TURNS)
+
+    def transcriber() -> FakeTranscriber:
+        order.append("recognizer")
+        return FakeTranscriber()
+
+    result = candidates.sequential_memory(calls, diarizer, transcriber, settings())
+    assert order == ["diarizer", "recognizer"]
+    assert result["calls"] == 2 and result["audio_s"] == pytest.approx(24.0)
+    assert result["pipeline_peak_mb"] >= result["peak_after_diarize_mb"] > 0
+
+
+def test_int8_dynamic_quantizes_every_linear_layer() -> None:
+    torch = pytest.importorskip("torch")
+    from smriti_worker.candidates.indic import quantize_linear_int8
+
+    model = torch.nn.Sequential(torch.nn.Linear(8, 8), torch.nn.ReLU(), torch.nn.Linear(8, 2))
+    quantize_linear_int8(model, "float32")
+    assert all("quantized" in type(m).__module__ for m in (model[0], model[2]))
+    with pytest.raises(ValueError):
+        quantize_linear_int8(torch.nn.Linear(2, 2), "bfloat16")

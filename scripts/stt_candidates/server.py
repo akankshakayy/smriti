@@ -6,6 +6,7 @@ on the server (eval-data), the models are downloaded there, nothing is sent anyw
     server.py upload   # committed HEAD -> ~/conversational_intelligence/stt-candidates
     server.py setup    # uv env + candidate packages + diarization models
     server.py run -- candidate-drafts --asr-provider tara
+    server.py queue jobs.txt   # several jobs, one after another (see `queue`)
     server.py status   # running jobs and the end of their logs
     server.py fetch    # results/candidates -> eval/results/candidates
 
@@ -77,7 +78,13 @@ def setup() -> int:
         f"{UV} pip install -r scripts/stt_candidates/requirements.txt "
         "--extra-index-url https://download.pytorch.org/whl/cpu "
         "--index-strategy unsafe-best-match && "
-        ".venv/bin/python scripts/download_diarization_models.py"
+        ".venv/bin/python scripts/download_diarization_models.py && "
+        # Indic-Transcribe needs transformers 4.x: its own environment.
+        f"( [ -x .venv-indic/bin/python ] || {UV} venv --python 3.11 .venv-indic ) && "
+        f"{UV} pip install --python .venv-indic -e backend -e worker -e eval "
+        "-r scripts/stt_candidates/requirements-indic.txt "
+        "--extra-index-url https://download.pytorch.org/whl/cpu "
+        "--index-strategy unsafe-best-match"
     )
 
 
@@ -95,9 +102,58 @@ def run(args: list[str]) -> int:
     )
 
 
+def queue(path: str) -> int:
+    """Run the jobs in a local file one after another in the background. One job per
+    line: `[indic] [KEY=VALUE ...] -- <smriti_eval arguments>`; `indic` uses the
+    transformers-4 environment (.venv-indic), KEY=VALUE overrides a setting for that
+    job (e.g. CANDIDATE_THREADS=4 CANDIDATE_QUANTIZATION=int8_dynamic)."""
+    lines = []
+    for n, raw in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), start=1):
+        raw = raw.strip()
+        if not raw or raw.startswith("#"):
+            continue
+        head, sep, args = raw.partition("--")
+        words = head.split()
+        if not sep or not args.split():
+            print(f"line {n}: needs '-- <smriti_eval arguments>'", file=sys.stderr)
+            return 2
+        venv = ".venv-indic" if words[:1] == ["indic"] else ".venv"
+        env = [w for w in words if w != "indic"]
+        if any("=" not in w or not w.split("=", 1)[0].isidentifier() for w in env):
+            print(f"line {n}: settings must be KEY=VALUE", file=sys.stderr)
+            return 2
+        argv = args.split()
+        label = "-".join(w.split("=", 1)[1].lower() for w in env if w.startswith("CANDIDATE_"))
+        name = "-".join(
+            [a.strip("-") for a in argv if a.replace("_", "").replace("-", "").isalnum()][:3]
+            + ([label] if label else [])
+        )
+        quoted = " ".join(f"'{a}'" for a in argv)
+        threads = next(
+            (w.split("=", 1)[1] for w in env if w.startswith("CANDIDATE_THREADS=")), str(THREADS)
+        )
+        lines.append(
+            f'echo "== $(date -Is) {name}" >> logs/queue.out; '
+            f"env {' '.join(env)} OMP_NUM_THREADS={threads} MKL_NUM_THREADS={threads} "
+            f"/usr/bin/time -v {venv}/bin/python -m smriti_eval {quoted} "
+            f"> logs/{name}.log 2>&1 < /dev/null"
+        )
+    script = (
+        f"cd ~/{REMOTE}\n" + "\n".join(lines) + '\necho "== $(date -Is) done" >> logs/queue.out\n'
+    )
+    code = _run(f"cat > ~/{REMOTE}/logs/queue.sh", stdin=script.encode())
+    if code:
+        return code
+    return _run(
+        f"cd ~/{REMOTE} && nohup bash logs/queue.sh > /dev/null 2>&1 < /dev/null & "
+        f"echo queued {len(lines)} jobs, see logs/queue.out"
+    )
+
+
 def status() -> int:
     return _run(
         f"cd ~/{REMOTE}; pgrep -af 'smriti_eval' | grep -v pgrep; "
+        "tail -n 5 logs/queue.out 2>/dev/null; "
         "for f in $(ls -t logs/*.log 2>/dev/null | head -3); do echo == $f; tail -n 4 $f; done"
     )
 
@@ -120,6 +176,8 @@ def main() -> int:
     commands = {"upload": upload, "setup": setup, "status": status, "fetch": fetch}
     if command == "run":
         return run(rest)
+    if command == "queue" and len(rest) == 1:
+        return queue(rest[0])
     if command in commands:
         return commands[command]()
     print(__doc__)

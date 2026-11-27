@@ -8,6 +8,8 @@ the transcribe stage: choosing one for production is plan 4.14, after the scores
 - tara: Trelis/tara (Whisper large-v3 fine-tune, Apache-2.0), Hindi mixed-code mode.
 - indic_transcribe_core / indic_transcribe_flex: Bodhan AI + AI4Bharat (Canary-1B-v2
   fine-tunes, Indic Open Model License v1.0, gated); flex in its mixed-script mode.
+- indic_conformer: AI4Bharat IndicConformer multilingual 600M (MIT, gated; ONNX graphs
+  run by onnxruntime), the smaller model.
 - tiron (diarizer only): Trelis/tiron + the TrelisResearch/tiron harness (Apache-2.0);
   its speaker turns are kept and its text is discarded.
 
@@ -22,7 +24,12 @@ from smriti_backend.settings import Settings
 from smriti_worker.asr import Transcriber
 from smriti_worker.diarization import Diarizer
 
-CANDIDATE_ASR_PROVIDERS = ("tara", "indic_transcribe_core", "indic_transcribe_flex")
+CANDIDATE_ASR_PROVIDERS = (
+    "tara",
+    "indic_transcribe_core",
+    "indic_transcribe_flex",
+    "indic_conformer",
+)
 CANDIDATE_DIARIZERS = ("tiron",)
 
 
@@ -35,6 +42,10 @@ def build_candidate_transcriber(name: str, settings: Settings) -> Transcriber:
         from smriti_worker.candidates.indic import IndicTranscribeTranscriber
 
         return IndicTranscribeTranscriber(settings, variant=name.rsplit("_", 1)[1])
+    if name == "indic_conformer":
+        from smriti_worker.candidates.indic_conformer import IndicConformerTranscriber
+
+        return IndicConformerTranscriber(settings)
     raise ValueError(f"unknown candidate recognizer {name!r}")
 
 

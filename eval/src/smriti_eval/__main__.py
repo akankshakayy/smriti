@@ -372,7 +372,9 @@ def _golden_draft(sample_ids: list[str]) -> int:
     return 0
 
 
-def _candidate_drafts(provider: str, variants: list[str] | None, sample_ids: list[str]) -> int:
+def _candidate_drafts(
+    provider: str, variants: list[str] | None, sample_ids: list[str], timing_only: bool = False
+) -> int:
     from smriti_eval import candidates
     from smriti_worker.candidates.base import peak_memory_mb
 
@@ -389,7 +391,12 @@ def _candidate_drafts(provider: str, variants: list[str] | None, sample_ids: lis
     load_mb = peak_memory_mb()
     for path in dirs:
         stats = candidates.draft_call(
-            path, transcriber, diarizer, settings, variants or candidates.VARIANTS
+            path,
+            transcriber,
+            diarizer,
+            settings,
+            variants or candidates.VARIANTS,
+            write=not timing_only,
         )
         if stats is None:
             print(f"{path.name}: drafts already there; skipped", flush=True)
@@ -405,18 +412,77 @@ def _candidate_drafts(provider: str, variants: list[str] | None, sample_ids: lis
             "device": settings.candidate_device,
             "dtype": settings.candidate_dtype,
             "threads": settings.candidate_threads,
+            "quantization": settings.candidate_quantization,
             "language": settings.candidate_language,
             "max_window_s": settings.candidate_max_window_seconds,
         },
+        "timing_only": timing_only,
         "load_s": round(load_s, 1),
         "memory_after_load_mb": round(load_mb),
         "peak_memory_mb": round(peak_memory_mb()),
         "totals": candidates.summarize_runs(calls),
         "calls": [c.to_json() for c in calls],
     }
-    path = candidates.write_results(f"drafts-{provider}", summary)
+    suffix = candidates.precision_suffix(provider, settings)
+    kind = "timing" if timing_only else "drafts"
+    name = "-".join(p for p in (kind, provider, suffix, f"t{settings.candidate_threads}") if p)
+    path = candidates.write_results(name, summary)
     print(json.dumps({k: v for k, v in summary.items() if k != "calls"}, indent=1))
     print(f"results: {path}")
+    return 0
+
+
+# Longest first: "_onnx_int8" also ends in "_int8".
+SHRUNK_SUFFIXES = ("_onnx_int8", "_bf16", "_fp16", "_int8")
+
+
+def shrunk_base(name: str) -> str | None:
+    """The float32 draft a shrunk draft is compared with, or None."""
+    for suffix in SHRUNK_SUFFIXES:
+        if name.endswith(suffix):
+            return name.removesuffix(suffix)
+    return None
+
+
+def _candidate_agreement(sample_ids: list[str]) -> int:
+    """Every shrunk draft (…_bf16, …_int8, …_onnx_int8) against its float32 draft."""
+    from smriti_eval import candidates
+
+    dirs = candidates.call_dirs(sample_ids)
+    names = {p.stem for d in dirs for p in (d / "drafts").glob("*.json")}
+    pairs = sorted((base, n) for n in names if (base := shrunk_base(n)) and base in names)
+    results = [candidates.agreement(dirs, base, other) for base, other in pairs]
+    for r in results:
+        print(
+            f"{r['other']} vs {r['base']}: {r['calls']} calls, {r['identical_calls']} identical, "
+            f"WER basic {r['wer_basic']}, romanized {r['wer_romanized']}"
+        )
+    print(f"results: {candidates.write_results('agreement', {'pairs': results})}")
+    return 0
+
+
+def _candidate_memory(provider: str, sample_ids: list[str]) -> int:
+    """The sequential pipeline's peak memory: diarize all, unload, then transcribe."""
+    from smriti_eval import candidates
+
+    settings = get_settings()
+    result = candidates.sequential_memory(
+        candidates.call_dirs(sample_ids),
+        lambda: diarizer_for(None),
+        lambda: transcriber_for(provider, settings),
+        settings,
+    )
+    result |= {
+        "provider": provider,
+        "host": {"node": platform.node(), "cpu_count": os.cpu_count()},
+        "threads": settings.candidate_threads,
+        "dtype": settings.candidate_dtype,
+        "quantization": settings.candidate_quantization,
+    }
+    print(json.dumps(result, indent=1))
+    suffix = candidates.precision_suffix(provider, settings)
+    name = "-".join(p for p in ("memory", provider, suffix, f"t{settings.candidate_threads}") if p)
+    print(f"results: {candidates.write_results(name, result)}")
     return 0
 
 
@@ -515,6 +581,18 @@ def main() -> int:
     cand.add_argument("--asr-provider", required=True, choices=all_asr_providers())
     cand.add_argument("--variant", action="append", choices=("pieces", "turns"))
     cand.add_argument("--sample", action="append", default=[])
+    cand.add_argument(
+        "--timing-only", action="store_true", help="time every variant, write no drafts"
+    )
+    agree = commands.add_parser(
+        "candidate-agreement", help="shrunk drafts vs float32 (WER, quality-loss proxy)"
+    )
+    agree.add_argument("--sample", action="append", default=[])
+    mem = commands.add_parser(
+        "candidate-memory", help="sequential pipeline peak memory (diarize, unload, transcribe)"
+    )
+    mem.add_argument("--asr-provider", required=True)
+    mem.add_argument("--sample", action="append", default=[])
     dcmp = commands.add_parser("diarizer-compare", help="Tiron vs sherpa-onnx on the golden calls")
     dcmp.add_argument("--sample", action="append", default=[])
     dcov = commands.add_parser("draft-coverage", help="words, lines, speech s per draft")
@@ -600,7 +678,11 @@ def _dispatch(args: argparse.Namespace) -> int:
         if args.command == "golden-draft":
             return _golden_draft(args.sample)
         if args.command == "candidate-drafts":
-            return _candidate_drafts(args.asr_provider, args.variant, args.sample)
+            return _candidate_drafts(args.asr_provider, args.variant, args.sample, args.timing_only)
+        if args.command == "candidate-agreement":
+            return _candidate_agreement(args.sample)
+        if args.command == "candidate-memory":
+            return _candidate_memory(args.asr_provider, args.sample)
         if args.command == "diarizer-compare":
             return _diarizer_compare(args.sample)
         if args.command == "draft-coverage":
