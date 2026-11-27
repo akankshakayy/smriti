@@ -1,4 +1,4 @@
-.PHONY: up down migrate dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-draft golden-pack golden-fetch golden-correct llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check
+.PHONY: up down migrate dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -104,6 +104,11 @@ golden-fetch: .env
 
 golden-correct: .env
 	uv run python -m smriti_eval correct
+
+# Every golden call with its audio and every draft side by side (127.0.0.1:8766; local
+# only, coverage not accuracy). Data stays in the git-ignored eval/golden.
+compare-page: .env
+	uv run python -m smriti_eval compare
 
 eval-sync: .env
 	python3 scripts/eval_sync.py
