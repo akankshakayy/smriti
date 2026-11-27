@@ -16,6 +16,7 @@ ship a module named indic_transcribe).
 import inspect
 import logging
 import sys
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from smriti_backend.settings import Settings
@@ -54,9 +55,10 @@ class IndicTranscribeTranscriber(WindowedTranscriber):
         repo, revision = self.repo
         s = self._settings
         mode = f" {self.mode}" if self.mode else ""
+        quantized = "" if s.candidate_quantization == "none" else f", {s.candidate_quantization}"
         return (
             f"indic-transcribe:{repo}@{revision[:12]}{mode} "
-            f"({s.candidate_device}, {s.candidate_dtype})"
+            f"({s.candidate_device}, {s.candidate_dtype}{quantized})"
         )
 
     def _load_model(self) -> None:
@@ -82,6 +84,10 @@ class IndicTranscribeTranscriber(WindowedTranscriber):
             options["torch_dtype"] = dtype
         logger.info("loading %s (%s)", self.model_name, ", ".join(options) or "defaults")
         self._asr = loader(str(path), **options)
+        if s.candidate_quantization == "int8_dynamic":
+            quantize_linear_int8(self._asr.model, s.candidate_dtype)
+        elif s.candidate_quantization == "onnx_int8_encoder":
+            onnx_int8_encoder(self._asr, s.candidate_model_dir / "onnx" / _slug(repo, revision), s)
 
     def _decode_window(self, samples: "np.ndarray") -> tuple[str, bool]:
         # The wrapper takes a 16 kHz float array as it is (read before use: rev pinned).
@@ -90,3 +96,151 @@ class IndicTranscribeTranscriber(WindowedTranscriber):
             options["mode"] = self.mode
         text = self._asr(samples, **options)
         return str(text), False
+
+
+# --- shrinking (4.13): int8 linear layers, or an int8 ONNX encoder ------------------
+
+# The longest audio the wrapper accepts (it refuses > 45 s); the ONNX export's
+# positional table is built for it, so any shorter input only slices that table.
+EXPORT_MAX_SECONDS = 45.0
+# Exported vs torch float encoder on a second length: larger = the export baked in a
+# shape, and the ONNX encoder is not used.
+EXPORT_MAX_ABS_DIFF = 1e-2
+
+
+def _slug(repo: str, revision: str) -> str:
+    return f"{repo.replace('/', '--')}@{revision[:12]}"
+
+
+def quantize_linear_int8(model: Any, dtype: str) -> None:  # noqa: ANN401 - torch module
+    """int8 weights for every nn.Linear (dynamic quantization: activations are
+    quantized on the fly), in place. CPU and float32 only."""
+    import torch
+
+    if dtype != "float32":
+        raise ValueError("int8_dynamic needs CANDIDATE_DTYPE=float32")
+    torch.ao.quantization.quantize_dynamic(
+        model, {torch.nn.Linear}, dtype=torch.qint8, inplace=True
+    )
+
+
+def _ort_encoder(session: Any, output_type: type) -> Any:  # noqa: ANN401 - torch module
+    """A torch module that stands in for the encoder: same call, same output type,
+    run by onnxruntime (no torch weights)."""
+    import torch
+
+    class OrtEncoder(torch.nn.Module):
+        main_input_name = "input_features"
+
+        def forward(self, input_features: Any, attention_mask: Any = None, **_: Any) -> Any:  # noqa: ANN401
+            if attention_mask is None:
+                attention_mask = torch.ones(
+                    input_features.shape[0], input_features.shape[2], dtype=torch.long
+                )
+            hidden, lengths = session.run(
+                ["last_hidden_state", "lengths"],
+                {
+                    "input_features": input_features.detach().float().cpu().numpy(),
+                    "attention_mask": attention_mask.detach().long().cpu().numpy(),
+                },
+            )
+            return output_type(
+                last_hidden_state=torch.from_numpy(hidden), lengths=torch.from_numpy(lengths)
+            )
+
+    return OrtEncoder()
+
+
+class _EncoderGraph:
+    """The torch encoder as a graph with plain tensor outputs (for the export)."""
+
+    def __init__(self, encoder: Any) -> None:  # noqa: ANN401
+        import torch
+
+        class Graph(torch.nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.encoder = encoder
+
+            def forward(self, input_features: Any, attention_mask: Any) -> Any:  # noqa: ANN401
+                out = self.encoder(input_features, attention_mask=attention_mask)
+                return out.last_hidden_state, out.lengths
+
+        self.module = Graph().eval()
+
+
+def onnx_int8_encoder(asr: Any, folder: Path, settings: Settings) -> None:  # noqa: ANN401
+    """Export the encoder to ONNX once (cached in CANDIDATE_MODEL_DIR/onnx), check it
+    against torch at a second input length, int8-quantize its weights and run it with
+    onnxruntime; the torch encoder's weights are then released. Raises if the export
+    does not hold for other lengths (it is then not used)."""
+    import numpy as np
+    import onnxruntime as ort
+    import torch
+    from onnxruntime.quantization import QuantType, quantize_dynamic
+
+    if settings.candidate_dtype != "float32":
+        raise ValueError("onnx_int8_encoder needs CANDIDATE_DTYPE=float32")
+    encoder = asr.model.model.encoder
+    rate = asr.fe.sample_rate
+    rng = np.random.default_rng(0)
+
+    def features(seconds: float) -> tuple[Any, Any]:
+        wav = torch.from_numpy((rng.standard_normal(int(seconds * rate)) * 0.1).astype("float32"))
+        return asr._features(wav)
+
+    folder.mkdir(parents=True, exist_ok=True)
+    plain, int8 = folder / "encoder.onnx", folder / "encoder.int8.onnx"
+    threads = settings.candidate_threads or 0
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = threads
+    if not int8.exists():
+        with torch.inference_mode():
+            longest, _ = features(EXPORT_MAX_SECONDS)
+            encoder.pos_enc.extend_pe(
+                encoder.pre_encode.calc_lengths(torch.tensor([longest.shape[2]])).item(),
+                longest.device,
+                torch.float32,
+            )
+        graph = _EncoderGraph(encoder).module
+        feats, mask = features(12.0)
+        logger.info("exporting the encoder to %s", plain)
+        torch.onnx.export(
+            graph,
+            (feats, mask),
+            str(plain),
+            input_names=["input_features", "attention_mask"],
+            output_names=["last_hidden_state", "lengths"],
+            dynamic_axes={
+                "input_features": {0: "batch", 2: "frames"},
+                "attention_mask": {0: "batch", 1: "frames"},
+                "last_hidden_state": {0: "batch", 1: "steps"},
+                "lengths": {0: "batch"},
+            },
+            opset_version=17,
+            dynamo=False,
+        )
+        # The export must hold for another length, or it baked in a shape.
+        check, check_mask = features(23.7)
+        with torch.inference_mode():
+            want = encoder(check, attention_mask=check_mask).last_hidden_state.numpy()
+        got = ort.InferenceSession(str(plain), options).run(
+            ["last_hidden_state"],
+            {"input_features": check.numpy(), "attention_mask": check_mask.numpy()},
+        )[0]
+        diff = float(np.abs(want - got).max()) if want.shape == got.shape else float("inf")
+        if diff > EXPORT_MAX_ABS_DIFF:
+            plain.unlink(missing_ok=True)
+            raise RuntimeError(
+                f"the exported encoder does not match torch at another length "
+                f"(shape {got.shape} vs {want.shape}, max diff {diff:.3g}): not used"
+            )
+        logger.info("export checked at another length (max diff %.2g); quantizing", diff)
+        quantize_dynamic(str(plain), str(int8), weight_type=QuantType.QInt8)
+    session = ort.InferenceSession(str(int8), options, providers=["CPUExecutionProvider"])
+    with torch.inference_mode():
+        feats, mask = features(2.0)
+        output_type = type(encoder(feats, attention_mask=mask))
+    asr.model.model.encoder = _ort_encoder(session, output_type)  # torch weights released
+    if asr.model.get_encoder() is not asr.model.model.encoder:
+        raise RuntimeError("generate() would not use the ONNX encoder")

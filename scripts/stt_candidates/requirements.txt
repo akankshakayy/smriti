@@ -15,3 +15,7 @@ librosa
 speechbrain
 # The Tiron harness (Apache-2.0), pinned to the commit that was read before use.
 tiron @ git+https://github.com/TrelisResearch/tiron@d249c5a81fc6e0f1ecd34fd30cf2519f06fe671c
+# AI4Bharat IndicConformer runs its shipped ONNX graphs (versions from its model card).
+onnx==1.20.1
+onnxruntime==1.20.1
+torchaudio

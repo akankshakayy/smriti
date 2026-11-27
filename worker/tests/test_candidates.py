@@ -190,7 +190,12 @@ def test_tiron_keeps_speaker_turns_and_drops_text() -> None:
 
 
 def test_registry_and_pinned_revisions() -> None:
-    assert CANDIDATE_ASR_PROVIDERS == ("tara", "indic_transcribe_core", "indic_transcribe_flex")
+    assert CANDIDATE_ASR_PROVIDERS == (
+        "tara",
+        "indic_transcribe_core",
+        "indic_transcribe_flex",
+        "indic_conformer",
+    )
     with pytest.raises(ValueError):
         build_candidate_transcriber("whisper", settings())
     with pytest.raises(ValueError):
@@ -201,6 +206,7 @@ def test_registry_and_pinned_revisions() -> None:
         s.tiron_revision,
         s.indic_transcribe_core_revision,
         s.indic_transcribe_flex_revision,
+        s.indic_conformer_revision,
     ):
         assert re.fullmatch(r"[0-9a-f]{40}", revision)  # an exact commit, never a branch
     assert all(not build_candidate_transcriber(n, s).is_cloud for n in CANDIDATE_ASR_PROVIDERS)

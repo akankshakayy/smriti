@@ -11,3 +11,6 @@ torchaudio
 sentencepiece
 soundfile
 huggingface_hub
+# The int8 ONNX encoder (CANDIDATE_QUANTIZATION=onnx_int8_encoder, 4.13).
+onnx
+onnxruntime

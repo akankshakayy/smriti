@@ -45,7 +45,7 @@ from smriti_eval.golden_import import (
     load_draft,
     write_draft,
 )
-from smriti_eval.metrics import der, total_ms
+from smriti_eval.metrics import der, total_ms, wer
 
 if TYPE_CHECKING:
     from smriti_backend.settings import Settings
@@ -64,11 +64,26 @@ MODE_OF = {
 SARVAM_DRAFT = "sarvam"
 
 
+def precision_suffix(provider: str, settings: Settings) -> str:
+    """ "" for the float32 baseline, else what was shrunk: bf16, fp16, int8, onnx_int8.
+    IndicConformer runs its shipped ONNX graphs as they are: no suffix."""
+    if provider == "indic_conformer":
+        return ""
+    parts = {"bfloat16": ["bf16"], "float16": ["fp16"]}.get(settings.candidate_dtype, [])
+    parts += {"int8_dynamic": ["int8"], "onnx_int8_encoder": ["onnx_int8"]}.get(
+        settings.candidate_quantization, []
+    )
+    return "_".join(parts)
+
+
 def draft_name(provider: str, variant: str, settings: Settings) -> str:
     mode = MODE_OF.get(provider, "")
     if provider == "indic_transcribe_flex":
         mode = settings.indic_transcribe_flex_mode
-    return "_".join(p for p in (provider, mode, variant) if p)
+    if provider == "indic_conformer":
+        mode = settings.indic_conformer_decoder
+    suffix = precision_suffix(provider, settings)
+    return "_".join(p for p in (provider, mode, variant, suffix) if p)
 
 
 def call_dirs(sample_ids: Sequence[str] = (), root: Path = GOLDEN_DIR) -> list[Path]:
@@ -141,12 +156,18 @@ def draft_call(
     settings: Settings,
     variants: Sequence[str] = VARIANTS,
     host: str | None = None,
+    write: bool = True,
 ) -> CallStats | None:
-    """Write the call's missing candidate drafts; None if every one already exists."""
+    """Write the call's missing candidate drafts; None if every one already exists.
+    write=False: timing only (every variant runs, nothing is written)."""
     if getattr(transcriber, "is_cloud", False):
         raise GoldenImportError(f"{transcriber.model_name} is a cloud recognizer: on-prem only")
     provider = str(getattr(transcriber, "provider", "faster_whisper"))
-    todo = [v for v in variants if not _has_draft(sample_dir, draft_name(provider, v, settings))]
+    todo = (
+        list(variants)
+        if not write
+        else [v for v in variants if not _has_draft(sample_dir, draft_name(provider, v, settings))]
+    )
     if not todo:
         return None
     lines: dict[str, list[DraftLine]] = {v: [] for v in todo}
@@ -177,7 +198,7 @@ def draft_call(
             lines["turns"] += _lines(track["source"], result.segments, labels)
             flags["turns"] += sum(s.window_token_limit_reached for s in result.segments)
     where = host or platform.node()
-    for variant in todo:
+    for variant in todo if write else ():
         how = (
             "one decode per speaker turn from the sherpa-onnx diarizer (same-speaker turns "
             f"< {turn_cuts.MERGE_GAP_MS} ms apart merged, cuts padded {turn_cuts.PAD_MS} ms); "
@@ -298,3 +319,110 @@ def compare_call(sample_dir: Path, ours: Diarizer, candidate: Diarizer) -> dict[
             }
         )
     return row
+
+
+# --- shrinking (4.13): agreement with float32, sequential memory -------------------
+
+
+def agreement(sample_dirs: Sequence[Path], base: str, other: str) -> dict[str, Any]:
+    """WER of draft `other` against draft `base` (the float32 output) per call and
+    pooled: how much shrinking changed the words. A proxy for quality loss, not
+    accuracy (the float32 draft is not a reference). Both script-exact (basic) and
+    script-folded (romanized) levels."""
+    rows = []
+    totals = {level: [0, 0] for level in ("basic", "romanized")}
+    for sample_dir in sample_dirs:
+        a, b = sample_dir / "drafts" / f"{base}.json", sample_dir / "drafts" / f"{other}.json"
+        if not (a.exists() and b.exists()):
+            continue
+        ref = " ".join(line.text for line in load_draft(a).lines)
+        hyp = " ".join(line.text for line in load_draft(b).lines)
+        row: dict[str, Any] = {"sample": sample_dir.name}
+        for level in totals:
+            rate = wer(ref, hyp, level)
+            totals[level][0] += rate.errors
+            totals[level][1] += rate.reference_length
+            row[f"wer_{level}"] = round(rate.rate, 4) if rate.rate is not None else None
+        row["identical"] = ref.split() == hyp.split()
+        rows.append(row)
+    return {
+        "base": base,
+        "other": other,
+        "note": "agreement with the float32 draft (quality-loss proxy), not accuracy",
+        "calls": len(rows),
+        "identical_calls": sum(r["identical"] for r in rows),
+        **{f"wer_{level}": round(e / n, 4) if n else None for level, (e, n) in totals.items()},
+        "rows": rows,
+    }
+
+
+def current_rss_mb() -> float | None:
+    """This process's resident memory now (Linux), to show what unloading released."""
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) / 1024
+    except OSError:
+        return None
+    return None
+
+
+def sequential_memory(
+    sample_dirs: Sequence[Path],
+    make_diarizer: Any,  # noqa: ANN401 - () -> Diarizer
+    make_transcriber: Any,  # noqa: ANN401 - () -> Transcriber
+    settings: Settings,
+) -> dict[str, Any]:
+    """The pipeline one stage at a time, as a small server would run it: diarize every
+    call, unload the diarizer, then load the recognizer and transcribe each call's
+    turns. Peak memory after each phase (the process peak never goes down, so the
+    last one is the pipeline's peak) and the resident memory after unloading."""
+    import gc
+
+    from smriti_worker.candidates.base import peak_memory_mb
+
+    start_mb = peak_memory_mb()
+    diarizer = make_diarizer()
+    audio: dict[str, list[tuple[str, Any, Any]]] = {}
+    t0 = time.monotonic()
+    for sample_dir in sample_dirs:
+        for track in _tracks(sample_dir):
+            with (sample_dir / track["audio"]).open("rb") as f:
+                pcm = turn_cuts.decode(f)
+            turns = diarizer.diarize(turn_cuts.wav_bytes(pcm))
+            audio.setdefault(sample_dir.name, []).append((track["source"], pcm, turns))
+    diarize_s = time.monotonic() - t0
+    after_diarize = peak_memory_mb()
+    del diarizer
+    gc.collect()
+    released = current_rss_mb()
+    transcriber = make_transcriber()
+    t0 = time.monotonic()
+    load = getattr(transcriber, "load", None)
+    if load:
+        load()
+    load_s = time.monotonic() - t0
+    after_load = peak_memory_mb()
+    max_cut_ms = round(settings.candidate_max_window_seconds * 1000) - 2 * turn_cuts.PAD_MS
+    audio_ms = 0
+    t0 = time.monotonic()
+    for tracks in audio.values():
+        for _source, pcm, turns in tracks:
+            audio_ms += len(pcm) * 1000 // turn_cuts.SAMPLE_RATE
+            cuts = turn_cuts.plan_cuts(turns, pcm, max_ms=max_cut_ms)
+            turn_cuts.transcribe_turns(transcriber, pcm, cuts)
+    asr_s = time.monotonic() - t0
+    return {
+        "model": transcriber.model_name,
+        "calls": len(audio),
+        "audio_s": round(audio_ms / 1000, 1),
+        "start_mb": round(start_mb),
+        "peak_after_diarize_mb": round(after_diarize),
+        "rss_after_unloading_diarizer_mb": round(released) if released else None,
+        "peak_after_recognizer_load_mb": round(after_load),
+        "pipeline_peak_mb": round(peak_memory_mb()),
+        "diarize_s": round(diarize_s, 1),
+        "load_s": round(load_s, 1),
+        "asr_s": round(asr_s, 1),
+        "asr_rtf": round(asr_s / (audio_ms / 1000), 3) if audio_ms else None,
+    }

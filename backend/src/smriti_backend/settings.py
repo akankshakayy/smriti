@@ -163,6 +163,16 @@ class Settings(BaseSettings):
     # flex output: native | mixed (Hindi in Devanagari, English and digits in Latin) |
     # romanized.
     indic_transcribe_flex_mode: Literal["native", "mixed", "romanized"] = "mixed"
+    # Shrinking Indic-Transcribe on CPU (4.13): none | int8_dynamic (int8 weights of
+    # every linear layer, torch dynamic quantization; needs float32) |
+    # onnx_int8_encoder (the encoder exported to ONNX and int8-quantized, run by
+    # onnxruntime; the decoder stays in torch). Drafts get a suffix (_bf16, _int8, ...).
+    candidate_quantization: Literal["none", "int8_dynamic", "onnx_int8_encoder"] = "none"
+    # AI4Bharat IndicConformer (MIT, gated: the HF_TOKEN account must accept its
+    # conditions). Multilingual 600M (22 Indian languages, no English); ctc or rnnt.
+    indic_conformer_model: str = "ai4bharat/indic-conformer-600m-multilingual"
+    indic_conformer_revision: str = "2a77d305038dfc502fd9464e7d028b90381976cb"
+    indic_conformer_decoder: Literal["ctc", "rnnt"] = "rnnt"
 
     # Speaker diarization (sherpa-onnx: pyannote segmentation + a speaker-embedding
     # model, both ONNX files; fetch them with `make diarization-models`).
