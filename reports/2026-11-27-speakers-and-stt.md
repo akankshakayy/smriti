@@ -5,7 +5,7 @@ Date: 2026-11-27 · Tasks: 4.13 (items 1-3), 10.11-10.15 (item 4) · Everything 
 | Item | Status |
 |---|---|
 | 1. Comparison page | **Done**, merged (`make compare-page`) |
-| 2. Shrink Indic-Transcribe | **Measured; the shrunk models are not usable as they are** (they repeat themselves). The last runs (bf16 drafts) are still going in the background. |
+| 2. Shrink Indic-Transcribe | **Measured; the shrunk int8 models are not usable as they are** (they repeat themselves). The bf16 drafts are still running on the R730 (bf16 is 6–7× slower here, so it is not a CPU option either way). |
 | 3. IndicConformer | **Dropped** on request (the gated model was never accessible); the code stays, unused |
 | 4. Speaker identification | **Done, live** (release r0010); 10.12's consent text waits for compliance |
 
@@ -74,7 +74,7 @@ A proxy, not accuracy: the float32 draft is not a reference.
 | core ONNX int8, pieces | 20 | 0 | 1.57 | 1.57 |
 | flex int8, pieces | 20 | 0 | 1.48 | 1.46 |
 | flex int8, turns | 20 | 0 | 1.54 | 1.52 |
-| flex ONNX int8, pieces | 12 (run in progress) | 0 | 3.19 | 3.19 |
+| flex ONNX int8, pieces | 20 | 0 | 3.74 | 3.74 |
 | bf16 (both models) | — | — | pending (running) | pending |
 
 The cause is **repetition loops**. Immediate word repeats over all 20 calls:
@@ -85,7 +85,7 @@ The cause is **repetition loops**. Immediate word repeats over all 20 calls:
 | core ONNX int8, pieces | 64 | 3,339 | 4,765 → 6,838 |
 | flex int8, pieces | 385 | 3,410 | 4,579 → 6,811 |
 | flex int8, turns | 82 | 4,755 | 4,710 → 8,447 |
-| flex ONNX int8, pieces | 385 | 8,918 | 4,579 → 9,718 |
+| flex ONNX int8, pieces (first 12 calls) | 385 (all 20) | 8,918 | 4,579 → 9,718 (12 calls) |
 
 **Conclusion:** per-tensor dynamic int8, whether of every linear layer or of the encoder alone, damages Indic-Transcribe enough that the decoder loops. The speed-up cannot be used as it is.
 
@@ -97,7 +97,7 @@ Next options, each to be measured the same way:
 
 Until one of these passes the agreement check, **float32 at 8 threads (RTF ≈ 0.4, peak 5.4 GB) is the CPU baseline.**
 
-Still running in the background (queue on the R730): the bf16 drafts of both models (pieces, all 20 calls), the rest of flex's ONNX drafts, and the final `candidate-agreement`. Their results land in `eval/results/candidates/`, and the drafts appear on the comparison page after `make eval-sync`.
+Flex's ONNX drafts finished at 16:00 and the agreement above covers all 20 calls (`20261127T103037Z-agreement.json`). Still running on the R730: the bf16 drafts of both models (pieces, all 20 calls) and a final `candidate-agreement`; they go in the next 4.13 report. Their results land in `eval/results/candidates/`, and the drafts appear on the comparison page after `make eval-sync`.
 
 ## 3. IndicConformer (dropped)
 
