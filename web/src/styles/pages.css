@@ -1093,7 +1093,10 @@ mark {
 .attendee-list li { display: flex; align-items: center; gap: 8px; font-weight: 750; overflow-wrap: anywhere; }
 .attendee-list li > span:first-child { flex: 1; min-width: 0; }
 .attendee-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-.seg-move { max-width: 150px; }
+.seg-move { width: auto; max-width: 132px; min-height: 26px; padding: 0 8px; font-size: 12px; flex: none; }
+.seg-speaker { white-space: nowrap; }
+.seg-head { flex-wrap: wrap; }
+.speaker-tools .select { width: auto; max-width: 220px; }
 .voice-status { display: flex; align-items: center; gap: 8px; font-weight: 800; margin: 0 0 6px; }
 .voice-consent { white-space: pre-wrap; font-size: 14px; line-height: 1.55; background: var(--surface-sunken); border-radius: var(--radius-sm); padding: 12px; overflow-wrap: anywhere; }
 .voice-reading { margin: 10px 0; padding: 12px 14px; border-left: 4px solid var(--accent-text); background: var(--surface-sunken); border-radius: var(--radius-sm); font-size: 16px; line-height: 1.6; font-weight: 650; }
