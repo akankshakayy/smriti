@@ -18,6 +18,7 @@ python -m smriti_eval golden-fetch <conversation id>... [--longest-in-room]  # a
 python -m smriti_eval golden-clips <conversation id>=<count>...   # from golden-fetch's copies
 python -m smriti_eval golden-draft [--sample ...]  # on-prem recognizer drafts (ASR_PROVIDER)
 python -m smriti_eval correct [--port 8765]       # correction page: you type the reference
+python -m smriti_eval compare [--port 8766]       # every draft side by side (coverage only)
 
 Open-source candidates (plan 4.13; on-prem only, extra packages in
 scripts/stt_candidates/requirements.txt):
@@ -521,6 +522,9 @@ def main() -> int:
     dcov.add_argument("--json", action="store_true", help="print JSON instead of tables")
     correct = commands.add_parser("correct", help="correction page (127.0.0.1)")
     correct.add_argument("--port", type=int, default=8765)
+    compare = commands.add_parser("compare", help="golden calls, every draft side by side")
+    compare.add_argument("--port", type=int, default=8766)
+    compare.add_argument("--root", type=Path, default=None, help="golden asr folder")
     draft = commands.add_parser("asr-draft", help="draft a golden sample from a stored recording")
     draft.add_argument("conversation_id", type=uuid.UUID)
     draft.add_argument("sample_name")
@@ -605,6 +609,12 @@ def _dispatch(args: argparse.Namespace) -> int:
             from smriti_eval.correct import serve
 
             serve(port=args.port)
+            return 0
+        if args.command == "compare":
+            from smriti_eval.compare import serve as serve_compare
+            from smriti_eval.golden import GOLDEN_DIR
+
+            serve_compare(args.root or GOLDEN_DIR, port=args.port)
             return 0
         if args.command == "all":
             return (
