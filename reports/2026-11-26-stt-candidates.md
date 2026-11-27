@@ -25,7 +25,19 @@ The three open-source candidates from the STT plan run **on premises** as evalua
 - **Speed:** Indic-Transcribe runs about 2.5× faster than real time on the CPU alone. Tara is too slow on the CPU (turns: 4.7× slower than real time) and needs the GPU.
 - **Coverage** (not accuracy): the per-turn variants produce about as many words as Sarvam. Faster-whisper produces about a third fewer. Word count says nothing about correctness: more words may also mean repetition or hallucination.
 - **No `window_token_limit_reached`** for Indic-Transcribe on any call.
-- **Tiron** (comparison still running on the server, about 9.6× slower than real time on the CPU). First call (110 s): 2 speakers (Sarvam 2, sherpa-onnx 3). DER against Sarvam's labels: sherpa-onnx 0.19, Tiron 0.28. DER between the two diarizers: 0.23. One call proves nothing; the full table will be added when the run ends (`server.py fetch`).
+### Tiron vs sherpa-onnx as diarizer (added 2026-11-27; `eval/results/candidates/20261126T140508Z-diarizer-compare.json`)
+
+Agreement only. Sarvam's speaker labels are another model's output, not a reference. Every call has 2 speakers (one RM, one CSP).
+
+| diarizer | RTF | right speaker count (2) | speakers found | DER vs Sarvam's labels (audio-weighted) | closer to Sarvam |
+|---|---:|---:|---:|---:|---:|
+| sherpa-onnx (current) | 0.19 | 5 / 20 | 1–8 | 0.33 | 14 / 20 calls |
+| Tiron (text discarded) | 4.4 (without the first call's download) | 12 / 20 | 1–3 | 0.40 | 6 / 20 calls |
+
+- DER between the two diarizers: 0.44. They disagree a lot, and neither is checked against verified turns.
+- Tiron's speaker counts are closer to the truth: sherpa-onnx often splits one voice into 3–8 speakers. But its turn boundaries match Sarvam's less well. It finds a single speaker on 4 calls.
+- Speed: about 23× slower than sherpa-onnx on the CPU (2 h 21 min for 28 min of audio, 13.7 GB peak). That is only workable on the GPU.
+- Not decidable until reference turns exist. Then score DER and cpWER per call. A likely cheap win either way is to cap sherpa-onnx at the known number of speakers for phone calls.
 
 ## Checks
 
@@ -36,7 +48,6 @@ Task tracker: the plan row for 4.13 was updated (In Progress, Start 2026-11-26, 
 ## Not done / open
 
 - **No accuracy scores yet.** All 20 calls are `to_correct` and 2 meeting samples are `draft`. Every WER comparison of Sarvam vs Indic vs Tara waits for typed, verified references (`make golden-correct`, 4.2). Until then, nothing here supports a choice between models.
-- The Tiron run must finish, then: `server.py fetch`, then add its table here.
 - The golden set covers phone calls only (in-room and online clips are deferred), so per-recording-type results are not possible yet.
 - GPU runs (bfloat16) once the server's GPU arrives. Tara and Tiron are only practical there.
 - The Indic-Transcribe licence needs legal review before it is offered as a service to anyone else (4.17).
