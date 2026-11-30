@@ -131,7 +131,33 @@ re-run was fully green.
 
 ## Deployment
 
-DEPLOY_RESULTS
+**r0012 is live** at https://indev.eko.in/smriti/ (`DEPLOY_OK_VERIFIED`). Migration 0040
+ran on start. The secrets `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and
+`INITIAL_ADMIN_EMAILS` were pushed from `.env` (write-only, never printed). The same two
+server items as before remain for IT: SSH is reachable from the project network, and no
+image scanner is configured.
+
+Checked on the live site:
+- `GET /api/auth/providers` says Google is on and password sign-in is still on.
+- `/api/auth/google/start` sends the browser to `accounts.google.com` with
+  `redirect_uri=https://indev.eko.in/smriti/api/auth/google/callback`, PKCE S256,
+  `hd=eko.co.in`, scope `openid email profile`, and no secret in the URL. The binding
+  cookie is HttpOnly, Secure, SameSite=Lax, and lasts 10 minutes.
+- Google opened its account sign-in page, not an error. The client is valid and the
+  redirect URI was accepted, so it looks registered already.
+- The login page was checked in light and dark, at 1440 and 390 px: the Google button,
+  the refusal message (removed from the address bar after it is read), no sideways
+  scroll, no console errors. The button text was underlined because it is a link. That
+  is fixed in `.btn`, which also fixes the other link-styled buttons, and shipped in the
+  next release.
+
+Not tested from here: a full real Google sign-in, which needs a person's Eko Google
+account.
+
+Known small point: the browser-binding cookie is set with `Path=/` on indev.eko.in, so
+for its 10 minutes it is also sent to other apps on that host. Its value is useless
+without the state and code, which never leave this flow. Narrowing the path needs the
+public path prefix and is left for when password sign-in is turned off.
 
 ## Tracker (manual section 5 checklist, row 3.10)
 

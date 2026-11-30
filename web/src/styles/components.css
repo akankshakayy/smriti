@@ -38,6 +38,7 @@
   border-radius: var(--radius-pill);
   font: inherit;
   font-weight: 800;
+  text-decoration: none; /* links styled as buttons (Sign in with Google) */
   color: var(--btn-fg);
   background: var(--btn-bg);
   box-shadow: var(--clay-sm);
