@@ -68,4 +68,16 @@ describe("AdminUsersPage", () => {
     expect(screen.getByRole("button", { name: /Copy all links/ })).toBeInTheDocument();
     await waitFor(() => expect(calls.find((c) => c.url.endsWith("/invite/bulk"))?.body).toMatchObject({ role: "member" }));
   });
+
+  it("says when making someone an admin waits for a second admin", async () => {
+    vi.stubGlobal("fetch", vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = init?.method === "PATCH" ? { ...PEOPLE[1], admin_grant_request_id: "r1" } : PEOPLE;
+      const status = init?.method === "PATCH" ? 202 : 200;
+      return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+    }));  // prettier-ignore
+    render(<AdminUsersPage />);
+    await userEvent.selectOptions(await screen.findByLabelText("Role of priya.s"), "admin");
+    expect(await screen.findByRole("status")).toHaveTextContent(/needs another admin's approval/);
+    expect(screen.getByLabelText("Role of root")).toBeDisabled();
+  });
 });

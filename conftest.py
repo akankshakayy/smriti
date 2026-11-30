@@ -1,6 +1,7 @@
 """Shared test setup. `test_engine` and `sessions` give integration tests in any
 package (backend, worker) a throwaway database built by the real migrations."""
 
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -13,6 +14,10 @@ from sqlalchemy.orm import Session, sessionmaker
 import smriti_backend.models  # noqa: F401  (registers all models on Base.metadata)
 from smriti_backend.db import Base
 from smriti_backend.settings import get_settings
+
+# Tests sign people in with passwords whatever the local .env says about Google
+# sign-in; tests of the switch set it explicitly.
+os.environ.setdefault("PASSWORD_LOGIN_ENABLED", "true")
 
 ALEMBIC_INI = Path(__file__).resolve().parent / "backend" / "alembic.ini"
 

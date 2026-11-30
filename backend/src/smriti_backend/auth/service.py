@@ -67,19 +67,30 @@ def create_local_user(
     return user
 
 
-def issue_tokens(session: Session, user: User, settings: Settings) -> TokenPair:
-    """Start a session for an authenticated user (any identity provider)."""
-    ttl = timedelta(minutes=settings.access_token_ttl_minutes)
+def issue_tokens(
+    session: Session,
+    user: User,
+    settings: Settings,
+    *,
+    session_expires_at: datetime | None = None,
+) -> TokenPair:
+    """Start a session for an authenticated user (any identity provider). A new
+    sign-in ends SESSION_MAX_HOURS from now; a refresh passes on its session's end,
+    so neither token ever outlives the sign-in."""
+    now = datetime.now(UTC)
+    ends = session_expires_at or now + timedelta(hours=settings.session_max_hours)
+    ttl = min(timedelta(minutes=settings.access_token_ttl_minutes), ends - now)
     refresh = new_refresh_token()
     session.add(
         RefreshToken(
             user_id=user.id,
             token_hash=hash_refresh_token(refresh),
-            expires_at=datetime.now(UTC) + timedelta(days=settings.refresh_token_ttl_days),
+            expires_at=min(now + timedelta(days=settings.refresh_token_ttl_days), ends),
+            session_expires_at=ends,
         )
     )
     access = create_access_token(user.id, settings.jwt_secret.get_secret_value(), ttl)
-    return TokenPair(access, refresh, int(ttl.total_seconds()))
+    return TokenPair(access, refresh, max(int(ttl.total_seconds()), 0))
 
 
 def rotate_refresh_token(
@@ -101,14 +112,14 @@ def rotate_refresh_token(
     if stored.revoked_at is not None:
         revoke_all_refresh_tokens(session, stored.user_id)
         raise InvalidRefreshTokenError("refresh token reuse detected; all sessions revoked")
-    if stored.expires_at <= now:
-        raise InvalidRefreshTokenError("refresh token expired")
+    if stored.expires_at <= now or stored.session_expires_at <= now:
+        raise InvalidRefreshTokenError("refresh token expired; sign in again")
     user = session.get(User, stored.user_id)
     if user is None or not user.is_active:
         raise InvalidRefreshTokenError("user is inactive")
 
     stored.revoked_at = now
-    return user, issue_tokens(session, user, settings)
+    return user, issue_tokens(session, user, settings, session_expires_at=stored.session_expires_at)
 
 
 def revoke_all_refresh_tokens(session: Session, user_id: uuid.UUID) -> None:

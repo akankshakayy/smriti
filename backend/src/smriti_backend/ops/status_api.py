@@ -20,8 +20,9 @@ from sqlalchemy import func, select
 from smriti_backend.api.deps import AppSettings, DbSession
 from smriti_backend.asr_usage import usage as sarvam_usage
 from smriti_backend.audit.logger import record
-from smriti_backend.audit.models import AuditAction
+from smriti_backend.audit.models import AuditAction, AuditLog, AuditOutcome
 from smriti_backend.auth.dependencies import AdminUser
+from smriti_backend.auth.models import User
 from smriti_backend.cloud import active_cloud_providers
 from smriti_backend.conversations.models import Transcript
 from smriti_backend.conversations.versions import current_transcript_ids
@@ -48,6 +49,9 @@ class StatusOut(BaseModel):
     # Speech recognition (plan 4.11): the provider chain, the Sarvam credit meter and
     # how many meetings' current transcript came from a fallback.
     asr: dict[str, Any] = {}
+    # Sign-in (plan 3.10): Google on or off, password sign-in on or off, and every
+    # use of the emergency admin's password in the last 30 days.
+    sign_in: dict[str, Any] = {}
 
 
 @router.get("/status", response_model=StatusOut)
@@ -115,6 +119,30 @@ def status(admin: AdminUser, db: DbSession, settings: AppSettings, request: Requ
         "fallback_meetings": fallbacks or 0,
     }
 
+    emergency = db.execute(
+        select(AuditLog.occurred_at, User.username, AuditLog.ip_address)
+        .join(User, User.id == AuditLog.actor_user_id)
+        .where(
+            AuditLog.action == AuditAction.LOGIN,
+            AuditLog.outcome == AuditOutcome.SUCCESS,
+            AuditLog.details["emergency_admin"].as_boolean().is_(True),
+            AuditLog.occurred_at >= now - timedelta(days=30),
+        )
+        .order_by(AuditLog.occurred_at.desc())
+        .limit(50)
+    ).all()
+    sign_in = {
+        "google": settings.google_configured,
+        "google_domain": settings.google_allowed_domain,
+        "password": settings.password_login_on,
+        "emergency_admin_configured": bool(settings.break_glass_admin_email),
+        "admin_grant_requires_approval": settings.admin_grant_requires_approval,
+        "session_max_hours": settings.session_max_hours,
+        "emergency_logins": [
+            {"at": at, "username": username, "ip": ip} for at, username, ip in emergency
+        ],
+    }
+
     healthy = all(v == "ok" for v in checks.values()) and (backup is None or bool(backup["ok"]))
     record(
         db,
@@ -142,4 +170,5 @@ def status(admin: AdminUser, db: DbSession, settings: AppSettings, request: Requ
         backup=backup,
         disk=disk,
         asr=asr,
+        sign_in=sign_in,
     )

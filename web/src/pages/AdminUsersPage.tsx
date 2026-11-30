@@ -36,11 +36,19 @@ export function AdminUsersPage() {
   const [dialog, setDialog] = useState<"one" | "many">();
   const [link, setLink] = useState<SetupLink>();
   const [error, setError] = useState<string>();
+  const [notice, setNotice] = useState<string>();
 
   async function update(user: AdminUser, change: Partial<{ role: Role; is_active: boolean }>) {
     setError(undefined);
+    setNotice(undefined);
     try {
-      await api.adminUpdateUser(user.id, change);
+      const result = await api.adminUpdateUser(user.id, change);
+      if (result.admin_grant_request_id) {
+        setNotice(
+          `Making ${user.display_name || user.username} an admin needs another admin's approval. ` +
+            "The request is waiting under Approval requests.",
+        );
+      }
       await users.reload();
     } catch (err) {
       setError((err as Error).message);
@@ -79,6 +87,11 @@ export function AdminUsersPage() {
       <section className="clay card">
         <div className="stack">
           <ErrorAlert error={error ?? users.error} />
+          {notice && (
+            <div className="alert alert-info" role="status">
+              {notice}
+            </div>
+          )}
           {users.loading && !users.data ? (
             <Loading label="Loading people" />
           ) : (
@@ -105,6 +118,7 @@ export function AdminUsersPage() {
                             <div className="faint" style={{ fontSize: 12.5 }}>
                               @{u.username}
                               {u.email ? ` · ${u.email}` : ""}
+                              {u.google ? " · Google" : ""}
                             </div>
                           </div>
                         </div>
@@ -115,6 +129,7 @@ export function AdminUsersPage() {
                           style={{ minHeight: 38, width: 130 }}
                           value={u.role}
                           disabled={u.id === me.id}
+                          title={u.id === me.id ? "Nobody can change their own role" : undefined}
                           onChange={(e) => update(u, { role: e.target.value as Role })}
                           aria-label={`Role of ${u.username}`}
                         >

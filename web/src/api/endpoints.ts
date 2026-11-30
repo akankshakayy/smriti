@@ -1,4 +1,4 @@
-import { rawRequest, request, tokens, upload } from "./client";
+import { API_BASE, rawRequest, request, tokens, upload } from "./client";
 import type {
   AppNotification,
   PendingProposal,
@@ -28,6 +28,8 @@ import type {
   TrackSource,
   User,
   AdminUser,
+  SignInProviders,
+  UserChange,
   BulkInviteRow,
   SetupLink,
   SetupLinkInfo,
@@ -47,6 +49,16 @@ export async function login(username: string, password: string): Promise<void> {
 }
 
 export const me = () => request<User>("/auth/me");
+
+export const signInProviders = () => request<SignInProviders>("/auth/providers");
+
+/** Where "Sign in with Google" goes: the server sends the browser on to Google. */
+export const googleStartUrl = () => `${API_BASE}/auth/google/start`;
+
+/** Trade the one-time hand-off code from Google's redirect for Smriti's tokens. */
+export async function completeGoogleSignIn(handoff: string): Promise<void> {
+  tokens.set(await request<TokenResponse>("/auth/google/complete", { method: "POST", json: { handoff } }));
+}
 
 export const savePreferences = (prefs: { ui_theme: "light" | "dark" | "system" }) =>
   request<User>("/auth/me/preferences", { method: "PUT", json: prefs });
@@ -183,6 +195,15 @@ export interface SystemStatus {
     sarvam_budget_percent: number | null;
     fallback_meetings: number;
   };
+  sign_in?: {
+    google: boolean;
+    google_domain: string;
+    password: boolean;
+    emergency_admin_configured: boolean;
+    admin_grant_requires_approval: boolean;
+    session_max_hours: number;
+    emergency_logins: { at: string; username: string; ip: string | null }[];
+  };
 }
 
 // Re-transcribe with Sarvam (owner or admin; plan 4.11).
@@ -286,7 +307,7 @@ export const setPasswordWithLink = (token: string, password: string) =>
 export const adminUpdateUser = (
   userId: string,
   body: Partial<{ display_name: string; role: Role; is_active: boolean; password: string }>,
-) => request<User>(`/admin/users/${userId}`, { method: "PATCH", json: body });
+) => request<UserChange>(`/admin/users/${userId}`, { method: "PATCH", json: body });
 
 // Inline editing (plan 14.3).
 export const getEditableLine = (cid: string, sid: string) =>

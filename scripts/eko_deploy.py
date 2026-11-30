@@ -37,7 +37,16 @@ GENERATED = {  # created once on the server, never copied from the laptop
     # Lost key = voiceprints unreadable (people re-enroll); it is never rotated silently.
     "VOICEPRINT_KEY": lambda: base64.b64encode(secrets.token_bytes(32)).decode(),
 }
-FROM_ENV = ("SARVAM_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLOUD_ALLOWED_RECORDINGS")
+FROM_ENV = (
+    "SARVAM_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLOUD_ALLOWED_RECORDINGS",
+    # Google sign-in (plan 3.10): the OAuth client from IT, and who starts as admin.
+    "GOOGLE_CLIENT_ID",
+    "GOOGLE_CLIENT_SECRET",
+    "INITIAL_ADMIN_EMAILS",
+    "BREAK_GLASS_ADMIN_EMAIL",
+)
 
 
 def env_values() -> dict[str, str]:
