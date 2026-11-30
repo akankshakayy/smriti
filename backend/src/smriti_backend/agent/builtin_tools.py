@@ -81,7 +81,7 @@ def search_transcripts(ctx: ToolContext, args: SearchArgs) -> list[dict[str, obj
         args.conversation_id,
         # What this tool finds goes to the agent's LLM: with a cloud LLM, only the
         # meetings allowed for it (CLAUDE.md rule 1), as a SQL condition.
-        only_conversations=_only(llm_cloud_scope(settings), args.conversation_ids),
+        only_conversations=_only(llm_cloud_scope(settings, ctx.db), args.conversation_ids),
     )
     results = search(
         ctx.db,
@@ -141,7 +141,7 @@ def get_summary(ctx: ToolContext, args: ConversationArgs) -> dict[str, object]:
         Summary.conversation_id == args.conversation_id,
         Summary.transcript_id.in_(current_transcript_ids()),
     )
-    scope = llm_cloud_scope(get_settings())
+    scope = llm_cloud_scope(get_settings(), ctx.db)
     if scope is not None:  # a cloud LLM sees only allowed meetings (rule 1)
         stmt = stmt.where(Summary.conversation_id.in_(list(scope)))
     summary = ctx.db.scalars(

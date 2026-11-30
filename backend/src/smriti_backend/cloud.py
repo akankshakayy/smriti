@@ -2,12 +2,15 @@
 
 A cloud provider (LLM_PROVIDER=claude_cli, ASR_PROVIDER=sarvam) may process a
 recording only when ENVIRONMENT=development and the recording's conversation id
-is in CLOUD_ALLOWED_RECORDINGS. Everything else is refused before anything is
-sent (fail closed). Pilot and production stay fully on premises.
+is in its organization's cloud allow-list (plan 22.2; the operator organization's
+default is CLOUD_ALLOWED_RECORDINGS; a list counts only its own meetings).
+Everything else is refused before anything is sent (fail closed). Pilot and
+production stay fully on premises.
 
-    check_allowed(settings, {conversation_id}, what="Sarvam speech-to-text")
+    allowed = allowed_meetings(db, settings)
+    check_allowed(settings, {conversation_id}, what="Sarvam speech-to-text", allowed=allowed)
     meetings_in(db, ids)          # the meetings a set of ids (segments, chunks, ...) belong to
-    llm_cloud_scope(settings)     # None (on-prem LLM) or the meetings the cloud LLM may see
+    llm_cloud_scope(settings, db) # None (on-prem LLM) or the meetings the cloud LLM may see
 """
 
 import re
@@ -39,12 +42,22 @@ def llm_is_cloud(settings: Settings) -> bool:
     return settings.llm_provider in CLOUD_LLM_PROVIDERS
 
 
-def llm_cloud_scope(settings: Settings) -> frozenset[uuid.UUID] | None:
+def allowed_meetings(db: Session, settings: Settings) -> frozenset[uuid.UUID]:
+    """Every meeting a cloud provider may process: none outside development; else each
+    organization's allow-list, counting only that organization's own meetings."""
+    if not is_development(settings):
+        return frozenset()
+    from smriti_backend.orgs.config import all_cloud_allowed
+
+    return all_cloud_allowed(db, settings)
+
+
+def llm_cloud_scope(settings: Settings, db: Session) -> frozenset[uuid.UUID] | None:
     """None when the LLM runs on premises (no restriction). Otherwise the meetings
-    the cloud LLM may see: the allow-list in development, none anywhere else."""
+    the cloud LLM may see: the allow-lists in development, none anywhere else."""
     if not llm_is_cloud(settings):
         return None
-    return settings.cloud_allowed_recordings if is_development(settings) else frozenset()
+    return allowed_meetings(db, settings)
 
 
 def active_cloud_providers(settings: Settings) -> list[str]:
@@ -56,18 +69,26 @@ def active_cloud_providers(settings: Settings) -> list[str]:
     return active
 
 
-def check_allowed(settings: Settings, conversation_ids: Iterable[uuid.UUID], *, what: str) -> None:
-    """Raise CloudNotAllowedError unless every meeting is allowed for cloud use."""
+def check_allowed(
+    settings: Settings,
+    conversation_ids: Iterable[uuid.UUID],
+    *,
+    what: str,
+    allowed: frozenset[uuid.UUID],
+) -> None:
+    """Raise CloudNotAllowedError unless every meeting is allowed for cloud use
+    (`allowed`: `allowed_meetings(db, settings)`)."""
     if not is_development(settings):
         raise CloudNotAllowedError(
             f"{what} is a cloud provider: allowed only with ENVIRONMENT=development "
             f"(this install is {settings.environment!r}); nothing was sent"
         )
-    refused = sorted(str(c) for c in set(conversation_ids) - settings.cloud_allowed_recordings)
+    refused = sorted(str(c) for c in set(conversation_ids) - allowed)
     if refused:
         raise CloudNotAllowedError(
-            f"{what} is a cloud provider and {len(refused)} meeting(s) are not in "
-            f"CLOUD_ALLOWED_RECORDINGS ({', '.join(refused)}); nothing was sent"
+            f"{what} is a cloud provider and {len(refused)} meeting(s) are not in their "
+            f"organization's cloud allow-list (CLOUD_ALLOWED_RECORDINGS) "
+            f"({', '.join(refused)}); nothing was sent"
         )
 
 

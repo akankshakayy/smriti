@@ -21,7 +21,6 @@ from smriti_backend.api.deps import AppSettings, DbSession
 from smriti_backend.asr_usage import usage as sarvam_usage
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction, AuditLog, AuditOutcome
-from smriti_backend.auth.dependencies import AdminUser
 from smriti_backend.auth.models import User
 from smriti_backend.cloud import active_cloud_providers
 from smriti_backend.conversations.models import Transcript
@@ -30,6 +29,7 @@ from smriti_backend.health import default_checks
 from smriti_backend.jobs.models import Job
 from smriti_backend.jobs.states import JobStatus
 from smriti_backend.ops.backup import last_backup
+from smriti_backend.orgs.scope import OperatorAdmin
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -55,7 +55,9 @@ class StatusOut(BaseModel):
 
 
 @router.get("/status", response_model=StatusOut)
-def status(admin: AdminUser, db: DbSession, settings: AppSettings, request: Request) -> StatusOut:
+def status(
+    admin: OperatorAdmin, db: DbSession, settings: AppSettings, request: Request
+) -> StatusOut:
     checks: dict[str, str] = {}
     for name, check in default_checks().items():
         try:

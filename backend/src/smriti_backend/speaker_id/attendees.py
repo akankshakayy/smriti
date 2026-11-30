@@ -41,7 +41,11 @@ def add_attendee(
     name = (item.display_name or "").strip()
     if item.user_id is not None:
         person = db.get(User, item.user_id)
-        if person is None or not person.is_active:
+        if (
+            person is None
+            or not person.is_active
+            or person.organization_id != conversation.organization_id
+        ):
             raise AttendeeError("no such user")
         exists = db.scalars(
             select(MeetingAttendee).where(

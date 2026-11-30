@@ -295,7 +295,7 @@ class Assembler:
     ) -> AssembledContext:
         switches = switches or Switches()
         session_blocks, level, relevant_text = self._session(db, user, session, switches)
-        global_blocks = self._global(db, relevant_text, switches)
+        global_blocks = self._global(db, user, relevant_text, switches)
         workspace_blocks = self._workspace(db, user, relevant_text, session, switches)
         blocks = [
             replace(b, tokens=self._counter.count(b.text))
@@ -566,12 +566,18 @@ class Assembler:
 
     # --- global -------------------------------------------------------------------
 
-    def _global(self, db: Session, text: NormalizedText, switches: Switches) -> list[Block]:
+    def _global(
+        self, db: Session, user: User, text: NormalizedText, switches: Switches
+    ) -> list[Block]:
+        """The glossary and people directory of `user`'s organization (plan 22.1)."""
         if Layer.GLOBAL not in switches.layers:
             return []
         ranked: list[tuple[int, int, Block]] = []
         if switches.on(Source.GLOSSARY):
-            for term in db.scalars(select(GlossaryTerm)):
+            org_terms = select(GlossaryTerm).where(
+                GlossaryTerm.organization_id == user.organization_id
+            )
+            for term in db.scalars(org_terms):
                 found = (
                     mentions(text, [term.term, *term.aliases]) if switches.allows(term.id) else None
                 )
@@ -592,7 +598,8 @@ class Assembler:
                         )
                     )
         if switches.on(Source.PEOPLE):
-            for person in db.scalars(select(Person)):
+            org_people = select(Person).where(Person.organization_id == user.organization_id)
+            for person in db.scalars(org_people):
                 found = (
                     mentions(text, [person.name, *person.aliases])
                     if switches.allows(person.id)

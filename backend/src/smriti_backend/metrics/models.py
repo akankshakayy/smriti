@@ -9,9 +9,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base
+from smriti_backend.orgs.models import OrgScoped
 
 
-class TranscriptionRun(Base):
+class TranscriptionRun(OrgScoped, Base):
     """How one raw transcript version was made: audio length, recognition time,
     languages per track, billed seconds and every provider tried (reasons only, no
     error text). Written by the transcribe stage in the version's transaction;

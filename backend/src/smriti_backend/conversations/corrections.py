@@ -20,9 +20,10 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from smriti_backend.conversations.models import Transcript, TranscriptKind, TranscriptSegment
 from smriti_backend.db import Base
+from smriti_backend.orgs.models import OrgScoped
 
 
-class SegmentCorrection(Base):
+class SegmentCorrection(OrgScoped, Base):
     """One correction of one line; the newest per line is its text. Never updated."""
 
     __tablename__ = "segment_corrections"

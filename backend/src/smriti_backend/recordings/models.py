@@ -13,6 +13,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.conversations.models import MeetingType, TrackSource
 from smriti_backend.db import Base, str_enum
+from smriti_backend.orgs.models import OrgScoped
 
 __all__ = ["AudioTrack", "TrackSource", "required_sources"]
 
@@ -23,7 +24,7 @@ def required_sources(meeting_type: MeetingType) -> set[TrackSource]:
     return {TrackSource.MIC}
 
 
-class AudioTrack(Base):
+class AudioTrack(OrgScoped, Base):
     __tablename__ = "audio_tracks"
     __table_args__ = (UniqueConstraint("conversation_id", "source"),)
 
@@ -46,7 +47,7 @@ class AudioTrack(Base):
 CAPTURES = ("recorder", "web", "upload")
 
 
-class TrackChunk(Base):
+class TrackChunk(OrgScoped, Base):
     """One uploaded piece of a track still being recorded (resumable upload). The
     chunks are joined into the immutable track by finalize, then deleted."""
 

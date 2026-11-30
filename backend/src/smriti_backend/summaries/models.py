@@ -15,6 +15,7 @@ from sqlalchemy import DateTime, ForeignKey, Index, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
+from smriti_backend.orgs.models import OrgScoped
 
 
 class SummaryItemKind(StrEnum):
@@ -24,7 +25,7 @@ class SummaryItemKind(StrEnum):
     ACTION_ITEM = "action_item"  # a task that needs doing, owner or not
 
 
-class Summary(Base):
+class Summary(OrgScoped, Base):
     __tablename__ = "summaries"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -48,7 +49,7 @@ class Summary(Base):
     evaluator_prompt: Mapped[str | None] = mapped_column(String(50))
 
 
-class SummaryItem(Base):
+class SummaryItem(OrgScoped, Base):
     __tablename__ = "summary_items"
     __table_args__ = (Index("ix_summary_items_summary_position", "summary_id", "position"),)
 
@@ -74,7 +75,7 @@ class SummaryItem(Base):
     )
 
 
-class SummaryCitation(Base):
+class SummaryCitation(OrgScoped, Base):
     """One transcript segment an item rests on."""
 
     __tablename__ = "summary_citations"

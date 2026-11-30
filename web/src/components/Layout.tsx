@@ -1,5 +1,5 @@
-import { Activity, Gauge, Home, Inbox, Mic2, LayoutGrid, ListChecks, LogOut, MessageCircleQuestion, Search, ShieldCheck } from "lucide-react";
-import { useEffect } from "react";
+import { Activity, Building2, Gauge, Home, Inbox, Mic2, LayoutGrid, ListChecks, LogOut, MessageCircleQuestion, Search, ShieldCheck } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet } from "react-router-dom";
 
 import * as api from "../api/endpoints";
@@ -22,6 +22,25 @@ export function Layout() {
     window.addEventListener("smriti:counts", refresh);
     return () => window.removeEventListener("smriti:counts", refresh);
   }, [counts.reload]);
+  // The organization's name and logo (plan 22.2); "Smriti" until it loads.
+  const branding = useAsync(() => api.getBranding(), []);
+  const [logoUrl, setLogoUrl] = useState<string>();
+  useEffect(() => {
+    if (!branding.data?.has_logo) return;
+    let url: string | undefined;
+    api.organizationLogoUrl().then(
+      (u) => {
+        url = u;
+        setLogoUrl(u);
+      },
+      () => undefined,
+    );
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [branding.data?.has_logo]);
+  const brandName = branding.data?.brand_name ?? "Smriti";
+  const operator = branding.data?.is_operator ?? false;
   const overdue = counts.data?.overdue ?? 0;
   const toConfirm = counts.data?.to_confirm ?? 0;
 
@@ -29,9 +48,13 @@ export function Layout() {
     <div className="shell">
       <aside className="sidebar clay">
         <Link to="/" className="brand">
-          <Logo size={46} />
+          {logoUrl ? (
+            <img className="brand-logo" src={logoUrl} alt="" width={46} height={46} />
+          ) : (
+            <Logo size={46} />
+          )}
           <div>
-            <div className="brand-name">Smriti</div>
+            <div className="brand-name">{brandName}</div>
             <div className="brand-tag">Organizational memory</div>
           </div>
         </Link>
@@ -78,6 +101,11 @@ export function Layout() {
             </NavLink>
           )}
           {user.role === "admin" && (
+            <NavLink to="/admin/organization">
+              <Building2 size={19} /> Organization
+            </NavLink>
+          )}
+          {user.role === "admin" && operator && (
             <NavLink to="/admin/status">
               <Activity size={19} /> Status
             </NavLink>

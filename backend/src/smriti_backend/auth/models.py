@@ -6,6 +6,7 @@ from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, UniqueCons
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
+from smriti_backend.orgs.models import OrgScoped
 
 
 class Role(StrEnum):
@@ -19,7 +20,7 @@ class UiTheme(StrEnum):
     SYSTEM = "system"  # follow the operating system
 
 
-class User(Base):
+class User(OrgScoped, Base):
     __tablename__ = "users"
     __table_args__ = (
         UniqueConstraint("auth_provider", "external_subject"),
@@ -50,7 +51,7 @@ class User(Base):
     )
 
 
-class RefreshToken(Base):
+class RefreshToken(OrgScoped, Base):
     """Opaque refresh tokens; only a SHA-256 hash is stored. Rotated on every use."""
 
     __tablename__ = "refresh_tokens"
@@ -66,7 +67,7 @@ class RefreshToken(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class UserIdentity(Base):
+class UserIdentity(OrgScoped, Base):
     """An outside account (today Google) that signs a Smriti user in. Linked the first
     time it signs in: to the user with the same verified e-mail, or a new member."""
 
@@ -108,7 +109,7 @@ class OidcLoginAttempt(Base):
     handoff_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class PasswordSetupLink(Base):
+class PasswordSetupLink(OrgScoped, Base):
     """A one-time link that lets a person choose their own password (new accounts,
     or a forgotten password). Only the SHA-256 of its token is stored; the link is
     shown once, to the admin who made it, who passes it on. Used, revoked (a newer

@@ -26,6 +26,7 @@ from smriti_backend.metrics.dashboard import dashboard
 from smriti_backend.metrics.evals import SUITES, import_result, run_out
 from smriti_backend.metrics.meeting import Rates, meeting_metrics
 from smriti_backend.metrics.models import EvalRun
+from smriti_backend.orgs.scope import OperatorAdmin, is_operator_admin
 
 router = APIRouter(tags=["metrics"])
 
@@ -80,7 +81,14 @@ def performance(
 ) -> dict[str, Any]:
     if start and end and (end - start).days > 400:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "at most 400 days at a time")
-    out = dashboard(db, settings, start, end)
+    out = dashboard(
+        db,
+        settings,
+        start,
+        end,
+        organization_id=admin.organization_id,
+        operator=is_operator_admin(db, admin),
+    )
     _audit(db, admin.id, request, "performance_dashboard", start=out["from"], to=out["to"])
     return out
 
@@ -93,7 +101,10 @@ def performance_meeting(
     settings: AppSettings,
     request: Request,
 ) -> dict[str, Any]:
-    metrics = meeting_metrics(db, [conversation_id], Rates.of(settings)).get(conversation_id)
+    meeting = db.get(Conversation, conversation_id)
+    metrics = None
+    if meeting is not None and meeting.organization_id == admin.organization_id:
+        metrics = meeting_metrics(db, [conversation_id], Rates.of(settings)).get(conversation_id)
     if metrics is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "conversation not found")
     _audit(db, admin.id, request, "meeting_metrics", conversation_id)
@@ -119,7 +130,7 @@ def eval_runs(
 @router.post("/admin/eval-runs", status_code=status.HTTP_201_CREATED)
 def import_eval_run(
     body: dict[str, Any],
-    admin: AdminUser,
+    admin: OperatorAdmin,
     db: DbSession,
     request: Request,
     filename: str | None = None,

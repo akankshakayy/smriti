@@ -278,14 +278,20 @@ function Dashboard({ d }: { d: PerformanceDashboard }) {
           </div>
           <div className="clay card">
             <h3 className="chart-title">Sarvam credit meter</h3>
-            <p>
-              Today {hours(d.cost.sarvam_meter.today_hours)} · this month {hours(d.cost.sarvam_meter.month_hours)}
-              {d.cost.sarvam_meter.budget_hours ? ` of ${d.cost.sarvam_meter.budget_hours} h` : ""}
-            </p>
-            {d.cost.sarvam_meter.budget_percent != null && (
-              <p className={d.cost.sarvam_meter.budget_percent >= 80 ? "danger-text" : "muted"}>
-                {d.cost.sarvam_meter.budget_percent}% of the monthly budget
-              </p>
+            {d.cost.sarvam_meter ? (
+              <>
+                <p>
+                  Today {hours(d.cost.sarvam_meter.today_hours)} · this month {hours(d.cost.sarvam_meter.month_hours)}
+                  {d.cost.sarvam_meter.budget_hours ? ` of ${d.cost.sarvam_meter.budget_hours} h` : ""}
+                </p>
+                {d.cost.sarvam_meter.budget_percent != null && (
+                  <p className={d.cost.sarvam_meter.budget_percent >= 80 ? "danger-text" : "muted"}>
+                    {d.cost.sarvam_meter.budget_percent}% of the monthly budget
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="muted">The install's Sarvam account is shown to its operator.</p>
             )}
             <div className="table-scroll">
             <table className="data-table">

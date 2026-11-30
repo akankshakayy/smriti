@@ -13,6 +13,7 @@ from sqlalchemy import DateTime, ForeignKey, Index, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
+from smriti_backend.orgs.models import OrgScoped
 
 
 class MeetingType(StrEnum):
@@ -42,7 +43,7 @@ TRANSCRIPT_PRECEDENCE: tuple[TranscriptKind, ...] = (
 )
 
 
-class Conversation(Base):
+class Conversation(OrgScoped, Base):
     __tablename__ = "conversations"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -61,7 +62,7 @@ class Conversation(Base):
     recording_notice_version: Mapped[str | None] = mapped_column(String(50))
 
 
-class Transcript(Base):
+class Transcript(OrgScoped, Base):
     __tablename__ = "transcripts"
     __table_args__ = (
         # A conversation may have several raw ASR versions (a re-transcription adds
@@ -98,7 +99,7 @@ class Transcript(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class TranscriptSegment(Base):
+class TranscriptSegment(OrgScoped, Base):
     __tablename__ = "transcript_segments"
     __table_args__ = (
         Index("ix_transcript_segments_conversation_start", "conversation_id", "start_ms"),
@@ -127,7 +128,7 @@ class TranscriptSegment(Base):
     text: Mapped[str] = mapped_column(Text)
 
 
-class SpeakerName(Base):
+class SpeakerName(OrgScoped, Base):
     """A display name a person gave an anonymous speaker label ("Speaker 2" is Priya).
     Set by an editor, never guessed (rule 3); used where speakers are shown and
     searched."""

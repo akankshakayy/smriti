@@ -39,7 +39,8 @@ export interface UserChange extends User {
 /** How people can sign in (asked before anyone is signed in). */
 export interface SignInProviders {
   google: boolean;
-  google_domain: string;
+  /** null when several organizations sign in here. */
+  google_domain: string | null;
   /** false: only the emergency admin account may still use a password. */
   password: boolean;
 }
@@ -587,4 +588,45 @@ export interface VoiceStatus {
     created_at: string;
     finished_at: string | null;
   } | null;
+}
+
+/** The signed-in person's organization (plan 22.2): name and branding. */
+export interface Branding {
+  id: string;
+  name: string;
+  brand_name: string;
+  has_logo: boolean;
+  /** The organization that runs this install: its admins see install-wide pages. */
+  is_operator: boolean;
+}
+
+/** One setting: its effective value and where it comes from. */
+export interface OrgSetting<T> {
+  value: T | null;
+  /** organization: set here · install: the install's default (operator only) · none */
+  source: "organization" | "install" | "none";
+}
+
+export interface OrganizationSettings {
+  id: string;
+  slug: string;
+  name: string;
+  is_operator: boolean;
+  brand_name: OrgSetting<string>;
+  has_logo: boolean;
+  sign_in_domain: OrgSetting<string>;
+  admin_emails: OrgSetting<string[]>;
+  retention_days: OrgSetting<number>;
+  retention_enforced: boolean;
+  cloud_allowed_recordings: OrgSetting<string[]>;
+  operator_only: string[];
+}
+
+export interface OrganizationUpdate {
+  name?: string;
+  brand_name?: string | null;
+  admin_emails?: string[] | null;
+  retention_days?: number | null;
+  sign_in_domain?: string | null;
+  cloud_allowed_recordings?: string[] | null;
 }

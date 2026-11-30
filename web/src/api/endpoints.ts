@@ -28,6 +28,9 @@ import type {
   TrackSource,
   User,
   AdminUser,
+  Branding,
+  OrganizationSettings,
+  OrganizationUpdate,
   SignInProviders,
   UserChange,
   BulkInviteRow,
@@ -412,3 +415,25 @@ export function enrollVoice(recording: Blob, consentVersion: string, kind: Enrol
 }
 
 export const deleteMyVoice = () => request<VoiceStatus>("/me/voice", { method: "DELETE" });
+
+// Organizations (plan 22.2): branding for everyone, settings for admins.
+export const getBranding = () => request<Branding>("/organization");
+
+/** The logo as an object URL (the endpoint needs auth, so <img src> can't fetch it). */
+export async function organizationLogoUrl(): Promise<string> {
+  const response = await rawRequest("/organization/logo");
+  return URL.createObjectURL(await response.blob());
+}
+
+export const adminGetOrganization = () => request<OrganizationSettings>("/admin/organization");
+
+export const adminUpdateOrganization = (body: OrganizationUpdate) =>
+  request<OrganizationSettings>("/admin/organization", { method: "PATCH", json: body });
+
+export function adminUploadLogo(file: File): Promise<Branding> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  return request<Branding>("/admin/organization/logo", { method: "PUT", body: form });
+}
+
+export const adminDeleteLogo = () => request<void>("/admin/organization/logo", { method: "DELETE" });

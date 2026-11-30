@@ -87,17 +87,20 @@ class UserOut(BaseModel):
 
 class ProvidersOut(BaseModel):
     google: bool
-    google_domain: str
+    # The Workspace domain to name on the login page; None when several
+    # organizations sign in here (the page then says "your work Google account").
+    google_domain: str | None
     password: bool
 
 
 @router.get("/providers", response_model=ProvidersOut)
-def providers(settings: AppSettings) -> ProvidersOut:
+def providers(db: DbSession, settings: AppSettings) -> ProvidersOut:
     """How people can sign in (the login page asks before anyone is signed in).
     password=false: only the emergency admin account may still use a password."""
+    domains = google.sign_in_domains(db, settings)
     return ProvidersOut(
         google=settings.google_configured,
-        google_domain=settings.google_allowed_domain,
+        google_domain=domains[0] if len(domains) == 1 else None,
         password=settings.password_login_on,
     )
 
@@ -241,11 +244,11 @@ def google_callback(
     the reason. Every outcome is audited (never the e-mail or any token)."""
     browser = request.cookies.get(google.BROWSER_COOKIE)
     try:
-        attempt, claims, email = google.finish(
+        attempt, claims, email, org = google.finish(
             db, settings, http, state=state, code=code, error=error, browser=browser
         )
         db.commit()  # the attempt is used up whatever happens next (no replay)
-        resolved = google.resolve_user(db, settings, claims, email)
+        resolved = google.resolve_user(db, settings, claims, email, org)
     except google.GoogleSignInError as exc:
         db.commit()  # keep the attempt marked as used
         return _google_refused(factory, settings, request, exc)

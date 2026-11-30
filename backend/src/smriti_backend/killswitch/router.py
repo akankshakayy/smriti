@@ -12,6 +12,7 @@ from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import AdminUser
 from smriti_backend.killswitch.service import ai_setting, set_ai_enabled
+from smriti_backend.orgs.scope import OperatorAdmin
 
 router = APIRouter(prefix="/admin/ai", tags=["admin"])
 
@@ -49,7 +50,9 @@ def get_switch(admin: AdminUser, db: DbSession, request: Request) -> AISwitchOut
 
 
 @router.put("", response_model=AISwitchOut)
-def put_switch(body: AISwitchIn, admin: AdminUser, db: DbSession, request: Request) -> AISwitchOut:
+def put_switch(
+    body: AISwitchIn, admin: OperatorAdmin, db: DbSession, request: Request
+) -> AISwitchOut:
     """Off: the next LLM or embedding call anywhere fails, running agent runs stop at
     their next step, the worker leaves AI stages waiting, and new questions get 503.
     Uploads, transcription and diarization carry on."""

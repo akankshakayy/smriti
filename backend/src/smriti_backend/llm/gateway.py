@@ -110,7 +110,11 @@ class CloudGuard:
 
     def check(self, provider: str, purpose: str, meetings: set[uuid.UUID]) -> None:
         try:
-            cloud.check_allowed(self._settings, meetings, what=f"LLM_PROVIDER={provider}")
+            with self._sessions() as db:
+                allowed = cloud.allowed_meetings(db, self._settings)
+            cloud.check_allowed(
+                self._settings, meetings, what=f"LLM_PROVIDER={provider}", allowed=allowed
+            )
         except cloud.CloudNotAllowedError as exc:
             cloud.audit_refusal(
                 self._sessions,

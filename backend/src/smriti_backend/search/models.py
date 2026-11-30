@@ -7,13 +7,14 @@ from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base
+from smriti_backend.orgs.models import OrgScoped
 
 # The column's size; EMBEDDING_DIMENSIONS must match it (a new model with another
 # size needs a migration).
 EMBEDDING_DIMENSIONS = 1024
 
 
-class SearchChunk(Base):
+class SearchChunk(OrgScoped, Base):
     """A retrieval unit: one speaker turn of a meeting's current transcript version
     (cut at about SEARCH_CHUNK_MAX_SECONDS). Rebuilt, all chunks of a meeting at
     once, whenever its transcript version or speaker names change."""

@@ -19,9 +19,17 @@ def notify_admins(
     *,
     conversation_id: uuid.UUID | None = None,
 ) -> int:
-    """One notification per active admin, in the caller's transaction."""
+    """One notification per active admin of the meeting's organization (none: the
+    operator organization, for install-wide matters), in the caller's transaction."""
+    from smriti_backend.conversations.models import Conversation
+    from smriti_backend.orgs.config import operator
+
+    meeting = db.get(Conversation, conversation_id) if conversation_id else None
+    org_id = meeting.organization_id if meeting is not None else operator(db).id
     admins = db.scalars(
-        select(User.id).where(User.role == Role.ADMIN, User.is_active.is_(True))
+        select(User.id).where(
+            User.role == Role.ADMIN, User.is_active.is_(True), User.organization_id == org_id
+        )
     ).all()
     for admin_id in admins:
         db.add(

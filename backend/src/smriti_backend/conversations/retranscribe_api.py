@@ -31,7 +31,7 @@ from smriti_backend.api.deps import AppSettings, DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import AdminUser, CurrentUser
-from smriti_backend.auth.models import Role
+from smriti_backend.auth.models import Role, User
 from smriti_backend.conversations.models import Conversation, Transcript, TranscriptKind
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.jobs import get_job_queue
@@ -85,11 +85,16 @@ def refusal(db: Session, settings: Settings, conversation_id: uuid.UUID) -> str 
     if PROVIDER not in settings.asr_chain:
         return "Sarvam is not configured (ASR_PROVIDERS)"
     try:
-        cloud.check_allowed(settings, {conversation_id}, what="Sarvam")
+        cloud.check_allowed(
+            settings,
+            {conversation_id},
+            what="Sarvam",
+            allowed=cloud.allowed_meetings(db, settings),
+        )
     except cloud.CloudNotAllowedError:
         if not cloud.is_development(settings):
             return "cloud providers are allowed only with ENVIRONMENT=development"
-        return "not in CLOUD_ALLOWED_RECORDINGS"
+        return "not in the organization's cloud allow-list"
     if latest_raw(db, conversation_id) is None:
         return "no transcript yet: it is transcribed when the recording completes"
     busy = db.scalar(
@@ -129,7 +134,12 @@ def retranscribe(
     """Re-transcribe with Sarvam: the meeting's owner, or an admin (without reading
     any content). 409 with the reason when it cannot run now."""
     conversation = db.get(Conversation, conversation_id)
-    is_admin = user.role == Role.ADMIN
+    # An admin only within their own organization (plan 22.1).
+    is_admin = (
+        user.role == Role.ADMIN
+        and conversation is not None
+        and conversation.organization_id == user.organization_id
+    )
     if conversation is None or not (is_admin or conversation.owner_id == user.id):
         visible = conversation is not None and db.scalar(
             restrict_to_accessible(
@@ -160,7 +170,9 @@ def retranscribe(
     return RetranscribeOut(conversation_id=conversation_id, queued=True, job_id=job_id)
 
 
-def _fallback_rows(db: Session, settings: Settings) -> list[FallbackMeetingOut]:
+def _fallback_rows(db: Session, settings: Settings, admin: User) -> list[FallbackMeetingOut]:
+    """The admin's organization's meetings only (plan 22.1)."""
+    allowed = cloud.allowed_meetings(db, settings)
     rows = db.execute(
         select(
             Transcript.conversation_id,
@@ -171,6 +183,7 @@ def _fallback_rows(db: Session, settings: Settings) -> list[FallbackMeetingOut]:
         .where(
             Transcript.id.in_(current_transcript_ids()),
             Transcript.fallback_reason.is_not(None),
+            Transcript.organization_id == admin.organization_id,
         )
         .order_by(Transcript.created_at.desc())
         .limit(500)
@@ -181,8 +194,7 @@ def _fallback_rows(db: Session, settings: Settings) -> list[FallbackMeetingOut]:
             provider=provider,
             fallback_reason=reason,
             transcribed_at=created,
-            allowed_for_cloud=cloud.is_development(settings)
-            and cid in settings.cloud_allowed_recordings,
+            allowed_for_cloud=cid in allowed,
         )
         for cid, provider, reason, created in rows
     ]
@@ -193,7 +205,7 @@ def fallback_meetings(
     admin: AdminUser, db: DbSession, settings: AppSettings, request: Request
 ) -> list[FallbackMeetingOut]:
     """Meetings whose current transcript did not come from the first provider."""
-    rows = _fallback_rows(db, settings)
+    rows = _fallback_rows(db, settings, admin)
     record(
         db,
         actor_id=admin.id,
@@ -214,10 +226,11 @@ def retranscribe_many(
     is queued or skipped with its reason."""
     ids = body.conversation_ids
     if ids is None:
-        ids = [r.conversation_id for r in _fallback_rows(db, settings)]
+        ids = [r.conversation_id for r in _fallback_rows(db, settings, admin)]
     out = []
     for cid in dict.fromkeys(ids):
-        if db.get(Conversation, cid) is None:
+        meeting = db.get(Conversation, cid)
+        if meeting is None or meeting.organization_id != admin.organization_id:
             out.append(RetranscribeOut(conversation_id=cid, queued=False, reason="not found"))
             continue
         reason = refusal(db, settings, cid)

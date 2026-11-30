@@ -19,6 +19,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
+from smriti_backend.orgs.models import OrgScoped, OrgScopedOptional
 
 
 class RunStatus(StrEnum):
@@ -59,7 +60,7 @@ class ApprovalStatus(StrEnum):
     REJECTED = "rejected"
 
 
-class AgentRun(Base):
+class AgentRun(OrgScopedOptional, Base):
     __tablename__ = "agent_runs"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -81,7 +82,7 @@ class AgentRun(Base):
     error: Mapped[str | None] = mapped_column(Text)
 
 
-class AgentStep(Base):
+class AgentStep(OrgScoped, Base):
     __tablename__ = "agent_steps"
     __table_args__ = (Index("ix_agent_steps_run_position", "run_id", "position", unique=True),)
 
@@ -121,7 +122,7 @@ class ToolSetting(Base):
     )
 
 
-class ToolApproval(Base):
+class ToolApproval(OrgScoped, Base):
     __tablename__ = "tool_approvals"
     __table_args__ = (Index("ix_tool_approvals_status_user", "status", "requested_for"),)
 

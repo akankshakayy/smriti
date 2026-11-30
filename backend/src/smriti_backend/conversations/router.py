@@ -385,7 +385,11 @@ def share_conversation(
     if body.user_id == conversation.owner_id:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="user already owns it")
     target = db.get(User, body.user_id)
-    if target is None or not target.is_active:
+    if (
+        target is None
+        or not target.is_active
+        or target.organization_id != conversation.organization_id
+    ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="user not found")
 
     db.execute(

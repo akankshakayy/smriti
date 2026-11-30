@@ -26,6 +26,7 @@ from smriti_backend.killswitch.router import router as ai_switch_router
 from smriti_backend.metrics.router import router as metrics_router
 from smriti_backend.notifications.router import router as notifications_router
 from smriti_backend.ops.status_api import router as status_router
+from smriti_backend.orgs.router import router as organization_router
 from smriti_backend.pipeline.router import router as pipeline_router
 from smriti_backend.qa.router import router as questions_router
 from smriti_backend.recordings.chunks import router as chunks_router
@@ -80,6 +81,7 @@ def create_app() -> FastAPI:
     app.include_router(pipeline_router)
     app.include_router(summaries_router)
     app.include_router(users_router)
+    app.include_router(organization_router)
     app.include_router(telemetry_router)
     app.include_router(approvals_router)
     app.include_router(context_admin_router)

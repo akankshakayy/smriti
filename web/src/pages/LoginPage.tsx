@@ -23,7 +23,8 @@ export function LoginPage() {
 
   const google = providers?.google ?? false;
   const passwordOn = providers?.password ?? true;
-  const domain = providers?.google_domain ?? "eko.co.in";
+  // null: several organizations sign in here, so no single domain to name.
+  const domain = providers ? providers.google_domain : "eko.co.in";
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -109,14 +110,14 @@ export function LoginPage() {
         </p>
 
         <div className="stack">
-          {googleError && <ErrorAlert error={signinErrorMessage(googleError, domain)} />}
+          {googleError && <ErrorAlert error={signinErrorMessage(googleError, domain ?? undefined)} />}
           {google && (
             <>
               <a className="btn btn-primary" style={{ minHeight: 52 }} href={api.googleStartUrl()}>
                 <LogIn size={18} /> Sign in with Google
               </a>
               <p className="faint" style={{ margin: 0, fontSize: 13.5, textAlign: "center" }}>
-                Use your Eko Google account (…@{domain}).
+                {domain ? `Use your Eko Google account (…@${domain}).` : "Use your work Google account."}
               </p>
             </>
           )}

@@ -5,9 +5,10 @@ from sqlalchemy import DateTime, ForeignKey, Index, String, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base
+from smriti_backend.orgs.models import OrgScoped
 
 
-class PiiSpan(Base):
+class PiiSpan(OrgScoped, Base):
     """One PII match in a transcript segment: [start, end) of its text. The
     redacted view replaces these; the segment itself is never changed."""
 
@@ -32,7 +33,7 @@ class PiiSpan(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class PiiScreening(Base):
+class PiiScreening(OrgScoped, Base):
     """A transcript version was screened (its spans are complete) by this detector
     version. Versions without one are redacted by detecting on the fly."""
 

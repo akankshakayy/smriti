@@ -143,7 +143,11 @@ def transcribe_conversation(
             # recordings. Checked before any audio leaves; refusals are audited. An
             # on-prem provider later in the chain may still transcribe the meeting.
             try:
-                cloud.check_allowed(settings, {conversation_id}, what=f"ASR_PROVIDER={name}")
+                with sessions() as db:
+                    allowed = cloud.allowed_meetings(db, settings)
+                cloud.check_allowed(
+                    settings, {conversation_id}, what=f"ASR_PROVIDER={name}", allowed=allowed
+                )
             except cloud.CloudNotAllowedError as exc:
                 cloud.audit_refusal(
                     sessions,

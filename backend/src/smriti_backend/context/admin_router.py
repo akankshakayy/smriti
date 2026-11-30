@@ -22,6 +22,7 @@ from smriti_backend.context.models import (
     WorkspaceMember,
     WorkspaceRole,
 )
+from smriti_backend.orgs.scope import in_org
 
 router = APIRouter(prefix="/admin", tags=["admin context"])
 
@@ -55,9 +56,10 @@ def _audit(
     )
 
 
-def _get(db: DbSession, model: type, key: object, what: str) -> Any:  # noqa: ANN401
+def _get(db: DbSession, admin: User, model: type, key: object, what: str) -> Any:  # noqa: ANN401
+    """The row, if it belongs to the admin's organization (plan 22.1); else 404."""
     row = db.get(model, key)
-    if row is None:
+    if row is None or getattr(row, "organization_id", None) != admin.organization_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=f"{what} not found")
     return row
 
@@ -108,12 +110,13 @@ class TermOut(BaseModel):
 
 @router.get("/glossary", response_model=list[TermOut])
 def list_terms(admin: AdminUser, db: DbSession) -> list[GlossaryTerm]:
-    return list(db.scalars(select(GlossaryTerm).order_by(GlossaryTerm.term)))
+    stmt = in_org(select(GlossaryTerm), GlossaryTerm.organization_id, admin)
+    return list(db.scalars(stmt.order_by(GlossaryTerm.term)))
 
 
 @router.post("/glossary", response_model=TermOut, status_code=201)
 def create_term(body: TermIn, admin: AdminUser, db: DbSession, request: Request) -> GlossaryTerm:
-    term = GlossaryTerm(**body.model_dump())
+    term = GlossaryTerm(**body.model_dump(), organization_id=admin.organization_id)
     db.add(term)
     _flush(db, f"term {body.term!r} exists")
     _audit(db, admin, request, AuditAction.CREATE, "glossary_term", term.id, term=term.term)
@@ -125,7 +128,7 @@ def create_term(body: TermIn, admin: AdminUser, db: DbSession, request: Request)
 def update_term(
     term_id: uuid.UUID, body: TermUpdate, admin: AdminUser, db: DbSession, request: Request
 ) -> GlossaryTerm:
-    term: GlossaryTerm = _get(db, GlossaryTerm, term_id, "term")
+    term: GlossaryTerm = _get(db, admin, GlossaryTerm, term_id, "term")
     changes = body.model_dump(exclude_unset=True)
     for field, value in changes.items():
         setattr(term, field, value)
@@ -137,7 +140,7 @@ def update_term(
 
 @router.delete("/glossary/{term_id}", status_code=204)
 def delete_term(term_id: uuid.UUID, admin: AdminUser, db: DbSession, request: Request) -> None:
-    term: GlossaryTerm = _get(db, GlossaryTerm, term_id, "term")
+    term: GlossaryTerm = _get(db, admin, GlossaryTerm, term_id, "term")
     _audit(db, admin, request, AuditAction.DELETE, "glossary_term", term.id, term=term.term)
     db.delete(term)
     db.commit()
@@ -183,12 +186,13 @@ class PersonOut(BaseModel):
 
 @router.get("/people", response_model=list[PersonOut])
 def list_people(admin: AdminUser, db: DbSession) -> list[Person]:
-    return list(db.scalars(select(Person).order_by(Person.name)))
+    stmt = in_org(select(Person), Person.organization_id, admin)
+    return list(db.scalars(stmt.order_by(Person.name)))
 
 
 @router.post("/people", response_model=PersonOut, status_code=201)
 def create_person(body: PersonIn, admin: AdminUser, db: DbSession, request: Request) -> Person:
-    person = Person(**body.model_dump())
+    person = Person(**body.model_dump(), organization_id=admin.organization_id)
     db.add(person)
     db.flush()
     _audit(db, admin, request, AuditAction.CREATE, "person", person.id, name=person.name)
@@ -200,7 +204,7 @@ def create_person(body: PersonIn, admin: AdminUser, db: DbSession, request: Requ
 def update_person(
     person_id: uuid.UUID, body: PersonUpdate, admin: AdminUser, db: DbSession, request: Request
 ) -> Person:
-    person: Person = _get(db, Person, person_id, "person")
+    person: Person = _get(db, admin, Person, person_id, "person")
     changes = body.model_dump(exclude_unset=True)
     for field, value in changes.items():
         setattr(person, field, value)
@@ -211,7 +215,7 @@ def update_person(
 
 @router.delete("/people/{person_id}", status_code=204)
 def delete_person(person_id: uuid.UUID, admin: AdminUser, db: DbSession, request: Request) -> None:
-    person: Person = _get(db, Person, person_id, "person")
+    person: Person = _get(db, admin, Person, person_id, "person")
     _audit(db, admin, request, AuditAction.DELETE, "person", person.id, name=person.name)
     db.delete(person)
     db.commit()
@@ -254,14 +258,15 @@ class MemberOut(BaseModel):
 
 @router.get("/workspaces", response_model=list[WorkspaceOut])
 def list_workspaces(admin: AdminUser, db: DbSession) -> list[Workspace]:
-    return list(db.scalars(select(Workspace).order_by(Workspace.name)))
+    stmt = in_org(select(Workspace), Workspace.organization_id, admin)
+    return list(db.scalars(stmt.order_by(Workspace.name)))
 
 
 @router.post("/workspaces", response_model=WorkspaceOut, status_code=201)
 def create_workspace(
     body: WorkspaceIn, admin: AdminUser, db: DbSession, request: Request
 ) -> Workspace:
-    workspace = Workspace(**body.model_dump())
+    workspace = Workspace(**body.model_dump(), organization_id=admin.organization_id)
     db.add(workspace)
     _flush(db, f"workspace {body.name!r} exists")
     _audit(db, admin, request, AuditAction.CREATE, "workspace", workspace.id, name=workspace.name)
@@ -277,7 +282,7 @@ def update_workspace(
     db: DbSession,
     request: Request,
 ) -> Workspace:
-    workspace: Workspace = _get(db, Workspace, workspace_id, "workspace")
+    workspace: Workspace = _get(db, admin, Workspace, workspace_id, "workspace")
     changes = body.model_dump(exclude_unset=True)
     for field, value in changes.items():
         setattr(workspace, field, value)
@@ -291,7 +296,7 @@ def update_workspace(
 def delete_workspace(
     workspace_id: uuid.UUID, admin: AdminUser, db: DbSession, request: Request
 ) -> None:
-    workspace: Workspace = _get(db, Workspace, workspace_id, "workspace")
+    workspace: Workspace = _get(db, admin, Workspace, workspace_id, "workspace")
     _audit(db, admin, request, AuditAction.DELETE, "workspace", workspace.id, name=workspace.name)
     db.delete(workspace)
     db.commit()
@@ -306,8 +311,8 @@ def set_member(
     db: DbSession,
     request: Request,
 ) -> WorkspaceMember:
-    _get(db, Workspace, workspace_id, "workspace")
-    _get(db, User, user_id, "user")
+    _get(db, admin, Workspace, workspace_id, "workspace")
+    _get(db, admin, User, user_id, "user")
     member = db.get(WorkspaceMember, (workspace_id, user_id))
     if member is None:
         member = WorkspaceMember(workspace_id=workspace_id, user_id=user_id, role=body.role)
@@ -326,7 +331,7 @@ def set_member(
 def remove_member(
     workspace_id: uuid.UUID, user_id: uuid.UUID, admin: AdminUser, db: DbSession, request: Request
 ) -> None:
-    member = _get(db, WorkspaceMember, (workspace_id, user_id), "member")
+    member = _get(db, admin, WorkspaceMember, (workspace_id, user_id), "member")
     _audit(db, admin, request, AuditAction.SHARE, "workspace", workspace_id, removed=str(user_id))
     db.delete(member)
     db.commit()

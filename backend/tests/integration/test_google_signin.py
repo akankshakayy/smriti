@@ -132,7 +132,9 @@ def configure(client: TestClient, google: FakeGoogle) -> Iterator[Configure]:
     client.app.dependency_overrides.pop(get_google_http, None)  # type: ignore[attr-defined]
 
 
-def start(client: TestClient, google: FakeGoogle, code: str = "code-1") -> str:
+def start(
+    client: TestClient, google: FakeGoogle, code: str = "code-1", hd: str | None = "eko.co.in"
+) -> str:
     """Press the button; return the state Google would send back."""
     response = client.get("/auth/google/start", follow_redirects=False)
     assert response.status_code == 303, response.text
@@ -142,7 +144,7 @@ def start(client: TestClient, google: FakeGoogle, code: str = "code-1") -> str:
     assert params["code_challenge_method"] == "S256"
     assert params["client_id"] == CLIENT_ID
     assert params["redirect_uri"] == "http://testserver/api/auth/google/callback"
-    assert params["hd"] == "eko.co.in"
+    assert params.get("hd") == hd
     google.challenges[code] = params["code_challenge"]
     google.nonces[code] = params["nonce"]
     return params["state"]

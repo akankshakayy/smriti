@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
+from smriti_backend.orgs.models import OrgScopedOptional
 
 
 class AuditAction(StrEnum):
@@ -26,7 +27,7 @@ class AuditOutcome(StrEnum):
     FAILED = "failed"
 
 
-class AuditLog(Base):
+class AuditLog(OrgScopedOptional, Base):
     """Append-only: the migration installs a trigger that rejects UPDATE and DELETE."""
 
     __tablename__ = "audit_log"

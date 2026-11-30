@@ -114,7 +114,12 @@ def _invite(
     bulk: bool,
 ) -> SetupLinkOut:
     user = create_invited_user(
-        db, display_name=display_name, email=email, username=username, role=role
+        db,
+        display_name=display_name,
+        email=email,
+        username=username,
+        role=role,
+        organization_id=admin.organization_id,
     )
     link = issue_link(db, user, admin.id, settings)
     record(
@@ -139,21 +144,28 @@ def _invite(
     )
 
 
-def _get_user(db: DbSession, user_id: uuid.UUID) -> User:
+def _get_user(db: DbSession, admin: User, user_id: uuid.UUID) -> User:
+    """A user of the admin's organization (another organization's: 404)."""
     user = db.get(User, user_id)
-    if user is None:
+    if user is None or user.organization_id != admin.organization_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="user not found")
     return user
 
 
-def _active_admin_count(db: DbSession) -> int:
-    stmt = select(func.count()).where(User.role == Role.ADMIN, User.is_active.is_(True))
+def _active_admin_count(db: DbSession, organization_id: uuid.UUID) -> int:
+    stmt = select(func.count()).where(
+        User.role == Role.ADMIN,
+        User.is_active.is_(True),
+        User.organization_id == organization_id,
+    )
     return db.scalar(stmt) or 0
 
 
 @router.get("", response_model=list[AdminUserOut])
 def list_users(admin: AdminUser, db: DbSession, request: Request) -> list[AdminUserOut]:
-    users = db.scalars(select(User).order_by(User.username)).all()
+    users = db.scalars(
+        select(User).where(User.organization_id == admin.organization_id).order_by(User.username)
+    ).all()
     google = linked_user_ids(db)
     record(
         db,
@@ -248,7 +260,7 @@ def new_setup_link(
 ) -> SetupLinkOut:
     """A fresh one-time link (the first one expired, or a forgotten password). Older
     links stop working. The current password keeps working until the link is used."""
-    user = _get_user(db, user_id)
+    user = _get_user(db, admin, user_id)
     if not user.is_active:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="reactivate the account first")
     try:
@@ -281,6 +293,7 @@ def create_user(
             password=body.password,
             display_name=body.display_name,
             role=body.role,
+            organization_id=admin.organization_id,
         )
     except UsernameTakenError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
@@ -314,7 +327,7 @@ def update_user(
     audited (from, to). Nobody changes their own role. With
     ADMIN_GRANT_REQUIRES_APPROVAL, making someone an admin files a maker-checker
     request (202) that a different admin approves at /admin/approval-requests."""
-    user = _get_user(db, user_id)
+    user = _get_user(db, admin, user_id)
     changes: dict[str, object] = {}
 
     removes_admin = (
@@ -322,7 +335,7 @@ def update_user(
         and user.is_active
         and ((body.role is not None and body.role != Role.ADMIN) or body.is_active is False)
     )
-    if removes_admin and _active_admin_count(db) <= 1:
+    if removes_admin and _active_admin_count(db, admin.organization_id) <= 1:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="cannot remove the last active admin")
 
     role_change = body.role is not None and body.role != user.role

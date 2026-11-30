@@ -16,13 +16,15 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
+from smriti_backend.orgs.models import OrgScoped
 
 
-class GlossaryTerm(Base):
+class GlossaryTerm(OrgScoped, Base):
     __tablename__ = "glossary_terms"
+    __table_args__ = (UniqueConstraint("organization_id", "term"),)
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    term: Mapped[str] = mapped_column(String(100), unique=True)
+    term: Mapped[str] = mapped_column(String(100))  # unique per organization
     # Other ways it is written or said, in any script: "AePS", "एईपीएस", ...
     aliases: Mapped[list[str]] = mapped_column(JSONB, default=list)
     expansion: Mapped[str] = mapped_column(Text)
@@ -33,7 +35,7 @@ class GlossaryTerm(Base):
     )
 
 
-class Person(Base):
+class Person(OrgScoped, Base):
     """Someone people mention in meetings. Not a user account, and never matched to
     an anonymous speaker label (rule 3): it only helps the LLM read names."""
 
@@ -56,16 +58,17 @@ class WorkspaceRole(StrEnum):
     LEAD = "lead"
 
 
-class Workspace(Base):
+class Workspace(OrgScoped, Base):
     __tablename__ = "workspaces"
+    __table_args__ = (UniqueConstraint("organization_id", "name"),)
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    name: Mapped[str] = mapped_column(String(200), unique=True)
+    name: Mapped[str] = mapped_column(String(200))  # unique per organization
     description: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class WorkspaceMember(Base):
+class WorkspaceMember(OrgScoped, Base):
     __tablename__ = "workspace_members"
 
     workspace_id: Mapped[uuid.UUID] = mapped_column(
@@ -78,7 +81,7 @@ class WorkspaceMember(Base):
     added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class PinnedNote(Base):
+class PinnedNote(OrgScoped, Base):
     """Team knowledge written down: conventions, current priorities, who owns what."""
 
     __tablename__ = "pinned_notes"
@@ -103,7 +106,7 @@ class PinnedItemType(StrEnum):
     DOCUMENT = "document"
 
 
-class PinnedItem(Base):
+class PinnedItem(OrgScoped, Base):
     """Something pinned to a workspace. Pinning grants nobody access: a pinned
     meeting reaches only members who could already see it (rule 4)."""
 
@@ -131,7 +134,7 @@ class SummaryLevel(StrEnum):
     MEETING = "meeting"
 
 
-class ContextSummary(Base):
+class ContextSummary(OrgScoped, Base):
     """One node of a long meeting's hierarchical summary (chunk -> section ->
     meeting), cached per transcript version and prompt versions. Immutable: a new
     transcript version or prompt version gets new rows. Every point lists the

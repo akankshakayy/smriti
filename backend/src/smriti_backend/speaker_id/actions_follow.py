@@ -91,7 +91,10 @@ def follow_speakers(db: Session, conversation: Conversation, actor: User) -> int
             name, user_id, confirmed = owner.display_name or owner.username, owner.id, True
         elif label in names:
             named = names[label]
-            user_id = named.user_id or resolve_person(db, named.display_name)[0]
+            user_id = (
+                named.user_id
+                or resolve_person(db, named.display_name, conversation.organization_id)[0]
+            )
             name, confirmed = named.display_name, True
         else:
             name, user_id, confirmed = f"unconfirmed ({label})", None, False

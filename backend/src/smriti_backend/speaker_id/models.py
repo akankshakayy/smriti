@@ -37,9 +37,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
+from smriti_backend.orgs.models import OrgScoped
 
 
-class MeetingAttendee(Base):
+class MeetingAttendee(OrgScoped, Base):
     __tablename__ = "meeting_attendees"
     __table_args__ = (
         Index(
@@ -62,7 +63,7 @@ class MeetingAttendee(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class VoiceProfile(Base):
+class VoiceProfile(OrgScoped, Base):
     __tablename__ = "voice_profiles"
 
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -97,7 +98,7 @@ class EnrollmentKind(StrEnum):
     ADD = "add"  # added to the existing voiceprint (another device)
 
 
-class VoiceEnrollment(Base):
+class VoiceEnrollment(OrgScoped, Base):
     __tablename__ = "voice_enrollments"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -123,7 +124,7 @@ class VoiceEnrollment(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
-class VoiceProfileUpdate(Base):
+class VoiceProfileUpdate(OrgScoped, Base):
     """A confirmed meeting refined someone's voiceprint (learning from corrections)."""
 
     __tablename__ = "voice_profile_updates"
@@ -156,7 +157,7 @@ class SuggestionOutcome(StrEnum):
     WRONG = "wrong"
 
 
-class SpeakerSuggestion(Base):
+class SpeakerSuggestion(OrgScoped, Base):
     __tablename__ = "speaker_suggestions"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -194,7 +195,7 @@ class SpeakerEditKind(StrEnum):
     UNKNOWN = "unknown"
 
 
-class SpeakerEdit(Base):
+class SpeakerEdit(OrgScoped, Base):
     """One speaker-editor change, on the `corrected` version. Never updated."""
 
     __tablename__ = "speaker_edits"
@@ -214,7 +215,7 @@ class SpeakerEdit(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class SegmentSpeakerOverride(Base):
+class SegmentSpeakerOverride(OrgScoped, Base):
     """A line's speaker as people corrected it (move, merge); the newest per line
     wins. The line itself keeps its diarized label (rule 2). Never updated."""
 
@@ -236,7 +237,7 @@ class SegmentSpeakerOverride(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class EnrollInvite(Base):
+class EnrollInvite(OrgScoped, Base):
     __tablename__ = "enroll_invites"
 
     user_id: Mapped[uuid.UUID] = mapped_column(

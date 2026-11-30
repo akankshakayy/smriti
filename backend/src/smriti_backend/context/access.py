@@ -21,7 +21,10 @@ S = TypeVar("S", bound=Select[Any])
 
 def member_workspace_ids(user: User) -> Select[tuple[uuid.UUID]]:
     """SELECT of the ids of the workspaces `user` belongs to."""
-    return select(WorkspaceMember.workspace_id).where(WorkspaceMember.user_id == user.id)
+    return select(WorkspaceMember.workspace_id).where(
+        WorkspaceMember.user_id == user.id,
+        WorkspaceMember.organization_id == user.organization_id,  # plan 22.1
+    )
 
 
 def restrict_to_member(stmt: S, user: User, workspace_id_column: InstrumentedAttribute[Any]) -> S:
