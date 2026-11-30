@@ -27,6 +27,10 @@ import type {
   Track,
   TrackSource,
   User,
+  AdminUser,
+  BulkInviteRow,
+  SetupLink,
+  SetupLinkInfo,
   MyCounts,
   MyHome,
   MyPreferences,
@@ -253,7 +257,7 @@ export const revokeShare = (id: string, userId: string) =>
 
 export const searchUsers = (q: string) => request<DirectoryUser[]>("/users", { query: { q } });
 
-export const adminListUsers = () => request<User[]>("/admin/users");
+export const adminListUsers = () => request<AdminUser[]>("/admin/users");
 
 export const adminCreateUser = (body: {
   username: string;
@@ -261,6 +265,22 @@ export const adminCreateUser = (body: {
   display_name?: string;
   role: Role;
 }) => request<User>("/admin/users", { method: "POST", json: body });
+
+// Accounts by one-time set-password link (17.8): no admin ever types a password.
+export const adminInviteUser = (body: { display_name: string; email: string; username?: string; role: Role }) =>
+  request<SetupLink>("/admin/users/invite", { method: "POST", json: body });
+
+export const adminBulkInvite = (people: { display_name: string; email: string }[], role: Role) =>
+  request<BulkInviteRow[]>("/admin/users/invite/bulk", { method: "POST", json: { people, role } });
+
+export const adminNewSetupLink = (userId: string) =>
+  request<SetupLink>(`/admin/users/${userId}/setup-link`, { method: "POST" });
+
+export const checkSetupLink = (token: string) =>
+  request<SetupLinkInfo>("/auth/setup-link/check", { method: "POST", json: { token } });
+
+export const setPasswordWithLink = (token: string, password: string) =>
+  request<SetupLinkInfo>("/auth/setup-link/password", { method: "POST", json: { token, password } });
 
 export const adminUpdateUser = (
   userId: string,

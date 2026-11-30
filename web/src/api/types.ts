@@ -22,6 +22,33 @@ export interface User {
   ui_theme?: "light" | "dark" | "system";
 }
 
+/** The admin's people list: e-mail and whether the person still has to set a password. */
+export interface AdminUser extends User {
+  email: string | null;
+  invite_pending: boolean;
+}
+
+/** Shown once: the web app turns the token into <app>/set-password#token=… */
+export interface SetupLink {
+  user: AdminUser;
+  setup_token: string;
+  expires_at: string;
+}
+
+export interface BulkInviteRow {
+  display_name: string;
+  email: string;
+  created: boolean;
+  error: string | null;
+  result: SetupLink | null;
+}
+
+export interface SetupLinkInfo {
+  username: string;
+  display_name: string;
+  expires_at: string;
+}
+
 export interface DirectoryUser {
   id: string;
   username: string;

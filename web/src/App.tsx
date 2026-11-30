@@ -16,6 +16,7 @@ import { ConversationsPage } from "./pages/ConversationsPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { SearchPage } from "./pages/SearchPage";
+import { SetPasswordPage } from "./pages/SetPasswordPage";
 import { VoicePage } from "./pages/VoicePage";
 
 function Gate({ children }: { children: ReactNode }) {
@@ -47,50 +48,60 @@ function NotFound() {
   );
 }
 
+function SignedInApp() {
+  return (
+    <Gate>
+      <Routes>
+        <Route element={<Layout />}>
+          <Route index element={<HomePage />} />
+          <Route path="conversations" element={<ConversationsPage />} />
+          <Route path="conversations/:id" element={<ConversationPage />} />
+          <Route path="search" element={<SearchPage />} />
+          <Route path="ask" element={<AskPage />} />
+          <Route path="actions" element={<ActionBoardPage />} />
+          <Route path="inbox" element={<InboxPage />} />
+          <Route path="voice" element={<VoicePage />} />
+          <Route
+            path="admin/status"
+            element={
+              <AdminOnly>
+                <AdminStatusPage />
+              </AdminOnly>
+            }
+          />
+          <Route
+            path="admin/performance"
+            element={
+              <AdminOnly>
+                <AdminPerformancePage />
+              </AdminOnly>
+            }
+          />
+          <Route
+            path="admin/users"
+            element={
+              <AdminOnly>
+                <AdminUsersPage />
+              </AdminOnly>
+            }
+          />
+          <Route path="*" element={<NotFound />} />
+        </Route>
+      </Routes>
+    </Gate>
+  );
+}
+
 export function App() {
   return (
     <AuthProvider>
       <Backdrop />
       <BrowserRouter basename={import.meta.env.BASE_URL.replace(/\/$/, "") || undefined}>
-        <Gate>
-          <Routes>
-            <Route element={<Layout />}>
-              <Route index element={<HomePage />} />
-              <Route path="conversations" element={<ConversationsPage />} />
-              <Route path="conversations/:id" element={<ConversationPage />} />
-              <Route path="search" element={<SearchPage />} />
-              <Route path="ask" element={<AskPage />} />
-              <Route path="actions" element={<ActionBoardPage />} />
-              <Route path="inbox" element={<InboxPage />} />
-              <Route path="voice" element={<VoicePage />} />
-              <Route
-                path="admin/status"
-                element={
-                  <AdminOnly>
-                    <AdminStatusPage />
-                  </AdminOnly>
-                }
-              />
-              <Route
-                path="admin/performance"
-                element={
-                  <AdminOnly>
-                    <AdminPerformancePage />
-                  </AdminOnly>
-                }
-              />
-              <Route
-                path="admin/users"
-                element={
-                  <AdminOnly>
-                    <AdminUsersPage />
-                  </AdminOnly>
-                }
-              />
-              <Route path="*" element={<NotFound />} />
-            </Route>
-          </Routes>
-        </Gate>
+        <Routes>
+          {/* A one-time set-password link works signed out (17.8). */}
+          <Route path="set-password" element={<SetPasswordPage />} />
+          <Route path="*" element={<SignedInApp />} />
+        </Routes>
       </BrowserRouter>
     </AuthProvider>
   );
