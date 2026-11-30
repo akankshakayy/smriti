@@ -1,36 +1,60 @@
-import { CheckCircle2, Circle, Mic2, RotateCcw, ShieldCheck, Square, Trash2 } from "lucide-react";
+import { CheckCircle2, Circle, Laptop, Mic2, Plus, RotateCcw, ShieldCheck, Square, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import * as api from "../api/endpoints";
-import type { VoiceStatus } from "../api/types";
+import type { EnrollmentKind, VoiceStatus } from "../api/types";
 import { Empty, ErrorAlert, Loading } from "../components/ui";
 import { formatDateTime } from "../lib/format";
+import { SpeechMeter, rms } from "../lib/speech";
 import { useAsync, useInterval } from "../lib/useAsync";
 
-/** Opt-in voice enrollment (plan 10.12): about 30 seconds of reading, with explicit
- *  consent. The recording becomes a voiceprint on Eko's servers and is then deleted;
- *  the person sees only its status and can re-record or delete it at any time. */
+const TICK_MS = 100;
+
+/** Opt-in voice enrollment (plan 10.12): the person talks freely for about 40 seconds
+ *  (at least 30 s of speech), with explicit consent. The recording becomes a voiceprint
+ *  on Eko's servers and is then deleted; an optional second recording on another device
+ *  is added to it. The person sees only its status and can re-record or delete it. */
 export function VoicePage() {
   const consent = useAsync(() => api.getVoiceConsent(), []);
   const status = useAsync(() => api.getMyVoice(), []);
   const [current, setCurrent] = useState<VoiceStatus>();
   const [error, setError] = useState<string>();
   const [agreed, setAgreed] = useState(false);
-  const [recording, setRecording] = useState(false);
-  const [seconds, setSeconds] = useState(0);
-  const [clip, setClip] = useState<Blob>();
+  const [recording, setRecording] = useState<EnrollmentKind>();
+  const [elapsed, setElapsed] = useState(0);
+  const [speech, setSpeech] = useState(0);
+  const [speaking, setSpeaking] = useState(false);
+  const [clip, setClip] = useState<{ blob: Blob; kind: EnrollmentKind; speech: number }>();
   const [busy, setBusy] = useState(false);
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
   const stream = useRef<MediaStream | null>(null);
+  const audio = useRef<{ context: AudioContext; timer: number } | undefined>(undefined);
   const me = current ?? status.data;
   const working = me?.last_enrollment?.status === "pending";
+  const c = consent.data;
+  const minSpeech = c?.min_speech_seconds ?? 30;
+  const target = c?.target_speech_seconds ?? 40;
+  const maxSeconds = c?.max_seconds ?? 120;
+  const canAdd = !!me?.enrolled && me.recordings < (c?.max_recordings ?? 2);
 
-  useInterval(() => setSeconds((s) => s + 1), 1000, recording);
-  useInterval(() => void api.getMyVoice().then(setCurrent, () => undefined), 3000, !!working);
-  useEffect(() => () => stream.current?.getTracks().forEach((t) => t.stop()), []);
+  useInterval(() => setElapsed((s) => s + 1), 1000, !!recording);
+  useInterval(() => void api.getMyVoice().then(setCurrent, () => undefined), 3000, working);
+  useEffect(() => () => release(), []);
+  useEffect(() => {
+    if (recording && elapsed >= maxSeconds) stop();
+  }, [recording, elapsed, maxSeconds]);  // prettier-ignore
 
-  async function start() {
+  function release() {
+    if (audio.current) {
+      window.clearInterval(audio.current.timer);
+      void audio.current.context.close().catch(() => undefined);
+      audio.current = undefined;
+    }
+    stream.current?.getTracks().forEach((t) => t.stop());
+  }
+
+  async function start(kind: EnrollmentKind) {
     setError(undefined);
     setClip(undefined);
     try {
@@ -39,30 +63,47 @@ export function VoicePage() {
       setError("The microphone could not be opened. Allow microphone access and try again.");
       return;
     }
+    // Live speech estimate (the server makes the real check).
+    const meter = new SpeechMeter();
+    setSpeech(0);
+    if (typeof AudioContext !== "undefined") {
+      const context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 2048;
+      context.createMediaStreamSource(stream.current).connect(analyser);
+      const samples = new Float32Array(analyser.fftSize);
+      const timer = window.setInterval(() => {
+        analyser.getFloatTimeDomainData(samples);
+        setSpeaking(meter.update(rms(samples), TICK_MS));
+        setSpeech(meter.speechMs / 1000);
+      }, TICK_MS);
+      audio.current = { context, timer };
+    }
     chunks.current = [];
     const rec = new MediaRecorder(stream.current);
     rec.ondataavailable = (e) => e.data.size && chunks.current.push(e.data);
     rec.onstop = () => {
-      setClip(new Blob(chunks.current, { type: rec.mimeType || "audio/webm" }));
-      stream.current?.getTracks().forEach((t) => t.stop());
+      setClip({ blob: new Blob(chunks.current, { type: rec.mimeType || "audio/webm" }), kind, speech: meter.speechMs / 1000 });
+      release();
+      setSpeaking(false);
     };
     recorder.current = rec;
     rec.start();
-    setSeconds(0);
-    setRecording(true);
+    setElapsed(0);
+    setRecording(kind);
   }
 
   function stop() {
     recorder.current?.stop();
-    setRecording(false);
+    setRecording(undefined);
   }
 
   async function submit() {
-    if (!clip || !consent.data) return;
+    if (!clip || !c) return;
     setBusy(true);
     setError(undefined);
     try {
-      setCurrent(await api.enrollVoice(clip, consent.data.version));
+      setCurrent(await api.enrollVoice(clip.blob, c.version, clip.kind));
       setClip(undefined);
     } catch (err) {
       setError((err as Error).message);
@@ -84,7 +125,7 @@ export function VoicePage() {
   }
 
   if (consent.loading || status.loading) return <Loading label="Loading" />;
-  if (consent.data && !consent.data.enabled) {
+  if (c && !c.enabled) {
     return (
       <div className="clay">
         <Empty icon={<Mic2 size={30} />} title="Voice enrollment is not switched on">
@@ -93,7 +134,40 @@ export function VoicePage() {
       </div>
     );
   }
-  const minSeconds = consent.data?.min_seconds ?? 15;
+  const shown = recording ? speech : (clip?.speech ?? 0);
+  const enough = shown >= minSpeech;
+  const activeKind = recording ?? clip?.kind;
+  // The live meter and the review controls appear in the card that started them.
+  const live = (
+    <>
+      {recording && (
+        <p className="recording-indicator" role="status" aria-live="polite">
+          <span className="rec-dot" /> Recording · {elapsed} s{speaking ? " · hearing you" : ""}
+        </p>
+      )}
+      {(recording || clip) && (
+        <div className="stack" style={{ gap: 6, marginBottom: 12 }}>
+          <div className="level-meter" role="meter" aria-label="Speech heard" aria-valuemin={0} aria-valuemax={target}
+               aria-valuenow={Math.round(shown)}>
+            <div style={{ width: `${Math.min(100, Math.round((shown / target) * 100))}%` }} />
+          </div>
+          <span className="faint my-hint">
+            Speech heard: {Math.round(shown)} s of at least {Math.round(minSpeech)} s (aim for {Math.round(target)} s)
+            {enough ? " · enough" : ""}
+          </span>
+        </div>
+      )}
+    </>
+  );
+  const review = clip && !recording && (
+    <>
+      <audio controls src={URL.createObjectURL(clip.blob)} aria-label="Your recording" />
+      <button className="btn btn-primary" type="button" disabled={busy || !agreed || !enough} onClick={() => void submit()}>
+        {clip.kind === "add" ? "Add this recording" : "Use this recording"}
+      </button>
+      {!enough && <span className="faint my-hint">At least {Math.round(minSpeech)} seconds of speech are needed: record again and keep talking.</span>}
+    </>
+  );
   return (
     <>
       <header className="page-head">
@@ -110,7 +184,9 @@ export function VoicePage() {
           <>
             <p className="voice-status"><CheckCircle2 size={16} /> Enrolled on {formatDateTime(me.enrolled_at!)} (consent version {me.consent_version}).</p>
             <p className="faint my-hint">
-              Refined from {me.learned_meetings} confirmed meeting{me.learned_meetings === 1 ? "" : "s"}. Nobody, including administrators, can see your voiceprint.
+              From {me.recordings === 1 ? "1 recording" : `${me.recordings} recordings (different devices)`}
+              {me.enrolled_seconds ? `, ${Math.round(me.enrolled_seconds)} s of speech` : ""}; refined from {me.learned_meetings} confirmed
+              meeting{me.learned_meetings === 1 ? "" : "s"}. Nobody, including administrators, can see your voiceprint.
             </p>
             <button className="btn btn-sm btn-ghost delete-start" type="button" disabled={busy} onClick={() => void remove()}>
               <Trash2 size={14} /> Delete my voiceprint
@@ -119,7 +195,7 @@ export function VoicePage() {
         ) : (
           <p className="voice-status"><Circle size={16} /> Not enrolled.</p>
         )}
-        {me?.last_enrollment?.status === "pending" && <p className="faint my-hint" role="status">Your recording is being processed…</p>}
+        {working && <p className="faint my-hint" role="status">Your recording is being processed…</p>}
         {me?.last_enrollment?.status === "failed" && (
           <p className="danger-text my-hint" role="alert">The last recording could not be used: {me.last_enrollment.error}</p>
         )}
@@ -127,43 +203,50 @@ export function VoicePage() {
 
       <section className="clay card" aria-label="Consent" style={{ marginBottom: 20 }}>
         <h2 className="card-title">Before you record</h2>
-        <div className="voice-consent">{consent.data?.text}</div>
+        <div className="voice-consent">{c?.text}</div>
         <label className="row" style={{ gap: 8, marginTop: 12, fontWeight: 800 }}>
           <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
-          I agree (version {consent.data?.version})
+          I agree (version {c?.version})
         </label>
       </section>
 
-      <section className="clay card" aria-label="Recording">
-        <h2 className="card-title"><Mic2 size={19} /> {me?.enrolled ? "Re-record" : "Record"} (about 30 seconds)</h2>
-        <p className="faint my-hint">Read both paragraphs aloud at your normal pace, somewhere quiet.</p>
-        <blockquote className="voice-reading" lang="hi">{consent.data?.reading.hi}</blockquote>
-        <blockquote className="voice-reading" lang="en">{consent.data?.reading.en}</blockquote>
-        {recording && (
-          <p className="recording-indicator" role="status" aria-live="polite">
-            <span className="rec-dot" /> Recording · {seconds} s
-          </p>
-        )}
+      <section className="clay card" aria-label="Recording" style={{ marginBottom: 20 }}>
+        <h2 className="card-title"><Mic2 size={19} /> {me?.enrolled ? "Record again" : "Record"} (about {Math.round(target)} seconds of talking)</h2>
+        <p className="faint my-hint">Somewhere quiet, with the microphone you use for meetings. Talk; do not read.</p>
+        <blockquote className="voice-reading">{c?.prompt}</blockquote>
+        {activeKind === "replace" && live}
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-          {!recording ? (
-            <button className="btn btn-primary" type="button" disabled={!agreed || busy || working} onClick={() => void start()}>
-              {clip ? <RotateCcw size={15} /> : <Mic2 size={15} />} {clip ? "Record again" : "Start recording"}
-            </button>
-          ) : (
+          {recording === "replace" ? (
             <button className="btn" type="button" onClick={stop}><Square size={15} /> Stop</button>
+          ) : (
+            <button className="btn btn-primary" type="button" disabled={!agreed || busy || working || !!recording} onClick={() => void start("replace")}>
+              {clip?.kind === "replace" ? <RotateCcw size={15} /> : <Mic2 size={15} />} {clip?.kind === "replace" ? "Record again" : "Start recording"}
+            </button>
           )}
-          {clip && !recording && (
-            <>
-              <audio controls src={URL.createObjectURL(clip)} aria-label="Your recording" />
-              <button className="btn btn-primary" type="button" disabled={busy || !agreed || seconds < minSeconds}
-                      onClick={() => void submit()}>
-                Use this recording
-              </button>
-              {seconds < minSeconds && <span className="faint my-hint">At least {Math.round(minSeconds)} seconds are needed.</span>}
-            </>
-          )}
+          {activeKind === "replace" && review}
         </div>
       </section>
+
+      {canAdd && (
+        <section className="clay card" aria-label="Second recording">
+          <h2 className="card-title"><Laptop size={19} /> Optional: a second recording on another device</h2>
+          <p className="faint my-hint">
+            If you also join meetings from another device (a phone, or the laptop in a meeting room), open this page there and record
+            once more. Smriti adds it to your voiceprint, so your name is suggested whichever microphone you use.
+          </p>
+          {activeKind === "add" && live}
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            {recording === "add" ? (
+              <button className="btn" type="button" onClick={stop}><Square size={15} /> Stop</button>
+            ) : (
+              <button className="btn" type="button" disabled={!agreed || busy || working || !!recording} onClick={() => void start("add")}>
+                <Plus size={15} /> {clip?.kind === "add" ? "Record again on this device" : "Record on this device"}
+              </button>
+            )}
+            {activeKind === "add" && review}
+          </div>
+        </section>
+      )}
     </>
   );
 }  // prettier-ignore

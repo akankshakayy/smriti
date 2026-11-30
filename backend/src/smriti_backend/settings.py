@@ -211,9 +211,15 @@ class Settings(BaseSettings):
     speaker_match_max_seconds: float = Field(default=600, ge=5)
     # Less speech than this: no suggestion ("unknown").
     speaker_match_min_seconds: float = Field(default=3, ge=0.5)
-    # An enrollment recording must hold at least this much audio (~30 s are read).
-    voice_enroll_min_seconds: float = Field(default=15, ge=3)
+    # An enrollment recording is free speech: it must hold at least this much detected
+    # speech (voice activity detection; silences and noise do not count), and people
+    # are asked to aim for the target. Recordings are cut at the maximum.
+    voice_enroll_min_speech_seconds: float = Field(default=30, ge=3)
+    voice_enroll_target_speech_seconds: float = Field(default=40, ge=3)
     voice_enroll_max_seconds: float = Field(default=120, ge=10)
+    # A voiceprint may average this many recordings (the first, plus an optional one
+    # on another device, e.g. a phone or a meeting-room laptop).
+    voice_max_recordings: int = Field(default=2, ge=1, le=5)
     voice_enroll_max_bytes: int = Field(default=20_000_000, ge=100_000)
     # Version of the consent text the person agreed to [decide: compliance].
     voice_consent_version: str = "2026-11-draft"

@@ -38,6 +38,7 @@ import type {
   AttendeeInput,
   SpeakerEditorView,
   VoiceConsent,
+  EnrollmentKind,
   VoiceStatus,
 } from "./types";
 
@@ -379,12 +380,13 @@ export const getVoiceConsent = () => request<VoiceConsent>("/me/voice/consent");
 
 export const getMyVoice = () => request<VoiceStatus>("/me/voice");
 
-export function enrollVoice(recording: Blob, consentVersion: string): Promise<VoiceStatus> {
+export function enrollVoice(recording: Blob, consentVersion: string, kind: EnrollmentKind = "replace"): Promise<VoiceStatus> {
   const form = new FormData();
   const type = recording.type.split(";")[0] || "audio/webm";
   form.append("file", new File([recording], `voice.${type.split("/")[1] ?? "webm"}`, { type }));
   form.append("consent_version", consentVersion);
   form.append("agree", "true");
+  form.append("kind", kind);
   return request<VoiceStatus>("/me/voice/enrollment", { method: "POST", body: form });
 }
 

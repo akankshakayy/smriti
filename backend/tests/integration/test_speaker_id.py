@@ -65,6 +65,12 @@ KEY = base64.b64encode(bytes(range(32))).decode()
 VOICES = {200: [1.0, 0.0, 0.0], 400: [0.0, 1.0, 0.0], 700: [0.0, 0.0, 1.0]}
 
 
+def all_speech(pcm: np.ndarray) -> np.ndarray:
+    """Voice activity detection for synthetic tones: all of it is "speech" (the real
+    detector, Silero, rightly hears no speech in a sine wave)."""
+    return pcm
+
+
 class ToneExtractor:
     """A stand-in for the WeSpeaker model: the dominant tone decides the voice."""
 
@@ -98,7 +104,7 @@ def wav(tones: list[tuple[int, float]]) -> bytes:
 def voiceprint_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VOICEPRINT_KEY", KEY)
     monkeypatch.setenv("SPEAKER_MATCH_THRESHOLD", "0.5")
-    monkeypatch.setenv("VOICE_ENROLL_MIN_SECONDS", "5")
+    monkeypatch.setenv("VOICE_ENROLL_MIN_SPEECH_SECONDS", "5")
     monkeypatch.setenv("ENROLL_INVITE_AFTER_MEETINGS", "3")
     get_settings.cache_clear()
 
@@ -303,7 +309,10 @@ def test_enrollment_needs_consent_stores_only_encrypted_audio_and_can_be_deleted
     assert (
         consent["enabled"]
         and "[decide" in consent["text"]
-        and set(consent["reading"]) == {"hi", "en"}
+        and "your name, your team" in consent["prompt"]
+        and "phone numbers" in consent["prompt"]
+        and consent["min_speech_seconds"] == 5
+        and consent["max_recordings"] == 2
     )
     audio = wav([(700, 8.0)])
     url = "/me/voice/enrollment"
@@ -332,7 +341,7 @@ def test_enrollment_needs_consent_stores_only_encrypted_audio_and_can_be_deleted
         assert db.scalars(select(Job).where(Job.stage == "enroll_voice")).one()
         enrollment_id, key = row.id, row.storage_key
     status = worker_speakers.enroll_voice(
-        enrollment_id, sessions, storage, get_settings(), ToneExtractor()
+        enrollment_id, sessions, storage, get_settings(), ToneExtractor(), speech=all_speech
     )  # type: ignore[arg-type]
     assert status == EnrollmentStatus.DONE
     assert not storage.exists(key)  # the recording is deleted once processed
@@ -379,12 +388,67 @@ def test_a_too_short_recording_fails_with_a_reason_and_is_deleted(
         row = db.scalars(select(VoiceEnrollment).where(VoiceEnrollment.user_id == person.id)).one()
         key, eid = row.storage_key, row.id
     assert (
-        worker_speakers.enroll_voice(eid, sessions, storage, get_settings(), ToneExtractor())
+        worker_speakers.enroll_voice(
+            eid, sessions, storage, get_settings(), ToneExtractor(), speech=all_speech
+        )
         == EnrollmentStatus.FAILED
     )  # type: ignore[arg-type]
     assert not storage.exists(key)
     last = client.get("/me/voice", headers=person.headers).json()["last_enrollment"]
-    assert last["status"] == "failed" and "at least" in last["error"]
+    assert last["status"] == "failed" and "at least 5 s" in last["error"]
+
+
+def _record(client: TestClient, person: Actor, tone: int, seconds: float, kind: str) -> int:
+    version = client.get("/me/voice/consent", headers=person.headers).json()["version"]
+    return client.post(
+        "/me/voice/enrollment",
+        files={"file": ("v.wav", wav([(tone, seconds)]), "audio/wav")},
+        data={"consent_version": version, "agree": "true", "kind": kind},
+        headers=person.headers,
+    ).status_code
+
+
+def _process(sessions: sessionmaker[Session], storage: LocalFileStorage, person: Actor) -> str:
+    with sessions() as db:
+        row = db.scalars(
+            select(VoiceEnrollment)
+            .where(VoiceEnrollment.user_id == person.id)
+            .order_by(VoiceEnrollment.created_at.desc())
+        ).first()
+        assert row is not None
+        eid = row.id
+    return worker_speakers.enroll_voice(
+        eid, sessions, storage, get_settings(), ToneExtractor(), speech=all_speech
+    ).value  # type: ignore[arg-type]
+
+
+def test_a_second_recording_on_another_device_is_averaged_in_up_to_the_limit(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    person = world["outsider"]
+    assert _record(client, person, 200, 6.0, "add") == 409  # nothing to add to yet
+    assert _record(client, person, 200, 6.0, "replace") == 202
+    assert _process(sessions, storage, person) == "done"
+    # The other device: three times as much speech, a different "voice" (tone).
+    assert _record(client, person, 400, 18.0, "add") == 202
+    assert _process(sessions, storage, person) == "done"
+    mine = client.get("/me/voice", headers=person.headers).json()
+    assert mine["recordings"] == 2 and mine["enrolled_seconds"] == 24.0
+    assert mine["last_enrollment"]["kind"] == "add"
+    with sessions() as db:
+        profile = db.get(VoiceProfile, person.id)
+        assert profile is not None
+        vector = crypto.decrypt_vector(profile.embedding_encrypted, person.id, get_settings())
+    # Weighted by speech seconds (6 and 18), then normalised.
+    assert vector[1] == pytest.approx(3 * vector[0], rel=1e-3) and vector[2] == 0
+    assert _record(client, person, 400, 6.0, "add") == 409  # the limit is 2
+    # Recording again replaces the voiceprint (one recording again).
+    assert _record(client, person, 700, 6.0, "replace") == 202
+    assert _process(sessions, storage, person) == "done"
+    assert client.get("/me/voice", headers=person.headers).json()["recordings"] == 1
 
 
 def test_enrollment_is_off_without_a_key(

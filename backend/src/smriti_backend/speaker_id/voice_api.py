@@ -1,12 +1,16 @@
 """Opt-in voice enrollment (plan 10.12): my voiceprint, and nobody else's.
 
 - GET  /me/voice/consent: the consent text (version VOICE_CONSENT_VERSION, marked
-  [decide] until compliance approves it) and the reading text (Hindi and English).
+  [decide] until compliance approves it), the speaking prompt (free speech, not
+  reading) and the speech minimum / target.
 - GET  /me/voice: status only (enrolled or not, since when, consent, how many
   confirmed meetings refined it, the last recording's state). Never the voiceprint.
-- POST /me/voice/enrollment: ~30 s of reading, with explicit consent to the current
+- POST /me/voice/enrollment: free speech (at least VOICE_ENROLL_MIN_SPEECH_SECONDS of
+  detected speech, checked by the worker), with explicit consent to the current
   version. The audio is encrypted (AES-256-GCM) into Storage and a worker job makes
-  the voiceprint, then deletes the audio. Re-recording replaces the voiceprint.
+  the voiceprint, then deletes the audio. kind=replace (default) makes a new
+  voiceprint; kind=add adds an optional second recording on another device to it
+  (up to VOICE_MAX_RECORDINGS).
 - DELETE /me/voice: deletes the voiceprint, its update log and any recording waiting,
   at once.
 Only the person themself: there is no admin endpoint, and no response anywhere
@@ -25,8 +29,9 @@ from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.speaker_id import crypto
-from smriti_backend.speaker_id.consent import CONSENT_TEXT, READING_TEXT
+from smriti_backend.speaker_id.consent import CONSENT_TEXT, SPEAKING_PROMPT
 from smriti_backend.speaker_id.models import (
+    EnrollmentKind,
     EnrollmentStatus,
     VoiceEnrollment,
     VoiceProfile,
@@ -42,13 +47,19 @@ ALLOWED_TYPES = ("audio/webm", "audio/ogg", "audio/wav", "audio/x-wav", "audio/m
 class ConsentOut(BaseModel):
     version: str
     text: str
-    reading: dict[str, str]
+    # What to talk about (free speech, shown while recording).
+    prompt: str
     enabled: bool
-    min_seconds: float
+    # Detected speech needed (silences do not count), the target, and the cut-off.
+    min_speech_seconds: float
+    target_speech_seconds: float
+    max_seconds: float
+    max_recordings: int
 
 
 class EnrollmentOut(BaseModel):
     status: EnrollmentStatus
+    kind: EnrollmentKind
     error: str | None
     created_at: datetime
     finished_at: datetime | None
@@ -64,7 +75,9 @@ class VoiceStatusOut(BaseModel):
     updated_at: datetime | None = None
     # Confirmed meetings that refined the voiceprint (learning from corrections).
     learned_meetings: int = 0
+    # Seconds of speech the voiceprint was made from, and from how many recordings.
     enrolled_seconds: float | None = None
+    recordings: int = 0
     last_enrollment: EnrollmentOut | None = None
 
 
@@ -87,9 +100,12 @@ def consent(settings: AppSettings, user: CurrentUser) -> ConsentOut:
     return ConsentOut(
         version=settings.voice_consent_version,
         text=CONSENT_TEXT,
-        reading=READING_TEXT,
+        prompt=SPEAKING_PROMPT,
         enabled=crypto.enabled(settings),
-        min_seconds=settings.voice_enroll_min_seconds,
+        min_speech_seconds=settings.voice_enroll_min_speech_seconds,
+        target_speech_seconds=settings.voice_enroll_target_speech_seconds,
+        max_seconds=settings.voice_enroll_max_seconds,
+        max_recordings=settings.voice_max_recordings,
     )
 
 
@@ -114,6 +130,7 @@ def voice_status(db: DbSession, user_id: uuid.UUID, enabled: bool) -> VoiceStatu
         updated_at=profile.updated_at if profile else None,
         learned_meetings=int(learned or 0),
         enrolled_seconds=round(profile.enrolled_seconds, 1) if profile else None,
+        recordings=profile.recordings if profile else 0,
         last_enrollment=EnrollmentOut.model_validate(last, from_attributes=True) if last else None,
     )
 
@@ -138,7 +155,10 @@ async def enroll(
     request: Request,
     consent_version: str = Form(...),
     agree: bool = Form(...),
+    kind: EnrollmentKind = Form(EnrollmentKind.REPLACE),
 ) -> VoiceStatusOut:
+    """Always the signed-in person's own voice: the account comes from the session,
+    never from the request."""
     if not crypto.enabled(settings):
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, detail="voice enrollment is not configured"
@@ -148,6 +168,18 @@ async def enroll(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="consent to the current text is needed",
         )
+    if kind == EnrollmentKind.ADD:
+        profile = db.get(VoiceProfile, user.id)
+        if profile is None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, detail="make your first recording before adding one"
+            )
+        if profile.recordings >= settings.voice_max_recordings:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                detail=f"your voiceprint already has {profile.recordings} recordings; "
+                "record again to replace it",
+            )
     content_type = (file.content_type or "").split(";")[0].strip()
     if content_type not in ALLOWED_TYPES:
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="an audio recording")
@@ -164,6 +196,7 @@ async def enroll(
         consent_version=consent_version,
         consent_at=now,
         status=EnrollmentStatus.PENDING,
+        kind=kind.value,
     )
     row.storage_key = f"voice/{user.id}/enrollment-{row.id}.bin"
     # Encrypted at rest from the first byte; deleted by the worker once processed.
@@ -178,6 +211,7 @@ async def enroll(
         AuditAction.CREATE,
         enrollment_id=str(row.id),
         consent_version=consent_version,
+        kind=kind.value,
         bytes=len(data),
     )
     db.commit()

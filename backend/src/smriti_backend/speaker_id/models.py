@@ -75,6 +75,8 @@ class VoiceProfile(Base):
     dimension: Mapped[int] = mapped_column(Integer)
     # How many recordings / confirmed meetings it averages (enrollment counts as one).
     samples: Mapped[int] = mapped_column(Integer, default=1)
+    # Enrollment recordings in it: 1, or 2 with an optional one on another device.
+    recordings: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     enrolled_seconds: Mapped[float] = mapped_column(Float)
     consent_version: Mapped[str] = mapped_column(String(50))
     consent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -88,6 +90,11 @@ class EnrollmentStatus(StrEnum):
     PENDING = "pending"
     DONE = "done"
     FAILED = "failed"
+
+
+class EnrollmentKind(StrEnum):
+    REPLACE = "replace"  # a new voiceprint from this recording
+    ADD = "add"  # added to the existing voiceprint (another device)
 
 
 class VoiceEnrollment(Base):
@@ -105,8 +112,12 @@ class VoiceEnrollment(Base):
     status: Mapped[EnrollmentStatus] = mapped_column(
         str_enum(EnrollmentStatus, "voice_enrollment_status"), default=EnrollmentStatus.PENDING
     )
+    kind: Mapped[str] = mapped_column(
+        String(10), default=EnrollmentKind.REPLACE.value, server_default="replace"
+    )
     # Why it failed, in plain words (e.g. too short); never audio content.
     error: Mapped[str | None] = mapped_column(Text)
+    # Detected speech in the recording (voice activity detection), not its length.
     seconds: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

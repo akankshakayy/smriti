@@ -1,4 +1,4 @@
-"""The voice enrollment consent text and the reading text (plan 10.12).
+"""The voice enrollment consent text and the speaking prompt (plan 10.12).
 
 [decide: compliance] The consent text is a DRAFT until compliance approves it (DPDP:
 voiceprints are personal data; explicit, informed, revocable consent for one stated
@@ -26,17 +26,11 @@ CONSENT_TEXT = (
     "I agree that Smriti keeps a voiceprint of my voice for this purpose."
 )
 
-# About 30 seconds of reading: Hindi, then English (Hinglish speakers switch freely).
-READING_TEXT = {
-    "hi": (
-        "नमस्ते, यह एक छोटा सा अनुच्छेद है ताकि स्मृति मेरी आवाज़ पहचान सके। हम हर "
-        "हफ़्ते टीम के साथ बैठक करते हैं, काम की प्रगति देखते हैं और अगले कदम तय करते "
-        "हैं। आज मौसम अच्छा है, और इसे धीरे और साफ़ आवाज़ में पढ़ना है।"
-    ),
-    "en": (
-        "Hello, this is a short reading so that Smriti can recognise my voice. In our "
-        "weekly meetings we review progress, agree on the next steps and note who will "
-        "do what by when. I am reading this paragraph at my normal pace, in my usual "
-        "speaking voice."
-    ),
-}
+# Free speech, not reading (people read in a flatter voice than they speak in
+# meetings). Shown on screen while recording; at least VOICE_ENROLL_MIN_SPEECH_SECONDS
+# of detected speech (target VOICE_ENROLL_TARGET_SPEECH_SECONDS).
+SPEAKING_PROMPT = (
+    "Tell us your name, your team, what you do and what you're working on these days, "
+    "in your normal voice and whatever mix of Hindi and English you'd use in a meeting. "
+    "Don't mention phone numbers, account numbers or anything private."
+)
