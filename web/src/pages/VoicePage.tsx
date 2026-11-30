@@ -30,6 +30,7 @@ export function VoicePage() {
   const chunks = useRef<Blob[]>([]);
   const stream = useRef<MediaStream | null>(null);
   const audio = useRef<{ context: AudioContext; timer: number } | undefined>(undefined);
+  const startedAt = useRef(0);
   const me = current ?? status.data;
   const working = me?.last_enrollment?.status === "pending";
   const c = consent.data;
@@ -38,7 +39,8 @@ export function VoicePage() {
   const maxSeconds = c?.max_seconds ?? 120;
   const canAdd = !!me?.enrolled && me.recordings < (c?.max_recordings ?? 2);
 
-  useInterval(() => setElapsed((s) => s + 1), 1000, !!recording);
+  // From the clock, not by counting ticks (ticks drift in a busy or background tab).
+  useInterval(() => setElapsed(Math.floor((Date.now() - startedAt.current) / 1000)), 250, !!recording);
   useInterval(() => void api.getMyVoice().then(setCurrent, () => undefined), 3000, working);
   useEffect(() => () => release(), []);
   useEffect(() => {
@@ -72,9 +74,13 @@ export function VoicePage() {
       analyser.fftSize = 2048;
       context.createMediaStreamSource(stream.current).connect(analyser);
       const samples = new Float32Array(analyser.fftSize);
+      let last = Date.now();
       const timer = window.setInterval(() => {
+        const now = Date.now();
         analyser.getFloatTimeDomainData(samples);
-        setSpeaking(meter.update(rms(samples), TICK_MS));
+        // The time each reading stands for, capped so a paused tab does not count as speech.
+        setSpeaking(meter.update(rms(samples), Math.min(now - last, 4 * TICK_MS)));
+        last = now;
         setSpeech(meter.speechMs / 1000);
       }, TICK_MS);
       audio.current = { context, timer };
@@ -89,6 +95,7 @@ export function VoicePage() {
     };
     recorder.current = rec;
     rec.start();
+    startedAt.current = Date.now();
     setElapsed(0);
     setRecording(kind);
   }

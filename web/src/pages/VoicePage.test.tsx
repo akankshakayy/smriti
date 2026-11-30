@@ -92,13 +92,15 @@ describe("VoicePage", () => {
     render(<VoicePage />);
     await user.click(await screen.findByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: /Start recording/ }));
+    await screen.findByText(/Recording · 0 s/);
     await act(async () => void vi.advanceTimersByTime(12_000));
-    expect(screen.getByRole("status")).toHaveTextContent(/Recording · 1\d s · hearing you/);
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/Recording · 1\d s · hearing you/));
     await user.click(screen.getByRole("button", { name: /Stop/ }));
     expect(screen.getByRole("button", { name: /Use this recording/ })).toBeDisabled();
     expect(screen.getByText(/keep talking/)).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /Record again/ }));
+    await screen.findByText(/Recording · 0 s/);
     await act(async () => void vi.advanceTimersByTime(41_000));
     expect(screen.getByText(/Speech heard: 4\d s of at least 30 s \(aim for 40 s\) · enough/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Stop/ }));
@@ -117,6 +119,7 @@ describe("VoicePage", () => {
     render(<VoicePage />);
     await user.click(await screen.findByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: /Start recording/ }));
+    await screen.findByText(/Recording · 0 s/);
     await act(async () => void vi.advanceTimersByTime(45_000));
     await user.click(screen.getByRole("button", { name: /Stop/ }));
     expect(screen.getByText(/Speech heard: 0 s/)).toBeInTheDocument();
@@ -133,6 +136,7 @@ describe("VoicePage", () => {
     const card = screen.getByLabelText("Second recording");
     await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: /Record on this device/ }));
+    await screen.findByText(/Recording · 0 s/);
     await act(async () => void vi.advanceTimersByTime(35_000));
     await user.click(screen.getByRole("button", { name: /Stop/ }));
     expect(card).toHaveTextContent(/Speech heard: 3\d s/);
