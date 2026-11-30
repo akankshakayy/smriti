@@ -30,6 +30,24 @@ def decode(audio: BinaryIO | bytes) -> "np.ndarray":
     return np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.int16)
 
 
+def speech_only(pcm: "np.ndarray") -> "np.ndarray":
+    """Only the speech in int16 16 kHz samples (silences, breaths and background
+    noise removed), found by the Silero voice activity detector that ships with
+    faster-whisper (on premises). Enrollment counts these seconds and makes the
+    voiceprint from them alone."""
+    import numpy as np
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    if not len(pcm):
+        return pcm
+    audio = pcm.astype("float32") / 32768.0
+    options = VadOptions(min_silence_duration_ms=300, speech_pad_ms=100)
+    spans = get_speech_timestamps(audio, options, sampling_rate=SAMPLE_RATE)
+    if not spans:
+        return pcm[:0]
+    return np.concatenate([pcm[span["start"] : span["end"]] for span in spans])
+
+
 def normalise(vector: Sequence[float]) -> list[float]:
     norm = math.sqrt(sum(v * v for v in vector))
     return [v / norm for v in vector] if norm else list(vector)

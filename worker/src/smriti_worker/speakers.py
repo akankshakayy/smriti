@@ -10,8 +10,10 @@ who did not enroll.
   speaker stays "unknown". The online mic ("Me"), speakers already named or marked
   unknown, and a person already rejected for that speaker are skipped. A new run
   replaces the open suggestions. Speaker embeddings live only in memory.
-- enroll_voice: an enrollment recording (decrypted from Storage) becomes the
-  person's voiceprint (encrypted), and the recording is deleted.
+- enroll_voice: an enrollment recording (free speech, decrypted from Storage) becomes
+  the person's voiceprint (encrypted), made from its detected speech only (at least
+  VOICE_ENROLL_MIN_SPEECH_SECONDS), and the recording is deleted. An optional second
+  recording on another device is averaged into it (weighted by speech seconds).
 - learn_voice: a person confirmed that a speaker is an enrolled user: that speaker's
   speech in this meeting refines the voiceprint (running average). Once per meeting
   and speaker; skipped if the name was changed since.
@@ -19,7 +21,7 @@ who did not enroll.
 
 import logging
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -42,6 +44,7 @@ from smriti_backend.settings import Settings
 from smriti_backend.speaker_id import crypto
 from smriti_backend.speaker_id.labels import effective_labels
 from smriti_backend.speaker_id.models import (
+    EnrollmentKind,
     EnrollmentStatus,
     MeetingAttendee,
     SpeakerEdit,
@@ -54,7 +57,13 @@ from smriti_backend.speaker_id.models import (
 )
 from smriti_backend.storage import Storage
 from smriti_worker.asr import SAMPLE_RATE
-from smriti_worker.voiceprint import VoiceprintExtractor, average, cosine, decode
+from smriti_worker.voiceprint import (
+    VoiceprintExtractor,
+    average,
+    cosine,
+    decode,
+    speech_only,
+)
 
 if TYPE_CHECKING:
     import numpy as np
@@ -254,6 +263,7 @@ def enroll_voice(
     settings: Settings,
     extractor: VoiceprintExtractor,
     queue: object | None = None,
+    speech: "Callable[[np.ndarray], np.ndarray]" = speech_only,
 ) -> EnrollmentStatus:
     with sessions() as db:
         row = db.get(VoiceEnrollment, enrollment_id)
@@ -261,18 +271,20 @@ def enroll_voice(
             return row.status if row else EnrollmentStatus.FAILED
         user_id, key = row.user_id, row.storage_key
         consent_version, consent_at = row.consent_version, row.consent_at
+        adding = row.kind == EnrollmentKind.ADD.value
     error: str | None = None
     vector: list[float] | None = None
     seconds = 0.0
     try:
         with storage.open(key) as f:
             pcm = decode(crypto.decrypt(f.read(), user_id, settings))
-        pcm = pcm[: int(settings.voice_enroll_max_seconds * SAMPLE_RATE)]
+        pcm = speech(pcm[: int(settings.voice_enroll_max_seconds * SAMPLE_RATE)])
         seconds = len(pcm) / SAMPLE_RATE
-        if seconds < settings.voice_enroll_min_seconds:
+        needed = settings.voice_enroll_min_speech_seconds
+        if seconds < needed:
             error = (
-                f"the recording is {seconds:.0f} s long; please read the whole text "
-                f"(at least {settings.voice_enroll_min_seconds:.0f} s)"
+                f"we heard about {seconds:.0f} s of speech; at least {needed:.0f} s are "
+                "needed. Please record again and keep talking a little longer"
             )
         else:
             vector = extractor.embed(pcm)
@@ -286,8 +298,25 @@ def enroll_voice(
         row = db.get(VoiceEnrollment, enrollment_id)
         if row is None:
             return EnrollmentStatus.FAILED
-        if vector is not None:
-            profile = db.get(VoiceProfile, user_id)
+        profile = db.get(VoiceProfile, user_id) if vector is not None else None
+        if vector is not None and adding and profile is None:
+            vector, error = None, "the voiceprint was deleted; make a first recording again"
+        if (
+            vector is not None
+            and adding
+            and profile is not None
+            and (profile.model != extractor.model_name or profile.dimension != len(vector))
+        ):
+            vector, error = None, "your voiceprint was made with another model; record again"
+        if vector is not None and adding and profile is not None:
+            # Another device: averaged with the voiceprint, weighted by speech seconds.
+            old = crypto.decrypt_vector(profile.embedding_encrypted, user_id, settings)
+            merged = average([old, vector], [profile.enrolled_seconds, seconds])
+            profile.embedding_encrypted = crypto.encrypt_vector(merged, user_id, settings)
+            profile.samples += 1
+            profile.recordings += 1
+            profile.enrolled_seconds += seconds
+        elif vector is not None:
             blob = crypto.encrypt_vector(vector, user_id, settings)
             if profile is None:
                 db.add(
@@ -297,6 +326,7 @@ def enroll_voice(
                         model=extractor.model_name,
                         dimension=len(vector),
                         samples=1,
+                        recordings=1,
                         enrolled_seconds=seconds,
                         consent_version=consent_version,
                         consent_at=consent_at,
@@ -305,7 +335,7 @@ def enroll_voice(
             else:  # re-recorded: the new recording replaces the voiceprint
                 profile.embedding_encrypted, profile.model = blob, extractor.model_name
                 profile.dimension, profile.samples = len(vector), 1
-                profile.enrolled_seconds = seconds
+                profile.enrolled_seconds, profile.recordings = seconds, 1
                 profile.consent_version, profile.consent_at = consent_version, consent_at
                 for update in db.scalars(
                     select(VoiceProfileUpdate).where(VoiceProfileUpdate.user_id == user_id)
@@ -323,7 +353,8 @@ def enroll_voice(
             details={
                 "enrollment_id": str(enrollment_id),
                 "status": row.status.value,
-                "seconds": round(seconds, 1),
+                "kind": row.kind,
+                "speech_seconds": round(seconds, 1),
                 "recording_deleted": True,
             },
         )

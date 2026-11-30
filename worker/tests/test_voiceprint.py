@@ -19,3 +19,16 @@ def test_a_running_average_weights_what_it_already_holds() -> None:
     merged = average([old, new], [3.0, 1.0])
     assert merged == pytest.approx(normalise([0.75, 0.25]))
     assert cosine(merged, old) > cosine(merged, new)
+
+
+def test_speech_only_hears_no_speech_in_silence_or_a_steady_tone() -> None:
+    import numpy as np
+
+    from smriti_worker.voiceprint import speech_only
+
+    silence = np.zeros(16_000 * 3, dtype=np.int16)
+    t = np.arange(16_000 * 3) / 16_000
+    tone = (8000 * np.sin(2 * np.pi * 440 * t)).astype(np.int16)
+    assert len(speech_only(silence)) == 0
+    assert len(speech_only(tone)) < len(tone) // 2
+    assert len(speech_only(silence[:0])) == 0

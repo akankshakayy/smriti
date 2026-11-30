@@ -541,10 +541,17 @@ export interface SpeakerEditorView {
 export interface VoiceConsent {
   version: string;
   text: string;
-  reading: { hi: string; en: string };
+  /** What to talk about: free speech, shown while recording. */
+  prompt: string;
   enabled: boolean;
-  min_seconds: number;
+  /** Detected speech needed (silences do not count), the target, the cut-off. */
+  min_speech_seconds: number;
+  target_speech_seconds: number;
+  max_seconds: number;
+  max_recordings: number;
 }
+
+export type EnrollmentKind = "replace" | "add";
 
 export interface VoiceStatus {
   enabled: boolean;
@@ -555,5 +562,13 @@ export interface VoiceStatus {
   updated_at: string | null;
   learned_meetings: number;
   enrolled_seconds: number | null;
-  last_enrollment: { status: "pending" | "done" | "failed"; error: string | null; created_at: string; finished_at: string | null } | null;
+  /** Enrollment recordings in the voiceprint (a second one comes from another device). */
+  recordings: number;
+  last_enrollment: {
+    status: "pending" | "done" | "failed";
+    kind: EnrollmentKind;
+    error: string | null;
+    created_at: string;
+    finished_at: string | null;
+  } | null;
 }
