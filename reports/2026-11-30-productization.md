@@ -1,5 +1,10 @@
 # 22.1–22.4 Productization groundwork (30-Nov)
 
+> **Status: in progress, paused 30-Nov at the requester's request.** The code is on
+> branch `feat/organizations-18.1-18.2` (22.1, 22.2) and `feat/third-party-notices`
+> (22.3), neither merged to `main`. Remaining: fix the 2 failing tests, merge, then
+> deploy only after confirmation. 22.4 waits for the productization document.
+
 Request: "Productization groundwork (Smriti will be offered outside Eko in future). Do
 only this." Four items; item 1 is not deployed until confirmed.
 
@@ -114,13 +119,18 @@ said you would paste. Nothing is written for it yet; the tracker row says so.
   sees the install defaults and the operator-only fields.
 - Migration 0041 down and up on a copy of the dev data (985 lines, 3,550 audit
   entries, all landing in "Eko").
-- Full gate: GATE_RESULT
+- Full gate (30-Nov): lint passed; integration suite **946 passed, 2 failed**:
+  `test_retranscribe.py::test_who_may_and_why_not` and
+  `::test_bulk_and_the_fallback_list` (re-transcribe is now limited to the admin's
+  organization, and these tests still need updating to match, or the change needs a
+  fix). Web tests and build not reached. **Not merged.**
 
 ## Deployment
 
 **Not deployed**, as asked (items 1 and 2 ship together: the settings live on the
-organizations table). Note: migration 0041 is now on `main`, so the **next deployment
-of anything** carries it. Until you confirm, deploy nothing from `main`.
+organizations table). Once this is merged, migration 0041 is on `main`, so the **next deployment
+of anything** carries it: merge only when you are ready to deploy it, or deploy
+nothing from `main` until you confirm.
 
 ## Tracker (manual section 5 checklist, rows 22, 22.1–22.4)
 
