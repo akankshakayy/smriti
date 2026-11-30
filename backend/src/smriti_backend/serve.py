@@ -20,6 +20,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
 
 from smriti_backend.main import create_app, lifespan
+from smriti_backend.security_headers import SecurityHeaders, web_csp
 from smriti_backend.settings import get_settings
 
 
@@ -45,6 +46,12 @@ def create_served_app(web_dir: Path | None) -> FastAPI:
     outer.mount("/api", create_app())
     if web_dir is not None and (web_dir / "index.html").is_file():
         outer.mount("/", SinglePageApp(directory=web_dir, html=True), name="web")
+    # The web pages' policy; /api responses already carry the API's own (stricter) one.
+    outer.add_middleware(
+        SecurityHeaders,
+        hsts_seconds=get_settings().security_hsts_seconds,
+        csp=web_csp(web_dir),
+    )
     return outer
 
 
