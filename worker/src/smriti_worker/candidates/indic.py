@@ -82,6 +82,10 @@ class IndicTranscribeTranscriber(WindowedTranscriber):
             options["dtype"] = dtype
         elif "torch_dtype" in accepted:
             options["torch_dtype"] = dtype
+        if s.candidate_quantization == "int8_encoder_ff":
+            folder = s.candidate_model_dir / "shrunk" / _slug(repo, revision)
+            self._asr = encoder_ff_int8(indic_transcribe, path, folder, s)
+            return
         logger.info("loading %s (%s)", self.model_name, ", ".join(options) or "defaults")
         self._asr = loader(str(path), **options)
         if s.candidate_quantization == "int8_dynamic":
@@ -129,6 +133,66 @@ def quantize_linear_int8(model: Any, dtype: str) -> None:  # noqa: ANN401 - torc
         if isinstance(module, torch.nn.Linear) and not name.endswith(KEEP_FLOAT)
     }
     torch.ao.quantization.quantize_dynamic(model, spec, dtype=torch.qint8, inplace=True)
+
+
+# The encoder's feed-forward blocks (conformer layers' feed_forward1/feed_forward2);
+# the decoder's feed-forward is named dense_in/dense_out and is not touched.
+ENCODER_FF = ".feed_forward"
+SHRUNK_FILE = "encoder_ff_int8.pt"
+
+
+def quantize_encoder_ff_int8(model: Any) -> int:  # noqa: ANN401 - torch module
+    """int8 weights (dynamic quantization) for the encoder's feed-forward linear
+    layers only; attention, convolution and the whole decoder stay float32. In place;
+    returns how many layers were quantized (0 raises: the names did not match)."""
+    import torch
+
+    names = [
+        name
+        for name, module in model.named_modules()
+        if isinstance(module, torch.nn.Linear)
+        and ENCODER_FF in name
+        and "decoder" not in name
+        and not name.endswith(KEEP_FLOAT)
+    ]
+    if not names:
+        raise ValueError("no encoder feed-forward layers found to quantize")
+    spec = {name: torch.ao.quantization.default_dynamic_qconfig for name in names}
+    torch.ao.quantization.quantize_dynamic(model, spec, dtype=torch.qint8, inplace=True)
+    return len(names)
+
+
+def encoder_ff_int8(module: Any, path: Path, folder: Path, settings: Settings) -> Any:  # noqa: ANN401
+    """The wrapper with an encoder-feed-forward int8 model. The first run loads the
+    float32 model, quantizes it and saves the whole shrunk module once
+    (CANDIDATE_MODEL_DIR/shrunk/<model>/encoder_ff_int8.pt); later runs load that file
+    directly, so the float32 feed-forward weights are never in memory. The file is
+    written by this code on this host (a pickled module, hence weights_only=False);
+    nothing downloaded is unpickled."""
+    import torch
+
+    if settings.candidate_dtype != "float32" or settings.candidate_device != "cpu":
+        raise ValueError("int8_encoder_ff needs CANDIDATE_DTYPE=float32 on the CPU")
+    shrunk = folder / SHRUNK_FILE
+    if shrunk.exists():
+        logger.info("loading the saved encoder-ff int8 model %s", shrunk)
+        model = torch.load(shrunk, map_location="cpu", weights_only=False)
+    else:
+        asr = module.IndicTranscribe.from_pretrained(str(path), device="cpu", dtype=torch.float32)
+        model = asr.model
+        count = quantize_encoder_ff_int8(model)
+        folder.mkdir(parents=True, exist_ok=True)
+        partial = shrunk.with_suffix(".partial")
+        torch.save(model, partial)
+        partial.replace(shrunk)
+        logger.info("quantized %d encoder feed-forward layers; saved %s", count, shrunk)
+        del asr
+    return module.IndicTranscribe(
+        model.eval(),
+        module.IndicCanaryFeatureExtractor.from_pretrained(str(path), device="cpu"),
+        module.IndicCanaryTokenizer.from_pretrained(str(path)),
+        "cpu",
+    )
 
 
 def _ort_encoder(session: Any, output_type: type) -> Any:  # noqa: ANN401 - torch module

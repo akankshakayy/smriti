@@ -65,14 +65,17 @@ SARVAM_DRAFT = "sarvam"
 
 
 def precision_suffix(provider: str, settings: Settings) -> str:
-    """ "" for the float32 baseline, else what was shrunk: bf16, fp16, int8, onnx_int8.
+    """ "" for the float32 baseline, else what was shrunk: bf16, fp16, int8, onnx_int8,
+    ff_int8.
     IndicConformer runs its shipped ONNX graphs as they are: no suffix."""
     if provider == "indic_conformer":
         return ""
     parts = {"bfloat16": ["bf16"], "float16": ["fp16"]}.get(settings.candidate_dtype, [])
-    parts += {"int8_dynamic": ["int8"], "onnx_int8_encoder": ["onnx_int8"]}.get(
-        settings.candidate_quantization, []
-    )
+    parts += {
+        "int8_dynamic": ["int8"],
+        "onnx_int8_encoder": ["onnx_int8"],
+        "int8_encoder_ff": ["ff_int8"],
+    }.get(settings.candidate_quantization, [])
     return "_".join(parts)
 
 
@@ -324,6 +327,16 @@ def compare_call(sample_dir: Path, ours: Diarizer, candidate: Diarizer) -> dict[
 # --- shrinking (4.13): agreement with float32, sequential memory -------------------
 
 
+REPEAT_KEYS = ("words_base", "words_other", "repeats_base", "repeats_other")
+
+
+def repeats(text: str) -> int:
+    """How many words repeat the word right before them (case-folded): the sign of a
+    decoder caught in a loop."""
+    words = text.casefold().split()
+    return sum(a == b for a, b in zip(words, words[1:], strict=False))
+
+
 def agreement(sample_dirs: Sequence[Path], base: str, other: str) -> dict[str, Any]:
     """WER of draft `other` against draft `base` (the float32 output) per call and
     pooled: how much shrinking changed the words. A proxy for quality loss, not
@@ -344,6 +357,8 @@ def agreement(sample_dirs: Sequence[Path], base: str, other: str) -> dict[str, A
             totals[level][1] += rate.reference_length
             row[f"wer_{level}"] = round(rate.rate, 4) if rate.rate is not None else None
         row["identical"] = ref.split() == hyp.split()
+        row["words_base"], row["words_other"] = len(ref.split()), len(hyp.split())
+        row["repeats_base"], row["repeats_other"] = repeats(ref), repeats(hyp)
         rows.append(row)
     return {
         "base": base,
@@ -351,6 +366,8 @@ def agreement(sample_dirs: Sequence[Path], base: str, other: str) -> dict[str, A
         "note": "agreement with the float32 draft (quality-loss proxy), not accuracy",
         "calls": len(rows),
         "identical_calls": sum(r["identical"] for r in rows),
+        # Immediate word repeats ("मेल मेल मेल"): a decoder caught in a loop.
+        **{k: sum(r[k] for r in rows) for k in REPEAT_KEYS},
         **{f"wer_{level}": round(e / n, 4) if n else None for level, (e, n) in totals.items()},
         "rows": rows,
     }

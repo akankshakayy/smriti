@@ -433,7 +433,7 @@ def _candidate_drafts(
 
 
 # Longest first: "_onnx_int8" also ends in "_int8".
-SHRUNK_SUFFIXES = ("_onnx_int8", "_bf16", "_fp16", "_int8")
+SHRUNK_SUFFIXES = ("_onnx_int8", "_ff_int8", "_bf16", "_fp16", "_int8")
 
 
 def shrunk_base(name: str) -> str | None:
@@ -455,7 +455,9 @@ def _candidate_agreement(sample_ids: list[str]) -> int:
     for r in results:
         print(
             f"{r['other']} vs {r['base']}: {r['calls']} calls, {r['identical_calls']} identical, "
-            f"WER basic {r['wer_basic']}, romanized {r['wer_romanized']}"
+            f"WER basic {r['wer_basic']}, romanized {r['wer_romanized']}, "
+            f"repeats {r['repeats_base']} -> {r['repeats_other']}, "
+            f"words {r['words_base']} -> {r['words_other']}"
         )
     print(f"results: {candidates.write_results('agreement', {'pairs': results})}")
     return 0
