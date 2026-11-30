@@ -12,6 +12,7 @@ from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend import cli
+from smriti_backend.audit.models import AuditAction, AuditLog
 from smriti_backend.auth.models import Role, User
 from smriti_backend.ops.backup import last_backup, run_backup
 from smriti_backend.search.indexer import index_conversation
@@ -78,6 +79,73 @@ def test_nothing_happens_without_the_secret(
             assert db.scalars(select(User)).all() == []
     finally:
         get_settings.cache_clear()
+
+
+def _bootstrap_with_email(
+    sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch, email: str
+) -> int:
+    monkeypatch.setattr(cli, "get_sessionmaker", lambda: sessions)
+    monkeypatch.setenv("ADMIN_BOOTSTRAP_USERNAME", "akanksha")
+    monkeypatch.setenv("ADMIN_BOOTSTRAP_PASSWORD", "a long synthetic passphrase 42")
+    monkeypatch.setenv("ADMIN_BOOTSTRAP_EMAIL", email)
+    get_settings.cache_clear()
+    try:
+        assert cli.bootstrap_admin() == 0
+        return cli.bootstrap_admin_email()
+    finally:
+        get_settings.cache_clear()
+
+
+def _email_audits(sessions: sessionmaker[Session]) -> list[AuditLog]:
+    with sessions() as db:
+        return [
+            a
+            for a in db.scalars(select(AuditLog).where(AuditLog.resource_type == "user"))
+            if "email" in a.details
+        ]
+
+
+def test_the_bootstrap_admin_gets_its_email_once_and_audited(
+    sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert _bootstrap_with_email(sessions, monkeypatch, "  Admin.Person@Example.test ") == 0
+    with sessions() as db:
+        admin = db.scalar(select(User).where(User.username == "akanksha"))
+        assert admin is not None and admin.email == "admin.person@example.test"
+    (audit,) = _email_audits(sessions)
+    assert audit.action == AuditAction.EDIT and audit.actor_user_id is None
+    assert audit.details["email"] == {"from": None, "to": "set"}
+    assert "example.test" not in json.dumps(audit.details)  # never the address
+    # Again (every start): nothing changes, nothing new audited.
+    assert _bootstrap_with_email(sessions, monkeypatch, "admin.person@example.test") == 0
+    assert len(_email_audits(sessions)) == 1
+    # A different e-mail never overwrites the one set.
+    assert _bootstrap_with_email(sessions, monkeypatch, "other@example.test") == 1
+    with sessions() as db:
+        admin = db.scalar(select(User).where(User.username == "akanksha"))
+        assert admin is not None and admin.email == "admin.person@example.test"
+
+
+def test_a_duplicate_account_blocks_it_and_is_reported(
+    sessions: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    make_actor: MakeActor,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    dup = make_actor("admin.person", Role.ADMIN)
+    with sessions() as db:
+        row = db.get(User, dup.id)
+        assert row is not None
+        row.email = "Admin.Person@example.test"
+        db.commit()
+    assert _bootstrap_with_email(sessions, monkeypatch, "admin.person@example.test") == 1
+    out = capsys.readouterr().out
+    assert "DUPLICATE: account 'admin.person'" in out and "meetings_owned" in out
+    assert "example.test" not in out  # the log names the account, never the address
+    with sessions() as db:
+        admin = db.scalar(select(User).where(User.username == "akanksha"))
+        assert admin is not None and admin.email is None
+    assert _email_audits(sessions) == []
 
 
 def test_backup_dumps_copies_restore_tests_and_prunes(
