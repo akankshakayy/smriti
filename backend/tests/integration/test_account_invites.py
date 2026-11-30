@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from smriti_backend.audit.models import AuditLog
 from smriti_backend.auth.models import PasswordSetupLink, Role, User
 from smriti_backend.auth.tokens import hash_refresh_token
+from smriti_backend.main import create_app
 from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id import voice_api
 from smriti_backend.speaker_id.models import VoiceEnrollment
@@ -193,7 +194,8 @@ def test_enrollment_only_ever_enrolls_the_signed_in_person(
     # Signed out: nothing.
     assert client.post("/me/voice/enrollment", data=form).status_code == 401
     # No route takes another person's id, and admins have no voice endpoints at all.
-    voice_routes = [r.path for r in client.app.routes if "voice" in getattr(r, "path", "")]
+    routes = list(create_app().openapi()["paths"])
+    voice_routes = [p for p in routes if "voice" in p]
     assert voice_routes and all(p.startswith("/me/voice") and "{" not in p for p in voice_routes)
     with sessions() as db:
         assert db.scalars(select(User).where(User.username == "asha")).one().id == asha.id
