@@ -47,4 +47,20 @@ describe("AdminStatusPage", () => {
     expect(await screen.findByText(/Sarvam had no credits left/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Re-transcribe all with Sarvam/ })).toBeInTheDocument();
   });
+
+  it("shows sign-in: Google, the password switch and every emergency admin sign-in", async () => {
+    const signIn = {
+      google: true, google_domain: "eko.co.in", password: false, emergency_admin_configured: true,
+      admin_grant_requires_approval: false, session_max_hours: 8,
+      emergency_logins: [{ at: "2026-11-30T09:00:00Z", username: "it.admin", ip: "10.0.0.5" }],
+    };  // prettier-ignore
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) =>
+      Promise.resolve(new Response(JSON.stringify(String(input).endsWith("/admin/fallback-meetings") ? [] : { ...STATUS, sign_in: signIn }), { status: 200 })),
+    ));  // prettier-ignore
+    render(<AdminStatusPage />);
+    expect(await screen.findByText(/Google sign-in on \(…@eko.co.in only\)/)).toBeInTheDocument();
+    expect(screen.getByText("off (emergency admin only)")).toBeInTheDocument();
+    expect(screen.getByText("Emergency admin sign-ins in the last 30 days: 1")).toBeInTheDocument();
+    expect(screen.getByText(/@it.admin · 10.0.0.5/)).toBeInTheDocument();
+  });
 });

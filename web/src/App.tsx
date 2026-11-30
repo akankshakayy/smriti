@@ -13,6 +13,7 @@ import { InboxPage } from "./pages/InboxPage";
 import { AskPage } from "./pages/AskPage";
 import { ConversationPage } from "./pages/ConversationPage";
 import { ConversationsPage } from "./pages/ConversationsPage";
+import { GoogleSignInPage } from "./pages/GoogleSignInPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { SearchPage } from "./pages/SearchPage";
@@ -100,6 +101,7 @@ export function App() {
         <Routes>
           {/* A one-time set-password link works signed out (17.8). */}
           <Route path="set-password" element={<SetPasswordPage />} />
+          <Route path="signin/google" element={<GoogleSignInPage />} />
           <Route path="*" element={<SignedInApp />} />
         </Routes>
       </BrowserRouter>

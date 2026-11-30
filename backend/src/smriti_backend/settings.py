@@ -38,6 +38,34 @@ class Settings(BaseSettings):
     # valid this many hours, used once.
     password_setup_link_hours: int = Field(default=72, ge=1, le=720)
     access_token_ttl_minutes: int = Field(default=15, gt=0)
+    # A sign-in lasts at most this long (plan 3.10): refreshing stops at the end and the
+    # person signs in again. Access tokens never outlive it.
+    session_max_hours: float = Field(default=8, gt=0, le=24 * 30)
+    # Google sign-in (plan 3.10, OpenID Connect, authorization code + PKCE). Configured
+    # when the client id, secret and PUBLIC_BASE_URL are set. Only accounts of the
+    # Workspace domain GOOGLE_ALLOWED_DOMAIN (the ID token's `hd`) with a verified
+    # e-mail get in. The id and secret come only from eko-deploy secrets / .env.
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    google_allowed_domain: str = "eko.co.in"
+    google_discovery_url: str = "https://accounts.google.com/.well-known/openid-configuration"
+    google_http_timeout_seconds: float = Field(default=10.0, gt=0)
+    # The address people open Smriti at, without a trailing slash (e.g.
+    # https://indev.eko.in/smriti). The Google redirect URI is
+    # <PUBLIC_BASE_URL>/api/auth/google/callback.
+    public_base_url: str | None = None
+    # Comma-separated e-mails that become admins the first time they sign in with
+    # Google (a server secret, never in code). Everyone else starts as a member.
+    initial_admin_emails: Annotated[frozenset[str], NoDecode] = frozenset()
+    # Password sign-in. Empty = on only while Google sign-in is not configured; set
+    # true/false to force it. When off, only BREAK_GLASS_ADMIN_EMAIL's account (an
+    # active admin) may still use a password; every such sign-in is audited and
+    # listed on the Status page.
+    password_login_enabled: bool | None = None
+    break_glass_admin_email: str | None = None
+    # Maker-checker for making someone an admin: a different admin approves the
+    # request. Off until a second approver is named.
+    admin_grant_requires_approval: bool = False
     # Break-glass: how long an admin's read access to one conversation lasts.
     break_glass_minutes: int = Field(default=120, ge=1, le=24 * 60)
     # Maker-checker for break-glass: a second admin must approve before access starts.
@@ -346,6 +374,32 @@ class Settings(BaseSettings):
             return frozenset(uuid.UUID(v.strip()) for v in value.split(",") if v.strip())
         return value
 
+    @field_validator("initial_admin_emails", mode="before")
+    @classmethod
+    def _comma_separated_emails(cls, value: object) -> object:
+        if isinstance(value, str):
+            return frozenset(v.strip().lower() for v in value.split(",") if v.strip())
+        return value
+
+    @field_validator("public_base_url", mode="after")
+    @classmethod
+    def _no_trailing_slash(cls, value: str | None) -> str | None:
+        return value.rstrip("/") if value else value
+
+    @property
+    def google_configured(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret and self.public_base_url)
+
+    @property
+    def google_redirect_uri(self) -> str | None:
+        return f"{self.public_base_url}/api/auth/google/callback" if self.public_base_url else None
+
+    @property
+    def password_login_on(self) -> bool:
+        if self.password_login_enabled is not None:
+            return self.password_login_enabled
+        return not self.google_configured
+
     @model_validator(mode="after")
     def _cloud_providers_only_in_development(self) -> "Settings":
         if self.llm_provider == "claude_cli" and self.environment != "development":
@@ -381,6 +435,11 @@ class Settings(BaseSettings):
         "sarvam_inr_per_audio_hour",
         "onprem_inr_per_compute_hour",
         "usd_to_inr",
+        "google_client_id",
+        "google_client_secret",
+        "public_base_url",
+        "password_login_enabled",
+        "break_glass_admin_email",
         mode="before",
     )
     @classmethod

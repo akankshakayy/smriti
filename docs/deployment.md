@@ -42,6 +42,9 @@ only" and "Sarvam (cloud) – dev only".
 | `CLAUDE_CODE_OAUTH_TOKEN` | run `claude setup-token` on your laptop, put the token in `.env` → `eko_deploy.py secrets` |
 | `CLOUD_ALLOWED_RECORDINGS` | comma-separated conversation ids in your `.env` → `eko_deploy.py secrets` |
 | `ADMIN_BOOTSTRAP_PASSWORD` | you type it: `eko_deploy.py admin-password` (hidden prompt) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | the Google OAuth client IT created (plan 3.10): your `.env` → `eko_deploy.py secrets` |
+| `INITIAL_ADMIN_EMAILS` | comma-separated e-mails made admin at their first Google sign-in: your `.env` → `eko_deploy.py secrets` |
+| `BREAK_GLASS_ADMIN_EMAIL` | (once password sign-in is turned off) the emergency admin's e-mail: your `.env` → `eko_deploy.py secrets`, then add it to `secrets` in `eko-deploy.toml` |
 
 The first admin (`ADMIN_BOOTSTRAP_USERNAME=akanksha`) is created on the first start
 if no such user exists; an existing account is never changed. Once you have logged
@@ -49,6 +52,31 @@ in, remove the password: `python scripts/eko_deploy.py run secret unset smriti A
 and keep `ADMIN_BOOTSTRAP_PASSWORD` out of `secrets` in `eko-deploy.toml` (a declared
 secret that is not set stops every deploy). For a brand-new install, add it to the
 list for the first deploy only.
+
+## Google sign-in (plan 3.10)
+
+Staff sign in with their Eko Google account. The server checks, from Google's
+validated ID token, that the account belongs to the `eko.co.in` Workspace (`hd`) and
+that the e-mail is verified; everything else is refused with a clear message and
+audited. **IT** creates a Google Cloud OAuth client of type *Web application* in Eko's
+Workspace and registers exactly this **authorized redirect URI**:
+
+    https://indev.eko.in/smriti/api/auth/google/callback
+
+(`PUBLIC_BASE_URL` + `/api/auth/google/callback`; no JavaScript origin is needed: the
+browser never talks to Google's API directly). Set the client as *Internal* so only
+Workspace accounts see it, and keep 2-step verification enforced in the Workspace
+admin console: Smriti relies on Google for the second factor. Client id and secret
+go into `.env` and `eko_deploy.py secrets`, then **deploy** (not restart).
+
+The first Google sign-in creates a member (name and e-mail from Google), or links the
+existing account with the same e-mail; `INITIAL_ADMIN_EMAILS` become admins. A
+sign-in lasts `SESSION_MAX_HOURS` (8). Password sign-in stays on
+(`PASSWORD_LOGIN_ENABLED = "true"` in `eko-deploy.toml`) until Google sign-in is
+confirmed; to turn it off, give the emergency admin account an e-mail, put it in
+`BREAK_GLASS_ADMIN_EMAIL` (`.env` → `eko_deploy.py secrets`, and declare it in
+`secrets`), remove `PASSWORD_LOGIN_ENABLED` from `env` and deploy. Only that account
+can then use a password; every use is on the *Status* page.
 
 ## First deployment
 

@@ -1,8 +1,11 @@
-import { ArrowRight, Lock, User as UserIcon } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { ArrowRight, Lock, LogIn, User as UserIcon } from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
 
+import * as api from "../api/endpoints";
+import type { SignInProviders } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { ErrorAlert, Logo } from "../components/ui";
+import { signinErrorMessage, takeSigninError } from "../lib/signin";
 
 export function LoginPage() {
   const { signIn } = useAuth();
@@ -10,6 +13,17 @@ export function LoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  // Until the server answers (or if it can't), the password form shows as before.
+  const [providers, setProviders] = useState<SignInProviders>();
+  const [googleError] = useState(takeSigninError);
+
+  useEffect(() => {
+    api.signInProviders().then(setProviders, () => undefined);
+  }, []);
+
+  const google = providers?.google ?? false;
+  const passwordOn = providers?.password ?? true;
+  const domain = providers?.google_domain ?? "eko.co.in";
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -22,6 +36,49 @@ export function LoginPage() {
       setBusy(false);
     }
   }
+
+  const passwordFields = (
+    <div className="stack">
+      <label className="field">
+        <span className="field-label">Username or e-mail</span>
+        <div className="input-icon">
+          <UserIcon size={18} />
+          <input
+            className="input"
+            autoComplete="username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            required
+            autoFocus={!google}
+          />
+        </div>
+      </label>
+      <label className="field">
+        <span className="field-label">Password</span>
+        <div className="input-icon">
+          <Lock size={18} />
+          <input
+            className="input"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
+        </div>
+      </label>
+
+      <ErrorAlert error={error} />
+
+      <button
+        className={google ? "btn" : "btn btn-primary"}
+        style={{ minHeight: 52, marginTop: 6 }}
+        disabled={busy}
+      >
+        {busy ? <span className="spinner" style={google ? undefined : { borderTopColor: "#fff" }} /> : <>Sign in <ArrowRight size={18} /></>}
+      </button>
+    </div>
+  );
 
   return (
     <div className="login">
@@ -52,40 +109,35 @@ export function LoginPage() {
         </p>
 
         <div className="stack">
-          <label className="field">
-            <span className="field-label">Username or e-mail</span>
-            <div className="input-icon">
-              <UserIcon size={18} />
-              <input
-                className="input"
-                autoComplete="username"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
-                autoFocus
-              />
+          {googleError && <ErrorAlert error={signinErrorMessage(googleError, domain)} />}
+          {google && (
+            <>
+              <a className="btn btn-primary" style={{ minHeight: 52 }} href={api.googleStartUrl()}>
+                <LogIn size={18} /> Sign in with Google
+              </a>
+              <p className="faint" style={{ margin: 0, fontSize: 13.5, textAlign: "center" }}>
+                Use your Eko Google account (…@{domain}).
+              </p>
+            </>
+          )}
+          {google && passwordOn && (
+            <div className="faint" style={{ textAlign: "center", fontWeight: 700 }}>
+              or
             </div>
-          </label>
-          <label className="field">
-            <span className="field-label">Password</span>
-            <div className="input-icon">
-              <Lock size={18} />
-              <input
-                className="input"
-                type="password"
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </div>
-          </label>
-
-          <ErrorAlert error={error} />
-
-          <button className="btn btn-primary" style={{ minHeight: 52, marginTop: 6 }} disabled={busy}>
-            {busy ? <span className="spinner" style={{ borderTopColor: "#fff" }} /> : <>Sign in <ArrowRight size={18} /></>}
-          </button>
+          )}
+          {passwordOn ? (
+            passwordFields
+          ) : (
+            <details>
+              <summary className="faint" style={{ cursor: "pointer", fontWeight: 700 }}>
+                Emergency admin sign-in
+              </summary>
+              <p className="faint" style={{ fontSize: 13.5 }}>
+                Only for the emergency admin account. Every use is recorded and shown to admins.
+              </p>
+              {passwordFields}
+            </details>
+          )}
         </div>
       </form>
     </div>

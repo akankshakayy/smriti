@@ -199,7 +199,7 @@ def test_user_changes_are_audited_without_passwords(
     [entry] = audit_entries(sessions, AuditAction.EDIT)
     assert entry.actor_user_id == admin.id
     assert entry.resource_id == str(bob.id)
-    assert entry.details == {"role": "admin", "password": "reset"}
+    assert entry.details == {"role": {"from": "member", "to": "admin"}, "password": "reset"}
 
 
 # --- audit log integrity -----------------------------------------------------

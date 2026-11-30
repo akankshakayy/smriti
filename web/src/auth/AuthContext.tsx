@@ -13,6 +13,8 @@ type AuthState =
 interface AuthValue {
   state: AuthState;
   signIn: (username: string, password: string) => Promise<void>;
+  /** Finish "Sign in with Google" with the one-time hand-off code. */
+  completeGoogle: (handoff: string) => Promise<void>;
   signOut: () => void;
   /** Replace the signed-in user (e.g. after saving preferences). */
   updateUser: (user: User) => void;
@@ -59,13 +61,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [loadUser],
   );
 
+  const completeGoogle = useCallback(
+    async (handoff: string) => {
+      await api.completeGoogleSignIn(handoff);
+      await loadUser();
+    },
+    [loadUser],
+  );
+
   const signOut = useCallback(() => tokens.clear(), []);
   const updateUser = useCallback(
     (user: User) => setState((prev) => (prev.status === "signed_in" ? { status: "signed_in", user } : prev)),
     [],
   );
 
-  return <AuthContext.Provider value={{ state, signIn, signOut, updateUser }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ state, signIn, completeGoogle, signOut, updateUser }}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthValue {

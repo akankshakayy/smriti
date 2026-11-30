@@ -98,6 +98,7 @@ export function AdminStatusPage() {
           </section>
 
           {s.asr && <SpeechCard asr={s.asr} />}
+          {s.sign_in && <SignInCard signIn={s.sign_in} />}
 
           <section className="clay card" aria-label="Deployment">
             <h2 className="card-title">Deployment</h2>
@@ -121,6 +122,45 @@ export function AdminStatusPage() {
         </div>
       ) : null}
     </>
+  );
+}
+
+/** Sign-in (plan 3.10): Google and password sign-in on or off, and every use of the
+ *  emergency admin's password in the last 30 days. */
+function SignInCard({ signIn }: { signIn: NonNullable<api.SystemStatus["sign_in"]> }) {
+  const uses = signIn.emergency_logins;
+  return (
+    <section className="clay card" aria-label="Sign-in">
+      <h2 className="card-title">Sign-in</h2>
+      <p>
+        <State ok={signIn.google}>
+          Google sign-in {signIn.google ? `on (…@${signIn.google_domain} only)` : "not set up"}
+        </State>
+      </p>
+      <p>
+        Password sign-in: <strong>{signIn.password ? "on for everyone" : "off (emergency admin only)"}</strong>
+      </p>
+      <p className="muted">
+        Sign-ins last {signIn.session_max_hours} h · emergency admin{" "}
+        {signIn.emergency_admin_configured ? "set" : "not set"} · new admins{" "}
+        {signIn.admin_grant_requires_approval ? "need a second admin's approval" : "take effect at once"}
+      </p>
+      {uses.length === 0 ? (
+        <p className="muted">The emergency admin's password was not used in the last 30 days.</p>
+      ) : (
+        <>
+          <p className="danger-text">Emergency admin sign-ins in the last 30 days: {uses.length}</p>
+          <ul>
+            {uses.map((u) => (
+              <li key={u.at}>
+                {when(u.at)} · @{u.username}
+                {u.ip ? ` · ${u.ip}` : ""}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 

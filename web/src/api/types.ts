@@ -26,6 +26,22 @@ export interface User {
 export interface AdminUser extends User {
   email: string | null;
   invite_pending: boolean;
+  /** Signs in with Google (plan 3.10). */
+  google?: boolean;
+}
+
+/** PATCH /admin/users/{id}: with maker-checker on, making someone an admin files a
+ *  request (202) instead of changing the role. */
+export interface UserChange extends User {
+  admin_grant_request_id?: string | null;
+}
+
+/** How people can sign in (asked before anyone is signed in). */
+export interface SignInProviders {
+  google: boolean;
+  google_domain: string;
+  /** false: only the emergency admin account may still use a password. */
+  password: boolean;
 }
 
 /** Shown once: the web app turns the token into <app>/set-password#token=… */

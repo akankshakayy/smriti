@@ -63,7 +63,8 @@ describe("App", () => {
     expect(screen.getByText(/, Akanksha$/)).toBeInTheDocument();
     expect(screen.getByText("Design review")).toBeInTheDocument();
     expect(screen.getByText("Shared")).toBeInTheDocument(); // c2 belongs to someone else
-    expect(JSON.parse(fetchMock.mock.calls[0][1]!.body as string)).toEqual({ username: "akanksha", password: "correct horse" });
+    const loginCall = fetchMock.mock.calls.find(([url]) => url === "/api/auth/login")!;
+    expect(JSON.parse(loginCall[1]!.body as string)).toEqual({ username: "akanksha", password: "correct horse" });
   });
 
   it("shows the backend's message when sign-in fails", async () => {

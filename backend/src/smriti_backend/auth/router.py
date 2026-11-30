@@ -1,15 +1,19 @@
 import uuid
 from datetime import datetime
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.responses import RedirectResponse
+from httpx import HTTPError
 from pydantic import BaseModel, ConfigDict
 
 from smriti_backend.api.deps import AppSettings, DbSession, SessionFactory
 from smriti_backend.audit.logger import record, record_now
 from smriti_backend.audit.models import AuditAction, AuditOutcome
 from smriti_backend.auth.dependencies import CurrentUser
-from smriti_backend.auth.models import Role, UiTheme
+from smriti_backend.auth.models import Role, UiTheme, User
 from smriti_backend.auth.passwords import WeakPasswordError
+from smriti_backend.auth.providers import google
 from smriti_backend.auth.providers.local import LocalPasswordProvider
 from smriti_backend.auth.service import (
     InvalidRefreshTokenError,
@@ -18,10 +22,31 @@ from smriti_backend.auth.service import (
     rotate_refresh_token,
 )
 from smriti_backend.auth.setup_links import InvalidSetupLinkError, check_link, redeem_link
+from smriti_backend.settings import Settings
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 password_provider = LocalPasswordProvider()
+
+
+def is_emergency_admin(user: User, settings: Settings) -> bool:
+    """The one account allowed a password while password sign-in is off: the active
+    admin whose e-mail is BREAK_GLASS_ADMIN_EMAIL."""
+    wanted = (settings.break_glass_admin_email or "").strip().lower()
+    return bool(
+        wanted
+        and user.email
+        and user.email.strip().lower() == wanted
+        and user.role == Role.ADMIN
+        and user.is_active
+    )
+
+
+def get_google_http(settings: AppSettings) -> google.GoogleHttp:
+    return google.google_http(settings)
+
+
+GoogleHttpDep = Annotated[google.GoogleHttp, Depends(get_google_http)]
 
 
 class LoginRequest(BaseModel):
@@ -60,6 +85,23 @@ class UserOut(BaseModel):
     ui_theme: UiTheme = UiTheme.SYSTEM
 
 
+class ProvidersOut(BaseModel):
+    google: bool
+    google_domain: str
+    password: bool
+
+
+@router.get("/providers", response_model=ProvidersOut)
+def providers(settings: AppSettings) -> ProvidersOut:
+    """How people can sign in (the login page asks before anyone is signed in).
+    password=false: only the emergency admin account may still use a password."""
+    return ProvidersOut(
+        google=settings.google_configured,
+        google_domain=settings.google_allowed_domain,
+        password=settings.password_login_on,
+    )
+
+
 @router.post("/login", response_model=TokenResponse)
 def login(
     body: LoginRequest,
@@ -81,15 +123,194 @@ def login(
         )
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="invalid username or password")
 
+    emergency = is_emergency_admin(user, settings)
+    if not settings.password_login_on and not emergency:
+        db.rollback()
+        record_now(
+            factory,
+            actor_id=user.id,
+            action=AuditAction.LOGIN,
+            resource_type="session",
+            outcome=AuditOutcome.DENIED,
+            details={"provider": password_provider.name, "reason": "password sign-in is off"},
+            request=request,
+        )
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            detail="Password sign-in is turned off. Use Sign in with Google.",
+        )
+
     pair = issue_tokens(db, user, settings)
     record(
         db,
         actor_id=user.id,
         action=AuditAction.LOGIN,
         resource_type="session",
-        details={"provider": password_provider.name},
+        # emergency_admin: listed on the Status page (plan 3.10).
+        details={"provider": password_provider.name, "emergency_admin": emergency},
         request=request,
     )
+    db.commit()
+    return TokenResponse.from_pair(pair)
+
+
+# --- Google sign-in (plan 3.10) -------------------------------------------------
+
+
+def _web_url(settings: Settings, path: str) -> str:
+    return f"{settings.public_base_url or ''}{path}"
+
+
+def _google_refused(
+    factory: SessionFactory,
+    settings: Settings,
+    request: Request,
+    exc: google.GoogleSignInError,
+    actor_id: uuid.UUID | None = None,
+    cause: Exception | None = None,
+) -> RedirectResponse:
+    details: dict[str, object] = {
+        "provider": google.PROVIDER,
+        "reason": exc.reason,
+        "domain": exc.domain,
+    }
+    cause = cause or exc.__cause__
+    if cause is not None:
+        details["error_type"] = type(cause).__name__  # the type only, never the text
+    record_now(
+        factory,
+        actor_id=actor_id,
+        action=AuditAction.LOGIN,
+        resource_type="session",
+        outcome=AuditOutcome.DENIED,
+        details=details,
+        request=request,
+    )
+    response = RedirectResponse(
+        _web_url(settings, f"/?signin_error={exc.reason}"), status.HTTP_303_SEE_OTHER
+    )
+    response.delete_cookie(google.BROWSER_COOKIE)
+    return response
+
+
+@router.get("/google/start")
+def google_start(
+    db: DbSession,
+    factory: SessionFactory,
+    settings: AppSettings,
+    http: GoogleHttpDep,
+    request: Request,
+) -> RedirectResponse:
+    """The "Sign in with Google" button: off to Google's account picker."""
+    try:
+        begun = google.begin(db, settings, http)
+    except google.GoogleSignInError as exc:
+        db.rollback()
+        return _google_refused(factory, settings, request, exc)
+    except (HTTPError, ValueError, KeyError) as exc:  # Google unreachable or odd reply
+        db.rollback()
+        return _google_refused(
+            factory, settings, request, google.GoogleSignInError("google_error"), cause=exc
+        )
+    db.commit()
+    response = RedirectResponse(begun.authorization_url, status.HTTP_303_SEE_OTHER)
+    response.set_cookie(
+        google.BROWSER_COOKIE,
+        begun.browser_value,
+        max_age=google.OIDC_ATTEMPT_MINUTES * 60,
+        httponly=True,
+        secure=(settings.public_base_url or "").startswith("https://"),
+        samesite="lax",  # sent on Google's top-level redirect back
+    )
+    return response
+
+
+@router.get("/google/callback")
+def google_callback(
+    db: DbSession,
+    factory: SessionFactory,
+    settings: AppSettings,
+    http: GoogleHttpDep,
+    request: Request,
+    state: str | None = None,
+    code: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    """Google sends the browser back here. A good sign-in goes on to the web app with
+    a one-time hand-off code in the URL fragment; a refused one to the login page with
+    the reason. Every outcome is audited (never the e-mail or any token)."""
+    browser = request.cookies.get(google.BROWSER_COOKIE)
+    try:
+        attempt, claims, email = google.finish(
+            db, settings, http, state=state, code=code, error=error, browser=browser
+        )
+        db.commit()  # the attempt is used up whatever happens next (no replay)
+        resolved = google.resolve_user(db, settings, claims, email)
+    except google.GoogleSignInError as exc:
+        db.commit()  # keep the attempt marked as used
+        return _google_refused(factory, settings, request, exc)
+    except (HTTPError, ValueError, KeyError) as exc:  # Google unreachable or odd reply
+        db.commit()
+        return _google_refused(
+            factory, settings, request, google.GoogleSignInError("google_error"), cause=exc
+        )
+    user = resolved.user
+    handoff = google.issue_handoff(attempt, user)
+    if resolved.created:
+        record(
+            db,
+            actor_id=user.id,
+            action=AuditAction.CREATE,
+            resource_type="user",
+            resource_id=user.id,
+            details={"provider": google.PROVIDER, "username": user.username, "role": "member"},
+            request=request,
+        )
+    if resolved.made_admin:
+        record(
+            db,
+            actor_id=None,
+            action=AuditAction.EDIT,
+            resource_type="user",
+            resource_id=user.id,
+            details={
+                "role": {"from": "member", "to": "admin"},
+                "source": "INITIAL_ADMIN_EMAILS",
+            },
+            request=request,
+        )
+    record(
+        db,
+        actor_id=user.id,
+        action=AuditAction.LOGIN,
+        resource_type="session",
+        details={
+            "provider": google.PROVIDER,
+            "created": resolved.created,
+            "linked": resolved.linked,
+        },
+        request=request,
+    )
+    db.commit()
+    response = RedirectResponse(
+        _web_url(settings, f"/signin/google#handoff={handoff}"), status.HTTP_303_SEE_OTHER
+    )
+    response.delete_cookie(google.BROWSER_COOKIE)
+    return response
+
+
+class HandoffRequest(BaseModel):
+    handoff: str
+
+
+@router.post("/google/complete", response_model=TokenResponse)
+def google_complete(body: HandoffRequest, db: DbSession, settings: AppSettings) -> TokenResponse:
+    """The web app trades the one-time hand-off code for Smriti's tokens."""
+    user = google.redeem_handoff(db, body.handoff)
+    if user is None:
+        db.commit()
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="sign-in expired; try again")
+    pair = issue_tokens(db, user, settings)
     db.commit()
     return TokenResponse.from_pair(pair)
 
