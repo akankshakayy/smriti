@@ -172,8 +172,12 @@ class Settings(BaseSettings):
     # Shrinking Indic-Transcribe on CPU (4.13): none | int8_dynamic (int8 weights of
     # every linear layer, torch dynamic quantization; needs float32) |
     # onnx_int8_encoder (the encoder exported to ONNX and int8-quantized, run by
-    # onnxruntime; the decoder stays in torch). Drafts get a suffix (_bf16, _int8, ...).
-    candidate_quantization: Literal["none", "int8_dynamic", "onnx_int8_encoder"] = "none"
+    # onnxruntime; the decoder stays in torch) | int8_encoder_ff (int8 only for the
+    # encoder's feed-forward layers; attention and the decoder stay float32; the shrunk
+    # model is saved once and loaded directly). Drafts get a suffix (_bf16, _int8, ...).
+    candidate_quantization: Literal[
+        "none", "int8_dynamic", "onnx_int8_encoder", "int8_encoder_ff"
+    ] = "none"
     # AI4Bharat IndicConformer (MIT, gated: the HF_TOKEN account must accept its
     # conditions). Multilingual 600M (22 Indian languages, no English); ctc or rnnt.
     indic_conformer_model: str = "ai4bharat/indic-conformer-600m-multilingual"

@@ -190,6 +190,8 @@ def test_shrunk_drafts_get_a_suffix_and_never_replace_the_float32_ones() -> None
     assert candidates.draft_name("indic_transcribe_core", "turns", int8).endswith("_turns_int8")
     onnx = settings(candidate_quantization="onnx_int8_encoder")
     assert candidates.draft_name("indic_transcribe_core", "pieces", onnx).endswith("_onnx_int8")
+    ff = settings(candidate_quantization="int8_encoder_ff")
+    assert candidates.draft_name("indic_transcribe_core", "pieces", ff).endswith("_pieces_ff_int8")
     # IndicConformer runs its shipped ONNX graphs: named by decoder, never suffixed.
     assert candidates.draft_name("indic_conformer", "pieces", onnx) == "indic_conformer_rnnt_pieces"
     ctc = settings(indic_conformer_decoder="ctc")
@@ -207,6 +209,9 @@ def test_the_float32_draft_of_each_shrunk_one() -> None:
     )
     assert (
         shrunk_base("indic_transcribe_flex_mixed_turns_bf16") == "indic_transcribe_flex_mixed_turns"
+    )
+    assert shrunk_base("indic_transcribe_core_native_turns_ff_int8") == (
+        "indic_transcribe_core_native_turns"
     )
     assert shrunk_base("sarvam") is None
 
@@ -229,6 +234,16 @@ def test_agreement_is_wer_against_the_float32_draft(tmp_path: Path) -> None:
     assert result["wer_basic"] == pytest.approx(1 / 10, abs=1e-4)  # 1 error in 10 words
     assert "not accuracy" in result["note"]
     assert [r["identical"] for r in result["rows"]] == [True, False]
+    assert result["repeats_base"] == 0 and result["words_other"] == 10
+
+
+def test_agreement_counts_repetition_loops(tmp_path: Path) -> None:
+    one = make_call(tmp_path, "sahayak-call-1")
+    _write(one, "x_pieces", ["मेल नहीं आया"])
+    _write(one, "x_pieces_ff_int8", ["मेल मेल मेल नहीं आया"])
+    result = candidates.agreement([one], "x_pieces", "x_pieces_ff_int8")
+    assert (result["repeats_base"], result["repeats_other"]) == (0, 2)
+    assert (result["words_base"], result["words_other"]) == (3, 5)
 
 
 def test_timing_only_runs_every_variant_and_writes_nothing(tmp_path: Path) -> None:
@@ -270,3 +285,33 @@ def test_int8_dynamic_quantizes_every_linear_layer() -> None:
     assert all("quantized" in type(m).__module__ for m in (model[0], model[2]))
     with pytest.raises(ValueError):
         quantize_linear_int8(torch.nn.Linear(2, 2), "bfloat16")
+
+
+def test_encoder_ff_int8_quantizes_only_the_encoders_feed_forward_layers() -> None:
+    torch = pytest.importorskip("torch")
+    from smriti_worker.candidates.indic import quantize_encoder_ff_int8
+
+    class FF(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.linear1, self.linear2 = torch.nn.Linear(8, 16), torch.nn.Linear(16, 8)
+
+    class Layer(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.feed_forward1, self.feed_forward2 = FF(), FF()
+            self.linear_q = torch.nn.Linear(8, 8)  # attention
+
+    model = torch.nn.Module()
+    model.encoder = torch.nn.Module()
+    model.encoder.layers = torch.nn.ModuleList([Layer()])
+    model.decoder = torch.nn.Module()
+    model.decoder.feed_forward = FF()  # never touched, whatever its name
+    assert quantize_encoder_ff_int8(model) == 4
+    layer = model.encoder.layers[0]
+    assert "quantized" in type(layer.feed_forward1.linear1).__module__
+    assert "quantized" in type(layer.feed_forward2.linear2).__module__
+    assert type(layer.linear_q) is torch.nn.Linear
+    assert type(model.decoder.feed_forward.linear1) is torch.nn.Linear
+    with pytest.raises(ValueError):
+        quantize_encoder_ff_int8(torch.nn.Sequential(torch.nn.Linear(2, 2)))
