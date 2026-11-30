@@ -4,6 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
+from httpx import HTTPError
 from pydantic import BaseModel, ConfigDict
 
 from smriti_backend.api.deps import AppSettings, DbSession, SessionFactory
@@ -166,14 +167,23 @@ def _google_refused(
     request: Request,
     exc: google.GoogleSignInError,
     actor_id: uuid.UUID | None = None,
+    cause: Exception | None = None,
 ) -> RedirectResponse:
+    details: dict[str, object] = {
+        "provider": google.PROVIDER,
+        "reason": exc.reason,
+        "domain": exc.domain,
+    }
+    cause = cause or exc.__cause__
+    if cause is not None:
+        details["error_type"] = type(cause).__name__  # the type only, never the text
     record_now(
         factory,
         actor_id=actor_id,
         action=AuditAction.LOGIN,
         resource_type="session",
         outcome=AuditOutcome.DENIED,
-        details={"provider": google.PROVIDER, "reason": exc.reason, "domain": exc.domain},
+        details=details,
         request=request,
     )
     response = RedirectResponse(
@@ -197,6 +207,11 @@ def google_start(
     except google.GoogleSignInError as exc:
         db.rollback()
         return _google_refused(factory, settings, request, exc)
+    except (HTTPError, ValueError, KeyError) as exc:  # Google unreachable or odd reply
+        db.rollback()
+        return _google_refused(
+            factory, settings, request, google.GoogleSignInError("google_error"), cause=exc
+        )
     db.commit()
     response = RedirectResponse(begun.authorization_url, status.HTTP_303_SEE_OTHER)
     response.set_cookie(
@@ -234,6 +249,11 @@ def google_callback(
     except google.GoogleSignInError as exc:
         db.commit()  # keep the attempt marked as used
         return _google_refused(factory, settings, request, exc)
+    except (HTTPError, ValueError, KeyError) as exc:  # Google unreachable or odd reply
+        db.commit()
+        return _google_refused(
+            factory, settings, request, google.GoogleSignInError("google_error"), cause=exc
+        )
     user = resolved.user
     handoff = google.issue_handoff(attempt, user)
     if resolved.created:

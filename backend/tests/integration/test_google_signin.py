@@ -562,3 +562,22 @@ def test_a_grant_for_the_checker_themselves_is_refused(
         db.get(User, bob.id).role = Role.ADMIN  # type: ignore[union-attr]
     decide = f"/admin/approval-requests/{request_id}/decision"
     assert client.post(decide, json={"decision": "approve"}, headers=bob.headers).status_code == 403
+
+
+def test_google_unreachable_gives_the_friendly_error(
+    client: TestClient, google: FakeGoogle, configure: Configure, sessions: sessionmaker[Session]
+) -> None:
+    import httpx
+
+    state = start(client, google)
+
+    def down(*_args: object, **_kwargs: object) -> dict[str, Any]:
+        raise httpx.ConnectError("no route")
+
+    google.exchange_code = down  # type: ignore[method-assign]
+    assert "signin_error=google_error" in callback(client, state=state, code="code-1")
+    google.discovery = down  # type: ignore[method-assign]
+    response = client.get("/auth/google/start", follow_redirects=False)
+    assert response.headers["location"].endswith("signin_error=google_error")
+    reasons = [e.details.get("error_type") for e in logins(sessions, AuditOutcome.DENIED)]
+    assert reasons == ["ConnectError", "ConnectError"]
