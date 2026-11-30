@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict
@@ -8,6 +9,7 @@ from smriti_backend.audit.logger import record, record_now
 from smriti_backend.audit.models import AuditAction, AuditOutcome
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.auth.models import Role, UiTheme
+from smriti_backend.auth.passwords import WeakPasswordError
 from smriti_backend.auth.providers.local import LocalPasswordProvider
 from smriti_backend.auth.service import (
     InvalidRefreshTokenError,
@@ -15,6 +17,7 @@ from smriti_backend.auth.service import (
     issue_tokens,
     rotate_refresh_token,
 )
+from smriti_backend.auth.setup_links import InvalidSetupLinkError, check_link, redeem_link
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -89,6 +92,80 @@ def login(
     )
     db.commit()
     return TokenResponse.from_pair(pair)
+
+
+class SetupLinkRequest(BaseModel):
+    token: str
+
+
+class SetPasswordRequest(BaseModel):
+    token: str
+    password: str
+
+
+class SetupLinkInfo(BaseModel):
+    username: str
+    display_name: str
+    expires_at: datetime
+
+
+def _link_refused(factory: SessionFactory, request: Request, step: str, why: str) -> None:
+    record_now(
+        factory,
+        actor_id=None,
+        action=AuditAction.EDIT,
+        resource_type="password_setup_link",
+        outcome=AuditOutcome.DENIED,
+        details={"step": step, "reason": why},
+        request=request,
+    )
+
+
+@router.post("/setup-link/check", response_model=SetupLinkInfo)
+def check_setup_link(
+    body: SetupLinkRequest, db: DbSession, factory: SessionFactory, request: Request
+) -> SetupLinkInfo:
+    """Whose link this is (to greet them) and until when it works. No sign-in needed:
+    the token is the proof; 404 if it is not valid."""
+    try:
+        user, expires_at = check_link(db, body.token)
+    except InvalidSetupLinkError as exc:
+        _link_refused(factory, request, "check", str(exc))
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return SetupLinkInfo(
+        username=user.username, display_name=user.display_name, expires_at=expires_at
+    )
+
+
+@router.post("/setup-link/password", response_model=SetupLinkInfo)
+def set_password_with_link(
+    body: SetPasswordRequest, db: DbSession, factory: SessionFactory, request: Request
+) -> SetupLinkInfo:
+    """The person chooses their own password; the link is then used up and their
+    other sessions end. They sign in normally afterwards."""
+    try:
+        user, expires_at = check_link(db, body.token)
+        redeem_link(db, body.token, body.password)
+    except InvalidSetupLinkError as exc:
+        db.rollback()
+        _link_refused(factory, request, "set_password", str(exc))
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except WeakPasswordError as exc:
+        db.rollback()
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+    record(
+        db,
+        actor_id=user.id,
+        action=AuditAction.EDIT,
+        resource_type="user",
+        resource_id=user.id,
+        details={"password": "set through a one-time link"},  # never the password
+        request=request,
+    )
+    db.commit()
+    return SetupLinkInfo(
+        username=user.username, display_name=user.display_name, expires_at=expires_at
+    )
 
 
 @router.post("/refresh", response_model=TokenResponse)

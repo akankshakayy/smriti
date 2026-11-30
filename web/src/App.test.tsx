@@ -49,7 +49,7 @@ describe("App", () => {
     const user = userEvent.setup();
 
     render(<App />);
-    await user.type(await screen.findByLabelText("Username"), "akanksha");
+    await user.type(await screen.findByLabelText("Username or e-mail"), "akanksha");
     await user.type(screen.getByLabelText("Password"), "correct horse");
     await user.click(screen.getByRole("button", { name: /sign in/i }));
 
@@ -71,7 +71,7 @@ describe("App", () => {
     const user = userEvent.setup();
 
     render(<App />);
-    await user.type(await screen.findByLabelText("Username"), "x");
+    await user.type(await screen.findByLabelText("Username or e-mail"), "x");
     await user.type(screen.getByLabelText("Password"), "y");
     await user.click(screen.getByRole("button", { name: /sign in/i }));
 

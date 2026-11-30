@@ -30,6 +30,9 @@ class User(Base):
     # Stored lower-cased; see auth.service.normalize_username.
     username: Mapped[str] = mapped_column(String(64), unique=True)
     display_name: Mapped[str] = mapped_column(String(200))
+    # Optional; unique ignoring case (index uq_users_email_lower). Sign-in accepts it
+    # in place of the username. Smriti sends no e-mail.
+    email: Mapped[str | None] = mapped_column(String(254))
     role: Mapped[Role] = mapped_column(str_enum(Role, "user_role"), default=Role.MEMBER)
     is_active: Mapped[bool] = mapped_column(default=True)
     # Which identity provider vouches for this user ("local" = password below).
@@ -58,3 +61,25 @@ class RefreshToken(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PasswordSetupLink(Base):
+    """A one-time link that lets a person choose their own password (new accounts,
+    or a forgotten password). Only the SHA-256 of its token is stored; the link is
+    shown once, to the admin who made it, who passes it on. Used, revoked (a newer
+    link) or expired = refused."""
+
+    __tablename__ = "password_setup_links"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

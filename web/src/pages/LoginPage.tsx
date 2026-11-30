@@ -53,7 +53,7 @@ export function LoginPage() {
 
         <div className="stack">
           <label className="field">
-            <span className="field-label">Username</span>
+            <span className="field-label">Username or e-mail</span>
             <div className="input-icon">
               <UserIcon size={18} />
               <input
