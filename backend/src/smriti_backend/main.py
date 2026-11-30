@@ -31,6 +31,8 @@ from smriti_backend.qa.router import router as questions_router
 from smriti_backend.recordings.chunks import router as chunks_router
 from smriti_backend.recordings.router import router as recordings_router
 from smriti_backend.search.router import router as search_router
+from smriti_backend.security_headers import SecurityHeaders
+from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id.router import router as speaker_id_router
 from smriti_backend.speaker_id.voice_api import router as voice_router
 from smriti_backend.summaries.router import router as summaries_router
@@ -82,6 +84,7 @@ def create_app() -> FastAPI:
     app.include_router(approvals_router)
     app.include_router(context_admin_router)
     app.include_router(workspaces_router)
+    app.add_middleware(SecurityHeaders, hsts_seconds=get_settings().security_hsts_seconds)
     return app
 
 

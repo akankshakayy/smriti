@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     # Deployment (`smriti_backend.serve`): the built web app to serve at / (empty: API
     # only, as in development where Vite serves the web app).
     web_dist_dir: Path | None = None
+    # Strict-Transport-Security max-age on every response (plan 17.7); 0 = no header.
+    # Browsers ignore it over plain HTTP (development).
+    security_hsts_seconds: int = Field(default=31_536_000, ge=0)
     # First start of a deployment: create this admin if no user has the name. The
     # password comes only from a write-only secret typed at a hidden prompt; an
     # existing user is never changed. Remove both once the admin exists.
