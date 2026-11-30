@@ -126,7 +126,7 @@ describe("ConversationPage with a failed stage", () => {
     window.history.pushState({}, "", "/conversations/c1");
 
     render(<App />);
-    await user.type(await screen.findByLabelText("Username"), "akanksha");
+    await user.type(await screen.findByLabelText("Username or e-mail"), "akanksha");
     await user.type(screen.getByLabelText("Password"), "pw");
     await user.click(screen.getByRole("button", { name: /sign in/i }));
 
