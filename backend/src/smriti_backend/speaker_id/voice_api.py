@@ -19,6 +19,7 @@ carries a voiceprint. Every action is audited (rule 5), never with audio or vect
 
 import uuid
 from datetime import UTC, datetime
+from typing import Annotated
 
 from fastapi import APIRouter, Form, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel
@@ -155,7 +156,7 @@ async def enroll(
     request: Request,
     consent_version: str = Form(...),
     agree: bool = Form(...),
-    kind: EnrollmentKind = Form(EnrollmentKind.REPLACE),
+    kind: Annotated[EnrollmentKind, Form()] = EnrollmentKind.REPLACE,
 ) -> VoiceStatusOut:
     """Always the signed-in person's own voice: the account comes from the session,
     never from the request."""

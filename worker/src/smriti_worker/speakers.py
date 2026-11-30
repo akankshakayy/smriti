@@ -301,8 +301,11 @@ def enroll_voice(
         profile = db.get(VoiceProfile, user_id) if vector is not None else None
         if vector is not None and adding and profile is None:
             vector, error = None, "the voiceprint was deleted; make a first recording again"
-        if vector is not None and adding and profile is not None and (
-            profile.model != extractor.model_name or profile.dimension != len(vector)
+        if (
+            vector is not None
+            and adding
+            and profile is not None
+            and (profile.model != extractor.model_name or profile.dimension != len(vector))
         ):
             vector, error = None, "your voiceprint was made with another model; record again"
         if vector is not None and adding and profile is not None:
