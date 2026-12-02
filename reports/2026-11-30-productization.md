@@ -1,9 +1,13 @@
 # 22.1–22.4 Productization groundwork (30-Nov)
 
-> **Status: in progress, paused 30-Nov at the requester's request.** The code is on
+> **Status (updated 02-Dec): code complete, not merged, not deployed.** The code is on
 > branch `feat/organizations-18.1-18.2` (22.1, 22.2) and `feat/third-party-notices`
-> (22.3), neither merged to `main`. Remaining: fix the 2 failing tests, merge, then
-> deploy only after confirmation. 22.4 waits for the productization document.
+> (22.3). The 2 failing re-transcribe tests were fixed on 02-Dec (they expected the old
+> refusal wording) and a re-transcribe organization test was added; both branches pass
+> the full gate (organizations: 951 passed, web tests and build OK). Remaining: your
+> confirmation to deploy, then merge. 22.4 waits for the productization document.
+> 10.16 (voice enrollment visibility, `reports/2026-12-02-voice-enrollment-visibility.md`)
+> is built on top of the organizations branch and ships with it.
 
 Request: "Productization groundwork (Smriti will be offered outside Eko in future). Do
 only this." Four items; item 1 is not deployed until confirmed.
