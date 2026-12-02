@@ -156,6 +156,43 @@ describe("VoicePage", () => {
     expect(await screen.findByText("Not enrolled.")).toBeInTheDocument();
   });
 
+  it("plays the recording back before anything is sent", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    fakeMedia(0.3);
+    const calls = serve(NONE);
+    render(<VoicePage />);
+    await user.click(await screen.findByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: /Start recording/ }));
+    await screen.findByText(/Recording · 0 s/);
+    await act(async () => void vi.advanceTimersByTime(41_000));
+    await user.click(screen.getByRole("button", { name: /Stop/ }));
+    expect(screen.getByText(/Listen to your recording before saving it/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Your recording")).toHaveAttribute("src", "blob:clip");
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("says the last recording was accepted", async () => {
+    const done = { ...ENROLLED.last_enrollment!, quality: "accepted" as const, quality_metrics: { speech_seconds: 38.2 } };
+    serve({ ...ENROLLED, last_enrollment: done });
+    render(<VoicePage />);
+    const status = await screen.findByText(/Last recording:/);
+    expect(status).toHaveTextContent("Last recording: Accepted (38 s of speech). It was deleted once your voiceprint was made.");
+  });
+
+  it("gives a clear reason to record again", async () => {
+    const failed = {
+      status: "failed" as const, kind: "replace" as const, quality: "too_noisy" as const,
+      error: "Too noisy: there was a lot of background sound. Record again somewhere quieter.",
+      created_at: "2026-11-27T10:00:00Z", finished_at: "2026-11-27T10:01:00Z",
+    };  // prettier-ignore
+    serve({ ...NONE, last_enrollment: failed });
+    render(<VoicePage />);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/^Too noisy: there was a lot of background sound/);
+    expect(alert).toHaveTextContent(/please record again/);
+  });
+
   it("says when enrollment is switched off", async () => {
     serve({ ...NONE, enabled: false }, { ...CONSENT, enabled: false });
     render(<VoicePage />);

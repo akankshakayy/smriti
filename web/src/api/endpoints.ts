@@ -43,6 +43,7 @@ import type {
   AttendeeInput,
   SpeakerEditorView,
   VoiceConsent,
+  VoiceEnrollmentOverview,
   EnrollmentKind,
   VoiceStatus,
 } from "./types";
@@ -415,6 +416,11 @@ export function enrollVoice(recording: Blob, consentVersion: string, kind: Enrol
 }
 
 export const deleteMyVoice = () => request<VoiceStatus>("/me/voice", { method: "DELETE" });
+
+export const getVoiceEnrollmentOverview = () => request<VoiceEnrollmentOverview>("/admin/voice-enrollment");
+
+export const remindToEnroll = (userId: string) =>
+  request<{ user_id: string; reminded_at: string }>(`/admin/voice-enrollment/${userId}/remind`, { method: "POST" });
 
 // Organizations (plan 22.2): branding for everyone, settings for admins.
 export const getBranding = () => request<Branding>("/organization");

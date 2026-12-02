@@ -570,6 +570,33 @@ export interface VoiceConsent {
 
 export type EnrollmentKind = "replace" | "add";
 
+export type VoiceQuality = "accepted" | "too_short" | "too_quiet" | "too_loud" | "too_noisy" | "unreadable";
+
+export type VoiceEnrollmentState = "enrolled" | "processing" | "needs_re_recording" | "deleted_by_person" | "not_enrolled";
+
+/** One person on the admin "Voice enrollment" page: status only, never audio or a voiceprint. */
+export interface VoiceEnrollmentPerson {
+  user_id: string;
+  username: string;
+  display_name: string | null;
+  status: VoiceEnrollmentState;
+  enrolled: boolean;
+  enrolled_at: string | null;
+  devices: number;
+  quality: VoiceQuality | null;
+  last_updated: string | null;
+  last_reminded_at: string | null;
+  can_remind: boolean;
+}
+
+export interface VoiceEnrollmentOverview {
+  enabled: boolean;
+  users: number;
+  enrolled: number;
+  by_status: Partial<Record<VoiceEnrollmentState, number>>;
+  people: VoiceEnrollmentPerson[];
+}
+
 export interface VoiceStatus {
   enabled: boolean;
   enrolled: boolean;
@@ -584,6 +611,9 @@ export interface VoiceStatus {
   last_enrollment: {
     status: "pending" | "done" | "failed";
     kind: EnrollmentKind;
+    /** The quality check: accepted, or why to record again (error says it in words). */
+    quality?: VoiceQuality | null;
+    quality_metrics?: Record<string, number | null> | null;
     error: string | null;
     created_at: string;
     finished_at: string | null;

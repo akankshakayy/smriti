@@ -102,4 +102,13 @@ describe("InboxPage", () => {
       .toContain("ada");
     expect(notificationText({ ...NOTES[0], kind: "something_new", payload: {} })).toBe("something new");
   });
+  it("words voice enrollment notifications without any audio or voiceprint", () => {
+    const at = { id: "v", created_at: "2026-12-02T09:00:00Z", conversation_id: null, read_at: null };
+    const text = (kind: string, payload: Record<string, unknown>) => notificationText({ ...at, kind, payload } as AppNotification);
+    expect(text("voice_enrollment", { display_name: "Asha Rao", event: "enrolled", quality: "accepted" })).toBe("Asha Rao enrolled their voice (accepted).");
+    expect(text("voice_enrollment", { display_name: "Asha Rao", event: "re_recorded", quality: "accepted" })).toBe("Asha Rao re-recorded their voice (accepted).");
+    expect(text("voice_enrollment_digest", { day: "2026-12-01", new_enrollments: 2, re_recordings: 1, needs_re_recording: 3, deletions: 1 }))
+      .toBe("Voice enrollment on 2026-12-01: 2 new, 1 re-recorded, 3 need re-recording, 1 deleted.");
+    expect(text("voice_enroll_reminder", { reminded_by: "Root Admin" })).toMatch(/^Root Admin invites you to enroll your voice \(optional\)/);
+  });
 });

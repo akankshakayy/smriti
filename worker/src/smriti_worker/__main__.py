@@ -29,6 +29,7 @@ from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.killswitch.service import AI_STAGES, ai_enabled
 from smriti_backend.settings import get_settings
+from smriti_backend.speaker_id.enrollment_admin import ensure_daily_digest
 from smriti_backend.telemetry.direct import DirectTelemetry
 from smriti_worker import actions, diarize, index, screen, summarize
 from smriti_worker.runner import RunnerConfig, run_forever
@@ -59,11 +60,13 @@ def _run() -> None:
     last_day: list[str] = []
 
     def daily() -> None:
-        # Once per IST day: queue the overdue check (plan 10.7).
+        # Once per IST day: queue the overdue check (plan 10.7) and the voice
+        # enrollment summary for admins (10.12 follow-up).
         today = local_today().isoformat()
         if last_day[-1:] != [today]:
             with sessions.begin() as db:
                 ensure_daily_job(db, get_job_queue())
+                ensure_daily_digest(db, get_job_queue(), local_today())
             last_day.append(today)
 
     run_forever(

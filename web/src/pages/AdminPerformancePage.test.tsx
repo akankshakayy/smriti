@@ -51,6 +51,22 @@ describe("AdminPerformancePage", () => {
     expect(within(cost).getByText("84% of the monthly budget")).toBeInTheDocument();
   });
 
+  it("shows the count of enrolled users next to suggestion accuracy", async () => {
+    const speakers = {
+      note: "from people's confirmations", suggested: 4, judged: 2, correct: 1, wrong: 1, missed: 0, accuracy: 0.5,
+      false_suggestion_rate: 0.5, mean_score_correct: 0.7, mean_score_wrong: 0.55, days: [], enrolled_users: 7,
+    };  // prettier-ignore
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const body = String(input).includes("/admin/eval-runs") ? EVALS : { ...DASHBOARD, speaker_suggestions: speakers };
+      return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+    }));  // prettier-ignore
+    render(<AdminPerformancePage />);
+    const section = await screen.findByRole("region", { name: "Speaker suggestions" });
+    const enrolled = within(section).getByText("Enrolled users").closest("div")!;
+    expect(enrolled).toHaveTextContent("7");
+    expect(within(section).getAllByText("Accuracy")[0].closest("div")!).toHaveTextContent("50%");
+  });
+
   it("charts eval results per provider, with the coverage line and suites without verified data", async () => {
     stubApi();
     render(<AdminPerformancePage />);

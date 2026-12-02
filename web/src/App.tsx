@@ -9,6 +9,7 @@ import { AdminOrganizationPage } from "./pages/AdminOrganizationPage";
 import { AdminPerformancePage } from "./pages/AdminPerformancePage";
 import { AdminStatusPage } from "./pages/AdminStatusPage";
 import { AdminUsersPage } from "./pages/AdminUsersPage";
+import { AdminVoiceEnrollmentPage } from "./pages/AdminVoiceEnrollmentPage";
 import { ActionBoardPage } from "./pages/ActionBoardPage";
 import { InboxPage } from "./pages/InboxPage";
 import { AskPage } from "./pages/AskPage";
@@ -84,6 +85,14 @@ function SignedInApp() {
             element={
               <AdminOnly>
                 <AdminOrganizationPage />
+              </AdminOnly>
+            }
+          />
+          <Route
+            path="admin/voice-enrollment"
+            element={
+              <AdminOnly>
+                <AdminVoiceEnrollmentPage />
               </AdminOnly>
             }
           />

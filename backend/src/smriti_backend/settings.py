@@ -257,6 +257,13 @@ class Settings(BaseSettings):
     # on another device, e.g. a phone or a meeting-room laptop).
     voice_max_recordings: int = Field(default=2, ge=1, le=5)
     voice_enroll_max_bytes: int = Field(default=20_000_000, ge=100_000)
+    # Enrollment quality checks (10.12 follow-up), on the detected speech: quieter
+    # than this loudness (dBFS) = "too quiet"; more than this share of speech samples
+    # at full scale = "too loud" (clipping, distorted); speech less than this many dB
+    # above the background noise floor = "too noisy".
+    voice_quality_min_level_dbfs: float = Field(default=-40.0, le=0)
+    voice_quality_max_clipping: float = Field(default=0.01, gt=0, le=1)
+    voice_quality_min_snr_db: float = Field(default=15.0, ge=0)
     # Version of the consent text the person agreed to [decide: compliance].
     voice_consent_version: str = "2026-11-draft"
     # Someone named in this many meetings without a voiceprint is invited to enroll.

@@ -13,6 +13,9 @@
 - speaker_edits / segment_speaker_overrides: the speaker editor's changes on the
   `corrected` transcript version, append-only (raw and diarized rows untouched).
 - enroll_invites: one "invite to enroll" per person named in enough meetings.
+- voice_enrollment_events: what happened to a person's enrollment (enrolled,
+  re-recorded, device added, needs re-recording, deleted by the person, reminded),
+  never audio or a voiceprint; outlives a deleted voiceprint (admin page, digest).
 """
 
 import uuid
@@ -120,8 +123,45 @@ class VoiceEnrollment(OrgScoped, Base):
     error: Mapped[str | None] = mapped_column(Text)
     # Detected speech in the recording (voice activity detection), not its length.
     seconds: Mapped[float | None] = mapped_column(Float)
+    # The quality check's verdict (VoiceQuality) and its numbers (never audio).
+    quality: Mapped[str | None] = mapped_column(String(20))
+    quality_metrics: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class VoiceQuality(StrEnum):
+    ACCEPTED = "accepted"
+    TOO_SHORT = "too_short"
+    TOO_QUIET = "too_quiet"
+    TOO_LOUD = "too_loud"  # clipping: the sound is distorted
+    TOO_NOISY = "too_noisy"
+    UNREADABLE = "unreadable"
+
+
+class VoiceEventKind(StrEnum):
+    ENROLLED = "enrolled"
+    RE_RECORDED = "re_recorded"
+    DEVICE_ADDED = "device_added"
+    NEEDS_RE_RECORDING = "needs_re_recording"
+    DELETED = "deleted"  # by the person themself
+    REMINDED = "reminded"  # an admin sent a reminder to enroll
+
+
+class VoiceEnrollmentEvent(OrgScoped, Base):
+    __tablename__ = "voice_enrollment_events"
+    __table_args__ = (
+        Index("ix_voice_enrollment_events_org_created", "organization_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    kind: Mapped[str] = mapped_column(String(30))
+    quality: Mapped[str | None] = mapped_column(String(20))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class VoiceProfileUpdate(OrgScoped, Base):

@@ -241,5 +241,16 @@ export function notificationText(n: AppNotification): string {
   if (n.kind === "sarvam_budget") {
     return `Sarvam usage reached ${String(p.threshold_percent ?? "")}% of this month's budget: ${String(p.used_hours ?? "")} of ${String(p.budget_hours ?? "")} hours (${String(p.month ?? "")}).`;
   }
+  if (n.kind === "voice_enrollment") {
+    const who = String(p.display_name ?? "Someone");
+    const what = p.event === "re_recorded" ? "re-recorded their voice" : p.event === "device_added" ? "added a recording from another device" : "enrolled their voice";
+    return `${who} ${what} (${p.quality === "accepted" ? "accepted" : String(p.quality ?? "").replace(/_/g, " ")}).`;
+  }
+  if (n.kind === "voice_enrollment_digest") {
+    return `Voice enrollment on ${String(p.day ?? "")}: ${Number(p.new_enrollments ?? 0)} new, ${Number(p.re_recordings ?? 0)} re-recorded, ${Number(p.needs_re_recording ?? 0)} need re-recording, ${Number(p.deletions ?? 0)} deleted.`;
+  }
+  if (n.kind === "voice_enroll_reminder") {
+    return `${String(p.reminded_by ?? "An administrator")} invites you to enroll your voice (optional): open "My voice" to record about 40 seconds of talking.`;
+  }
   return typeof p.message === "string" ? p.message : n.kind.replace(/_/g, " ");
 }

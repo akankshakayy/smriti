@@ -1,4 +1,4 @@
-import { Activity, Building2, Gauge, Home, Inbox, Mic2, LayoutGrid, ListChecks, LogOut, MessageCircleQuestion, Search, ShieldCheck } from "lucide-react";
+import { Activity, AudioLines, Building2, Gauge, Home, Inbox, Mic2, LayoutGrid, ListChecks, LogOut, MessageCircleQuestion, Search, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet } from "react-router-dom";
 
@@ -98,6 +98,11 @@ export function Layout() {
           {user.role === "admin" && (
             <NavLink to="/admin/users">
               <ShieldCheck size={19} /> Users
+            </NavLink>
+          )}
+          {user.role === "admin" && (
+            <NavLink to="/admin/voice-enrollment">
+              <AudioLines size={19} /> Voice enrollment
             </NavLink>
           )}
           {user.role === "admin" && (

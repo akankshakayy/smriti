@@ -1,14 +1,24 @@
 import { CheckCircle2, Circle, Laptop, Mic2, Plus, RotateCcw, ShieldCheck, Square, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import * as api from "../api/endpoints";
-import type { EnrollmentKind, VoiceStatus } from "../api/types";
+import type { EnrollmentKind, VoiceQuality, VoiceStatus } from "../api/types";
 import { Empty, ErrorAlert, Loading } from "../components/ui";
 import { formatDateTime } from "../lib/format";
 import { SpeechMeter, rms } from "../lib/speech";
 import { useAsync, useInterval } from "../lib/useAsync";
 
 const TICK_MS = 100;
+
+/** The quality check's verdict, for the person (the reason in words comes from the server). */
+const VERDICT: Record<VoiceQuality, string> = {
+  accepted: "Accepted",
+  too_short: "Too short",
+  too_quiet: "Too quiet",
+  too_loud: "Too loud",
+  too_noisy: "Too noisy",
+  unreadable: "Could not be used",
+};
 
 /** Opt-in voice enrollment (plan 10.12): the person talks freely for about 40 seconds
  *  (at least 30 s of speech), with explicit consent. The recording becomes a voiceprint
@@ -38,6 +48,10 @@ export function VoicePage() {
   const target = c?.target_speech_seconds ?? 40;
   const maxSeconds = c?.max_seconds ?? 120;
   const canAdd = !!me?.enrolled && me.recordings < (c?.max_recordings ?? 2);
+  // One playback address per recording, released when it is replaced.
+  const clipUrl = useMemo(() => (clip ? URL.createObjectURL(clip.blob) : undefined), [clip]);
+  useEffect(() => () => { if (clipUrl) URL.revokeObjectURL?.(clipUrl); }, [clipUrl]);  // prettier-ignore
+  const last = me?.last_enrollment;
 
   // From the clock, not by counting ticks (ticks drift in a busy or background tab).
   useInterval(() => setElapsed(Math.floor((Date.now() - startedAt.current) / 1000)), 250, !!recording);
@@ -168,7 +182,8 @@ export function VoicePage() {
   );
   const review = clip && !recording && (
     <>
-      <audio controls src={URL.createObjectURL(clip.blob)} aria-label="Your recording" />
+      <span className="faint my-hint">Listen to your recording before saving it (it stays on this device until you save):</span>
+      <audio controls src={clipUrl} aria-label="Your recording" />
       <button className="btn btn-primary" type="button" disabled={busy || !agreed || !enough} onClick={() => void submit()}>
         {clip.kind === "add" ? "Add this recording" : "Use this recording"}
       </button>
@@ -202,9 +217,19 @@ export function VoicePage() {
         ) : (
           <p className="voice-status"><Circle size={16} /> Not enrolled.</p>
         )}
-        {working && <p className="faint my-hint" role="status">Your recording is being processed…</p>}
-        {me?.last_enrollment?.status === "failed" && (
-          <p className="danger-text my-hint" role="alert">The last recording could not be used: {me.last_enrollment.error}</p>
+        {working && <p className="faint my-hint" role="status">Your recording is being checked…</p>}
+        {last?.status === "done" && (
+          <p className="voice-status" role="status">
+            <CheckCircle2 size={16} /> Last recording: <strong>{VERDICT[last.quality ?? "accepted"]}</strong>
+            {last.quality_metrics?.speech_seconds != null ? ` (${Math.round(last.quality_metrics.speech_seconds)} s of speech)` : ""}. It was
+            deleted once your voiceprint was made.
+          </p>
+        )}
+        {last?.status === "failed" && (
+          <p className="danger-text my-hint" role="alert">
+            {last.error ?? `${last.quality ? VERDICT[last.quality] : "Could not be used"}.`} The recording was deleted; please record
+            again.
+          </p>
         )}
       </section>
 
