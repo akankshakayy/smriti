@@ -36,11 +36,13 @@ import httpx
 from smriti_backend.settings import Settings, get_settings
 from smriti_worker.asr import SAMPLE_RATE
 from smriti_worker.diarization import SherpaOnnxDiarizer, SpeakerTurn
+from smriti_worker.loudness import normalize
 from smriti_worker.turn_cuts import Cut, plan_cuts
 
 logger = logging.getLogger(__name__)
 
 API = "/api/worker/transcription"
+EVAL_STAGE = "transcribe_indic_eval"
 # A cut shorter than this has nothing to transcribe.
 MIN_CUT_MS = 300
 
@@ -102,8 +104,8 @@ class Client:
             timeout=httpx.Timeout(60.0, read=600.0),
         )
 
-    def claim(self) -> Job | None:
-        r = self._http.post(f"{API}/claim")
+    def claim(self, stage: str | None = None) -> Job | None:
+        r = self._http.post(f"{API}/claim", params={"stage": stage} if stage else None)
         if r.status_code == 204:
             return None
         r.raise_for_status()
@@ -126,6 +128,12 @@ class Client:
     def result(self, job: Job, body: dict[str, Any]) -> None:
         r = self._http.post(
             f"{API}/jobs/{job.id}/result", json={"lease_token": job.lease, **body}, timeout=600
+        )
+        r.raise_for_status()
+
+    def evaluation(self, job: Job, body: dict[str, Any]) -> None:
+        r = self._http.post(
+            f"{API}/jobs/{job.id}/evaluation", json={"lease_token": job.lease, **body}, timeout=120
         )
         r.raise_for_status()
 
@@ -265,6 +273,7 @@ def process(job: Job, client: Client, engines: Engines, beat: Heartbeat, folder:
                "embedding_seconds": 0.0}  # fmt: skip
     tracks_out = []
     cuts_total = 0
+    boosted = 0
     audio_seconds = 0.0
     for track in d["tracks"]:
         beat.check()
@@ -294,6 +303,13 @@ def process(job: Job, client: Client, engines: Engines, beat: Heartbeat, folder:
         for cut in cuts:
             beat.check()  # a cancelled job stops here, within one cut
             piece = pcm[cut.start_ms * per_ms : cut.end_ms * per_ms]
+            if s.indic_worker_loudness_target_dbfs is not None:
+                # A faint speaker's turn is brought up before it is heard (10.21).
+                louder = normalize(
+                    piece, s.indic_worker_loudness_target_dbfs, s.indic_worker_max_gain_db
+                )
+                boosted += louder is not piece
+                piece = louder
             for seg in engines.asr._decode_piece(piece, cut.start_ms * per_ms, 0):
                 segments.append(
                     {
@@ -346,6 +362,7 @@ def process(job: Job, client: Client, engines: Engines, beat: Heartbeat, folder:
             **{k: round(v, 2) for k, v in timings.items()},
             "audio_seconds": round(audio_seconds, 2),
             "cuts": cuts_total,
+            "cuts_boosted": boosted,
             "threads": _threads(s),
         },
     }
@@ -358,6 +375,88 @@ def _threads(settings: Settings) -> int:
         return int(torch.get_num_threads())
     except ImportError:  # pragma: no cover
         return int(settings.candidate_threads or os.cpu_count() or 1)
+
+
+def transcribe_cuts(
+    engines: Engines,
+    pcm: Any,  # noqa: ANN401 - int16 samples
+    cuts: list[Cut],
+    beat: Heartbeat,
+    enhancer: Any = None,  # noqa: ANN401
+) -> tuple[list[str], float]:
+    """Text of every cut (for the enhancement trial) and the seconds it took."""
+    s = engines.settings
+    per_ms = SAMPLE_RATE // 1000
+    started = time.monotonic()
+    texts = []
+    for cut in cuts:
+        beat.check()
+        piece = pcm[cut.start_ms * per_ms : cut.end_ms * per_ms]
+        if enhancer is not None:
+            piece = enhancer(piece)
+        if s.indic_worker_loudness_target_dbfs is not None:
+            piece = normalize(
+                piece, s.indic_worker_loudness_target_dbfs, s.indic_worker_max_gain_db
+            )
+        texts += [seg.text for seg in engines.asr._decode_piece(piece, cut.start_ms * per_ms, 0)]
+    return texts, time.monotonic() - started
+
+
+def evaluate_enhancement(job: Job, client: Client, engines: Engines) -> str:
+    """The enhancement trial on one meeting (10.21): diarize once, transcribe the same
+    speaker turns without and with DeepFilterNet, and report numbers only."""
+    from smriti_worker.candidates.base import decode_pcm
+    from smriti_worker.enhance import Enhancer, agreement, summary
+
+    beat = Heartbeat(client, job, max(5.0, float(job.data.get("heartbeat_seconds", 30)) / 2))
+    beat.start()
+    folder = Path(tempfile.mkdtemp(prefix="smriti-indic-eval-"))
+    d = job.data
+    try:
+        enhancer = Enhancer()
+        pad = int(d["pad_ms"])
+        max_ms = int(d["max_cut_seconds"] * 1000) - 2 * pad
+        tracks = []
+        for track in d["tracks"]:
+            path = folder / f"{track['track_id']}.audio"
+            client.download(job, track["track_id"], path)
+            turns = _turns_of(engines.diarizer, path, d.get("num_speakers_hint"))
+            with path.open("rb") as f:
+                pcm = decode_pcm(f)
+            path.unlink(missing_ok=True)
+            cuts = [
+                c
+                for c in plan_cuts(
+                    turns, pcm, pad_ms=pad, gap_ms=int(d["merge_gap_ms"]), max_ms=max_ms
+                )
+                if c.end_ms - c.start_ms >= MIN_CUT_MS
+            ]
+            plain, plain_s = transcribe_cuts(engines, pcm, cuts, beat)
+            clean, clean_s = transcribe_cuts(engines, pcm, cuts, beat, enhancer)
+            a, b = " ".join(plain), " ".join(clean)
+            tracks.append(
+                {
+                    "source": track["source"],
+                    "audio_seconds": round(len(pcm) / SAMPLE_RATE, 1),
+                    "cuts": len(cuts),
+                    "plain": {**summary(a), "seconds": round(plain_s, 1)},
+                    "deepfilternet": {**summary(b), "seconds": round(clean_s, 1)},
+                    "agreement_between": agreement(a, b),
+                }
+            )
+        beat.check()
+        client.evaluation(job, {"model": engines.asr.model_name, "tracks": tracks})
+        return "done"
+    except Stopped:
+        return "stopped"
+    except Exception as exc:  # noqa: BLE001 - reported by type only
+        logger.exception("evaluation job %s failed", job.id)
+        with contextlib.suppress(httpx.HTTPError):
+            client.fail(job, f"{type(exc).__name__}", False)
+        return "failed"
+    finally:
+        beat.end()
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def run_job(job: Job, client: Client, engines: Engines) -> str:

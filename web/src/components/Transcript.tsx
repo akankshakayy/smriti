@@ -166,6 +166,11 @@ function SegmentBubble({
           )}
           {segment.language && <span className="pill" style={{ padding: "0 8px" }}>{segment.language}</span>}
           {segment.edited && <span className="pill pill-mint" style={{ padding: "0 8px" }} title="A person corrected this line; the original recognition is kept">corrected</span>}
+          {segment.low_audio && (
+            <span className="pill pill-sun" style={{ padding: "0 8px" }} title={`The speech here was very quiet (${segment.level_dbfs} dBFS): words may be missing or wrong`}>
+              low audio, please check
+            </span>
+          )}
           <div className="spacer" />
           <button
             className="btn btn-icon btn-sm btn-ghost seg-tools"

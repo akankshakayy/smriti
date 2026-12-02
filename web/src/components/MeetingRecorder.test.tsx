@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { Conversation } from "../api/types";
-import { CHUNK_MS, MeetingRecorder, NOTICE_VERSION } from "./MeetingRecorder";
+import { CHUNK_MS, MeetingRecorder, NOTICE_VERSION, inRoomAudio } from "./MeetingRecorder";
 
 const base: Conversation = {
   id: "c1", title: "Room meeting", owner_id: "u1", meeting_type: "in_room", created_at: "2026-11-23T10:00:00Z",
@@ -141,5 +141,11 @@ describe("MeetingRecorder", () => {
     const finalize = calls.find((c) => c.url.endsWith("/chunks/finalize"))!;
     expect(JSON.parse(String(finalize.body)).chunk_count).toBe(3);
     expect(calls.at(-1)!.url).toMatch(/recording\/complete$/);
+  });
+  it("records in the room without noise suppression or echo cancellation, with auto gain", () => {
+    expect(inRoomAudio()).toEqual({ noiseSuppression: false, echoCancellation: false, autoGainControl: true });
+    expect(inRoomAudio("mic-2")).toEqual({
+      deviceId: { exact: "mic-2" }, noiseSuppression: false, echoCancellation: false, autoGainControl: true,
+    });  // prettier-ignore
   });
 });

@@ -185,10 +185,12 @@ def test_writes_a_labelled_version_and_leaves_raw_untouched(
     assert audit.details["speaker_count"] == 3
     with sessions() as session:
         # Next: the PII screen (which then queues summarize and index), and speaker
-        # suggestions from enrolled attendees (10.13), in the same transaction.
+        # suggestions from enrolled attendees (10.13) and line levels (10.21), in the
+        # same transaction.
         next_jobs = session.scalars(select(Job).where(Job.stage != "diarize")).all()
     assert sorted((j.stage, j.payload["conversation_id"]) for j in next_jobs) == [
         ("identify_speakers", str(transcribed)),
+        ("measure_levels", str(transcribed)),
         ("screen", str(transcribed)),
     ]
 

@@ -122,6 +122,9 @@ export interface Segment {
   low_confidence?: [number, number, number][];
   /** Word confidences exist for this line. */
   confidence_known?: boolean;
+  /** How loud the line was (dBFS), and whether it is quiet enough to check (10.21). */
+  level_dbfs?: number | null;
+  low_audio?: boolean;
   /** A person corrected this line (plan 14.3). */
   edited?: boolean;
 }

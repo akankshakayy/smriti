@@ -26,6 +26,7 @@ from smriti_backend.context.models import (
 )
 from smriti_backend.conversations.confidence import SegmentWords
 from smriti_backend.conversations.corrections import SegmentCorrection
+from smriti_backend.conversations.levels import SegmentLevel
 from smriti_backend.conversations.models import (
     Conversation,
     SpeakerName,
@@ -62,6 +63,7 @@ from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryIte
 from smriti_backend.telemetry.models import TelemetryEvent
 
 __all__ = [
+    "SegmentLevel",
     "ServiceToken",
     "VoiceEnrollmentEvent",
     "EnrollInvite",

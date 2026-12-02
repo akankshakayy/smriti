@@ -157,6 +157,16 @@ class Settings(BaseSettings):
     indic_worker_pad_ms: int = Field(default=200, ge=0, le=2000)
     indic_worker_merge_gap_ms: int = Field(default=1000, ge=0)
     indic_worker_max_cut_seconds: float = Field(default=29.5, ge=5, le=45)
+    # Faint voices (10.21): each turn is brought to this loudness (dBFS) before it is
+    # transcribed, by at most INDIC_WORKER_MAX_GAIN_DB and never past 0.95 of full
+    # scale; empty = off. Speech enhancement before transcription: none (default) or
+    # deepfilternet (only if the evaluation shows it helps).
+    indic_worker_loudness_target_dbfs: float | None = Field(default=-20.0, le=0)
+    indic_worker_max_gain_db: float = Field(default=20.0, ge=0, le=40)
+    speech_enhancement: Literal["none", "deepfilternet"] = "none"
+    # A line quieter than this (dBFS, its louder 70% of 50 ms frames) is flagged
+    # "low audio, please check" in the transcript view.
+    low_audio_dbfs: float = Field(default=-40.0, le=0)
     # One-time operations at start-up (development, operator only): a JSON request,
     # e.g. {"title": "...", "owner": "...", "providers": ["indic_worker"]}: the one
     # meeting with exactly that title and owner has its pipeline cancelled and is

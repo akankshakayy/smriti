@@ -671,3 +671,91 @@ def test_the_one_time_action_queues_a_failed_stage_again_once(
             select(Job).where(Job.stage == "summarize", Job.status == JobStatus.PENDING)
         ).all()
         assert len(pending) == 1
+
+
+def test_quiet_lines_are_measured_and_flagged_for_checking(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    """10.21: measure_levels stores each current line's level; the segments API
+    flags lines below LOW_AUDIO_DBFS (-40) as low audio."""
+    import io
+    import wave
+
+    import numpy as np
+
+    from smriti_worker.levels import measure_levels
+
+    cid = world["eko_meeting"]
+    t = np.arange(16000 * 2) / 16000
+    loud = (8000 * np.sin(2 * np.pi * 200 * t)).astype(np.int16)  # about -15 dBFS
+    faint = (150 * np.sin(2 * np.pi * 200 * t)).astype(np.int16)  # about -50 dBFS
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(np.concatenate([loud, faint]).tobytes())
+    with sessions.begin() as db:
+        track = db.scalars(select(AudioTrack).where(AudioTrack.conversation_id == cid)).one()
+        storage.save(track.storage_key, out.getvalue(), overwrite=True)
+        raw = Transcript(conversation_id=cid, kind=TranscriptKind.RAW_ASR, provider="indic_worker")
+        db.add(raw)
+        db.flush()
+        for start, text in ((0, "one"), (2000, "two")):
+            db.add(
+                TranscriptSegment(
+                    conversation_id=cid,
+                    transcript_id=raw.id,
+                    source=TrackSource.MIC,
+                    start_ms=start,
+                    end_ms=start + 2000,
+                    text=text,
+                )
+            )
+    assert measure_levels(cid, sessions, storage) == 2
+    assert measure_levels(cid, sessions, storage) == 0  # already measured
+    lines = client.get(f"/conversations/{cid}/segments", headers=world["alice"].headers).json()
+    flags = [
+        (round(x["level_dbfs"]), x["low_audio"]) for x in sorted(lines, key=lambda x: x["start_ms"])
+    ]
+    assert flags[0][1] is False and flags[1][1] is True
+    assert flags[0][0] > -16 and flags[1][0] < -45
+
+
+def test_the_enhancement_trial_takes_numbers_only_and_never_ingests(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    queue: PostgresJobQueue,
+    storage: LocalFileStorage,
+) -> None:
+    cid = world["eko_meeting"]
+    queue.enqueue("transcribe_indic_eval", {"conversation_id": str(cid)})
+    # The normal worker does not take it; only a claim for the trial does.
+    assert client.post("/worker/transcription/claim", headers=bearer(TOKEN)).status_code == 204
+    job = client.post(
+        "/worker/transcription/claim",
+        params={"stage": "transcribe_indic_eval"},
+        headers=bearer(TOKEN),
+    ).json()
+    url = f"/worker/transcription/jobs/{job['job_id']}/evaluation"
+    text = {
+        "lease_token": job["lease_token"],
+        "model": "m",
+        "tracks": [{"plain": {"note": "words"}}],
+    }
+    assert client.post(url, json=text, headers=bearer(TOKEN)).status_code == 422
+    numbers = {
+        "source": "mic",
+        "plain": {"words": 10, "repetition_share": 0.1},
+        "agreement_between": 0.9,
+    }
+    body = {"lease_token": job["lease_token"], "model": "m", "tracks": [numbers]}
+    assert client.post(url, json=body, headers=bearer(TOKEN)).status_code == 202
+    with sessions() as db:
+        assert db.get(Job, uuid.UUID(job["job_id"])).status == JobStatus.SUCCEEDED  # type: ignore[union-attr]
+        assert db.scalars(select(Job).where(Job.stage == "ingest_transcription")).all() == []
+        assert db.scalars(select(Transcript).where(Transcript.conversation_id == cid)).all() == []

@@ -26,6 +26,16 @@ describe("Transcript confidence highlights", () => {
   });
 });
 
+describe("Transcript low audio", () => {
+  it("flags quiet lines for checking and leaves others alone", () => {
+    render(<Transcript segments={[{ ...segment, low_audio: true, level_dbfs: -47.5 }, { ...segment, id: "s2", start_ms: 4000, level_dbfs: -22 }]}
+                       activeId={undefined} focusId={null} onPlay={() => {}} />);  // prettier-ignore
+    const flags = screen.getAllByText("low audio, please check");
+    expect(flags).toHaveLength(1);
+    expect(flags[0]).toHaveAttribute("title", expect.stringContaining("-47.5 dBFS"));
+  });
+});
+
 describe("Transcript inline correction", () => {
   it("lets editors correct a line from its unredacted text without playing it", async () => {
     const onPlay = vi.fn();

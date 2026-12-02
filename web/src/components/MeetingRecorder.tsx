@@ -98,9 +98,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
   async function openMic(chosen?: string) {
     setError(undefined);
     stopMeter();
-    const media = await navigator.mediaDevices.getUserMedia({
-      audio: chosen ? { deviceId: { exact: chosen } } : true,
-    });
+    const media = await navigator.mediaDevices.getUserMedia({ audio: inRoomAudio(chosen) });
     stream.current = media;
     const inputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "audioinput");
     setDevices(inputs);
@@ -324,3 +322,17 @@ function InRoomRecorder({ conversation, onDone }: Props) {
     </section>
   );
 }
+
+/** In-room recording (plan 10.21): the browser's noise suppression and echo
+ *  cancellation treat a distant, quiet voice as noise and remove it, so both are off;
+ *  automatic gain stays on to lift quiet speakers. Nothing plays back in the room,
+ *  so there is no echo to cancel. */
+export function inRoomAudio(deviceId?: string): MediaTrackConstraints {
+  return {
+    ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
+    noiseSuppression: false,
+    echoCancellation: false,
+    autoGainControl: true,
+  };
+}
+

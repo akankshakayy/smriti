@@ -29,7 +29,7 @@ from smriti_backend.actions.status import local_today
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.killswitch.service import AI_STAGES, ai_enabled
-from smriti_backend.remote_asr.service import REMOTE_STAGE, hand_over_stale
+from smriti_backend.remote_asr.service import REMOTE_STAGES, hand_over_stale
 from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id.enrollment_admin import ensure_daily_digest
 from smriti_backend.telemetry.direct import DirectTelemetry
@@ -58,7 +58,7 @@ def _run() -> None:
         # The global AI kill switch: AI stages wait (not fail) while it is off.
         with sessions() as db:
             # The Indic worker's jobs are never run here (10.17).
-            return frozenset({REMOTE_STAGE}) | (frozenset() if ai_enabled(db) else AI_STAGES)
+            return frozenset(REMOTE_STAGES) | (frozenset() if ai_enabled(db) else AI_STAGES)
 
     last_day: list[str] = []
     last_handover = [0.0]
@@ -135,6 +135,11 @@ def main() -> None:
         "indic-worker", help="the Indic worker on the host: transcribe remote jobs over HTTPS"
     )
     indic.add_argument("--once", action="store_true", help="at most one job, then exit")
+    indic.add_argument(
+        "--evaluate-enhancement",
+        action="store_true",
+        help="take only speech-enhancement trial jobs (needs DeepFilterNet)",
+    )
     enqueue = commands.add_parser("enqueue", help="add a job to the queue")
     enqueue.add_argument("stage", choices=sorted(HANDLERS))
     enqueue.add_argument("payload", nargs="?", default="{}", help="JSON object")
@@ -180,7 +185,7 @@ def main() -> None:
     if args.command == "indic-worker":
         from smriti_worker.indic_worker import main as indic_main
 
-        return indic_main(once=args.once)
+        return indic_main(once=args.once, evaluate=args.evaluate_enhancement)
     if args.command == "run":
         _run()
     elif args.command == "retranscribe":
