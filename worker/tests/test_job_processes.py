@@ -1,5 +1,6 @@
-"""Jobs in their own processes, against Postgres: a job that hangs is stopped and
-retried, a job process that crashes is retried, and a worker that dies leaves a
+"""Jobs in their own processes, against Postgres: a job that runs past its stage's
+hard time limit is stopped and fails (no retry), a cancelled job is stopped within
+seconds and stays cancelled, a job process that crashes is retried, and a worker that dies leaves a
 lease that runs out, after which the next run takes the job over: one success,
 no duplicates."""
 
@@ -52,7 +53,7 @@ def alive(pid: int) -> bool:
         return False
 
 
-def test_a_hung_job_is_stopped_retried_and_failed_after_max_attempts(
+def test_a_job_past_its_time_limit_is_stopped_and_fails_without_a_retry(
     sessions: sessionmaker[Session],
 ) -> None:
     queue = make_queue(sessions)
@@ -63,14 +64,53 @@ def test_a_hung_job_is_stopped_retried_and_failed_after_max_attempts(
     assert time.monotonic() - started < 15  # stopped, not waited out
 
     job = load(sessions, job_id)
-    assert (job.status, job.attempts) == (JobStatus.PENDING, 1)
-    assert "timed out after 2s" in (job.last_error or "")
+    assert (job.status, job.attempts) == (JobStatus.FAILED, 1)
+    assert "StageTimeLimitError" in (job.last_error or "")
     assert multiprocessing.active_children() == []  # the hung process is gone
 
-    run_once(queue, {"hang": testing.hang}, FAST)
 
+def test_each_stage_can_have_its_own_time_limit(sessions: sessionmaker[Session]) -> None:
+    queue = make_queue(sessions)
+    job_id = queue.enqueue("hang", {})
+    config = RunnerConfig(
+        heartbeat_seconds=0.2,
+        max_runtime_seconds=600,
+        isolate=True,
+        stage_max_seconds=(("hang", 1.0),),
+    )
+    started = time.monotonic()
+    run_once(queue, {"hang": testing.hang}, config)
+    assert time.monotonic() - started < 15
     job = load(sessions, job_id)
-    assert (job.status, job.attempts) == (JobStatus.FAILED, 2)
+    assert job.status == JobStatus.FAILED
+    assert "time limit of 1 s" in (job.last_error or "")
+
+
+def test_a_cancelled_job_is_stopped_within_seconds_and_stays_cancelled(
+    sessions: sessionmaker[Session],
+) -> None:
+    import threading
+
+    queue = make_queue(sessions)
+    job_id = queue.enqueue("hang", {})
+    config = RunnerConfig(
+        heartbeat_seconds=0.5, max_runtime_seconds=600, isolate=True, cancel_check_seconds=0.5
+    )
+    done = threading.Event()
+    threading.Thread(
+        target=lambda: (run_once(queue, {"hang": testing.hang}, config), done.set()), daemon=True
+    ).start()
+    wait_for(lambda: load(sessions, job_id).status == JobStatus.RUNNING)
+    with sessions.begin() as session:
+        job = session.get(Job, job_id)
+        assert job is not None
+        job.transition(JobStatus.CANCELLED)
+    cancelled_at = time.monotonic()
+    assert done.wait(15)
+    assert time.monotonic() - cancelled_at < 8  # within a few seconds
+    job = load(sessions, job_id)
+    assert job.status == JobStatus.CANCELLED  # not overwritten as failed or retried
+    assert multiprocessing.active_children() == []
 
 
 def test_a_crashed_job_process_is_a_retryable_failure(sessions: sessionmaker[Session]) -> None:

@@ -34,6 +34,7 @@ from smriti_worker.diarization import DiarizationModelMissingError, get_diarizer
 from smriti_worker.diarize import DiarizationInputError, diarize_conversation
 from smriti_worker.echo import EchoConfig
 from smriti_worker.index import IndexInputError, index_conversation
+from smriti_worker.remote import delegate
 from smriti_worker.sarvam import SarvamAuthError, SarvamConfigError
 from smriti_worker.screen import ScreenInputError, screen_conversation
 from smriti_worker.speakers import enroll_voice as run_enroll
@@ -85,8 +86,27 @@ def transcribe(payload: dict[str, Any]) -> None:
         not isinstance(names, list) or not all(isinstance(n, str) for n in names)
     ):
         raise PermanentError("providers must be a list of provider names")
-    primary, *fallbacks = build_chain(settings, names)
     conversation_id = _conversation_id(payload)
+    replaces = _optional_id(payload, "replaces")
+    prior = list(payload.get("prior_attempts") or [])
+    # indic_worker first: hand the meeting to the Indic worker if it is alive (10.17).
+    plan = delegate(
+        get_sessionmaker(),
+        get_job_queue(),
+        settings,
+        conversation_id,
+        list(names or settings.asr_chain),
+        replaces,
+    )
+    if plan.delegated:
+        return
+    if not plan.local:
+        raise PermanentError(
+            "the Indic worker is not available ("
+            + ", ".join(a["reason"] for a in plan.attempts)
+            + ") and no other provider was chosen"
+        )
+    primary, *fallbacks = build_chain(settings, plan.local)
     try:
         transcribe_conversation(
             conversation_id,
@@ -94,9 +114,10 @@ def transcribe(payload: dict[str, Any]) -> None:
             get_storage(),
             primary,
             get_job_queue(),
-            replaces=_optional_id(payload, "replaces"),
+            replaces=replaces,
             settings=settings,
             fallbacks=fallbacks,
+            prior_attempts=[*prior, *plan.attempts],
         )
     except SarvamAuthError as exc:
         # A wrong key never falls back silently: fail and tell the admins.
@@ -235,6 +256,28 @@ def mark_overdue(payload: dict[str, Any]) -> None:
         overdue.mark_overdue(db)
 
 
+def ingest_transcription(payload: dict[str, Any]) -> None:
+    """The Indic worker's result becomes the meeting's raw version (10.17)."""
+    from smriti_worker.ingest import ingest_transcription as run_ingest
+
+    try:
+        result_key = str(payload["result_key"])
+    except KeyError as exc:
+        raise PermanentError("result_key missing") from exc
+    try:
+        run_ingest(
+            _conversation_id(payload),
+            result_key,
+            _optional_id(payload, "replaces"),
+            get_sessionmaker(),
+            get_storage(),
+            get_job_queue(),
+            get_settings(),
+        )
+    except TranscriptionInputError as exc:
+        raise PermanentError(str(exc)) from exc
+
+
 def voice_enrollment_digest(payload: dict[str, Any]) -> None:
     """The daily voice enrollment summary for each organization's admins."""
     from zoneinfo import ZoneInfo
@@ -328,6 +371,7 @@ HANDLERS: dict[str, Handler] = {
     "follow_up": follow_up,
     "mark_overdue": mark_overdue,
     "voice_enrollment_digest": voice_enrollment_digest,
+    "ingest_transcription": ingest_transcription,
     "answer_question": answer_question,
     "purge_files": purge_files,
     "identify_speakers": identify_speakers,

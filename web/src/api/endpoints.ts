@@ -266,9 +266,20 @@ export async function trackAudioUrl(id: string, source: TrackSource): Promise<st
 /** Each pipeline stage's state, attempts and last error. */
 export const getStatus = (id: string) => request<ConversationStatus>(`/conversations/${id}/status`);
 
-/** Queue a failed stage again (editors); returns the new status. */
-export const retryStage = (id: string, stage: StageName) =>
-  request<ConversationStatus>(`/conversations/${id}/stages/${stage}/retry`, { method: "POST" });
+/** Queue a failed or cancelled stage again (editors), transcription optionally with
+ *  chosen providers; returns the new status. */
+export const retryStage = (id: string, stage: StageName, providers?: string[]) =>
+  request<ConversationStatus>(`/conversations/${id}/stages/${stage}/retry`, {
+    method: "POST",
+    ...(providers ? { json: { providers } } : {}),
+  });
+
+/** Stop the meeting's processing (owner or admin): running stages stop within seconds. */
+export const cancelPipeline = (id: string) =>
+  request<{ conversation_id: string; cancelled: { job_id: string; stage: string; was: string }[] }>(
+    `/conversations/${id}/pipeline/cancel`,
+    { method: "POST" },
+  );
 
 export const completeRecording = (id: string) =>
   request<CompleteResult>(`/conversations/${id}/recording/complete`, { method: "POST" });

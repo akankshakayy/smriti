@@ -67,6 +67,21 @@ export interface MeetingMetrics {
     speakers: number | null;
     word_confidence: boolean;
     golden: { sample: string; by_provider: GoldenScore[] } | null;
+    peak_memory_mb?: number | null;
+    threads?: number | null;
+  };
+  /** How long each part took (10.17). */
+  speed?: {
+    audio_ms: number | null;
+    transcribe_ms: number | null;
+    recognition_ms: number | null;
+    real_time_factor: number | null;
+    peak_memory_mb: number | null;
+    threads: number | null;
+    speakers_ms: number | null;
+    screening_ms: number | null;
+    summary_ms: number | null;
+    action_points_ms: number | null;
   };
   screening: { pii_spans: number; pii_by_kind: Record<string, number>; instruction_flags: number };
   stages: { stage: string; status: string; attempts: number; queue_wait_ms: number | null; run_ms: number | null }[];
@@ -168,6 +183,13 @@ export interface PerformanceDashboard {
     meetings: number;
     audio_hours: number;
     avg_real_time_factor: number | null;
+    avg_peak_memory_mb?: number | null;
+    max_peak_memory_mb?: number | null;
+    threads?: number | null;
+    avg_speakers_ms?: number | null;
+    avg_screening_ms?: number | null;
+    avg_summary_ms?: number | null;
+    avg_action_points_ms?: number | null;
     avg_processing_ms: number | null;
     avg_queue_wait_ms: number | null;
     fallbacks: number;

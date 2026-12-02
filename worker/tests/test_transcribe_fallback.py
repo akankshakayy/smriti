@@ -243,7 +243,9 @@ def test_explicit_providers_in_the_payload(
     monkeypatch.setattr(stages, "transcribe_conversation", lambda *a, **k: None)
     stages.transcribe({"conversation_id": str(uuid.uuid4()), "providers": ["sarvam"]})
     stages.transcribe({"conversation_id": str(uuid.uuid4())})
-    assert seen == [["sarvam"], None]
+    # The default chain when none is asked for (indic_worker is never built here).
+    default = [p for p in stages.get_settings().asr_chain if p != "indic_worker"]
+    assert seen == [["sarvam"], default]
     with pytest.raises(stages.PermanentError):
         stages.transcribe({"conversation_id": str(uuid.uuid4()), "providers": "sarvam"})
     with sessions() as db:

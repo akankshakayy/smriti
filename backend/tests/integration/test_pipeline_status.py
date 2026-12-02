@@ -121,6 +121,7 @@ def test_states_attempts_and_errors(
         "stage": "summarize",
         "state": "not_started",
         "job_id": None,
+        "job_stage": None,
         "attempts": 0,
         "max_attempts": None,
         "error": None,
@@ -231,6 +232,8 @@ def test_retry_queues_the_failed_stage_once(
         "conversation_id": str(cid),
         "stage": "diarize",
         "retry_of": str(failed),
+        "was": "failed",
+        "providers": None,
     }
 
     # A second click finds nothing failed any more.

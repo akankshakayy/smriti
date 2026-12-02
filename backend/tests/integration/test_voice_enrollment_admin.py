@@ -418,9 +418,16 @@ def test_no_endpoint_returns_audio_or_a_voiceprint(
                 assert marker not in body, (url, who.username)
     assert checked > 20
     # Nor any response schema with a field that could hold one.
-    schema = str(spec["components"]["schemas"]).lower()
-    for word in ("embedding_encrypted", "voiceprint_vector", "'embedding'", "audio_base64"):
+    schemas = spec["components"]["schemas"]
+    schema = str(schemas).lower()
+    for word in ("embedding_encrypted", "voiceprint_vector", "audio_base64"):
         assert word not in schema
+    # The only `embedding` field is what the Indic worker SENDS (10.17: used for voice
+    # matching in memory, never stored); no response model has one.
+    with_embedding = {n for n, s in schemas.items() if "embedding" in s.get("properties", {})}
+    assert with_embedding == {"SpeakerIn"}
+    responses = str([op.get("responses") for ops in spec["paths"].values() for op in ops.values()])
+    assert "SpeakerIn" not in responses and "ResultTrackIn" not in responses
     # Nor any notification.
     with sessions() as db:
         payloads = str([n.payload for n in db.scalars(select(Notification))])

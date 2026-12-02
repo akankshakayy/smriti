@@ -32,8 +32,9 @@ describe("pipeline status helpers", () => {
     expect(shouldPoll(undefined)).toBe(false);
   });
 
-  it("shows failed over how far the pipeline got", () => {
+  it("shows failed or stopped over how far the pipeline got", () => {
     expect(displayStatus("summarizing", "failed")).toBe("failed");
+    expect(displayStatus("transcribing", "cancelled")).toBe("cancelled");
     expect(displayStatus("summarizing", "running")).toBe("summarizing");
   });
 
@@ -53,7 +54,7 @@ describe("PipelineProblems", () => {
     expect(alert).toHaveTextContent(ERROR);
     expect(alert).toHaveTextContent("3 of 3 attempts");
     await userEvent.click(screen.getByRole("button", { name: /retry/i }));
-    expect(onRetry).toHaveBeenCalledWith("summarize");
+    expect(onRetry).toHaveBeenCalledWith("summarize", undefined);
   });
 
   it("offers no Retry button to viewers", () => {
@@ -150,5 +151,41 @@ describe("ConversationPage with a failed stage", () => {
     const afterRetry = statusCalls();
     await vi.advanceTimersByTimeAsync(5_500);
     expect(statusCalls()).toBeGreaterThan(afterRetry);
+  });
+});
+
+describe("a stopped stage", () => {
+  it("says it was stopped, keeps what was done, and starts again with a chosen recognizer", async () => {
+    const onRetry = vi.fn(() => Promise.resolve());
+    const stopped: ConversationStatus = {
+      conversation_id: "c1",
+      state: "cancelled",
+      providers: ["indic_worker", "faster_whisper", "sarvam"],
+      stages: [stage({ stage: "transcribe", state: "cancelled", finished_at: "2026-12-02T10:00:00Z" })],
+    };
+    expect(troubledStages(stopped).map((s) => s.stage)).toEqual(["transcribe"]);
+    render(<PipelineProblems status={stopped} canRetry onRetry={onRetry} />);
+    const card = screen.getByRole("status", { name: "Transcription stopped" });
+    expect(card).toHaveTextContent(/Everything done before it is kept/);
+    expect(card).not.toHaveTextContent(/attempt/);
+    await userEvent.selectOptions(screen.getByLabelText("Speech recognizer"), "indic_worker");
+    expect(screen.getByRole("option", { name: "Indic worker (on premises)" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Start again/ }));
+    expect(onRetry).toHaveBeenCalledWith("transcribe", ["indic_worker"]);
+  });
+
+  it("starts other stages again without a provider choice", async () => {
+    const onRetry = vi.fn(() => Promise.resolve());
+    render(
+      <PipelineProblems
+        status={{ conversation_id: "c1", state: "cancelled", providers: ["faster_whisper"],
+                  stages: [stage({ stage: "summarize", state: "cancelled" })] }}  // prettier-ignore
+        canRetry
+        onRetry={onRetry}
+      />,
+    );
+    expect(screen.queryByLabelText("Speech recognizer")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: /Start again/ }));
+    expect(onRetry).toHaveBeenCalledWith("summarize", undefined);
   });
 });

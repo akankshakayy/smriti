@@ -6,6 +6,8 @@ job; older ones are history). The pipeline as a whole is:
 - `awaiting_audio`: the recording is not complete yet;
 - `running`: some stage has a job waiting, running or scheduled for a retry;
 - `failed`: nothing is running and some stage's newest job failed;
+- `cancelled`: nothing is running and some stage's newest job was cancelled (what
+  was done before is kept; the stage can be queued again);
 - `succeeded`: every stage's newest job succeeded;
 - `idle`: none of the above (e.g. recorded before jobs were tracked).
 
@@ -40,7 +42,19 @@ STAGES = (
     "follow_up",
     "index",
 )
+# Jobs that are part of a stage: the Indic worker's remote job and the ingest of its
+# result are the `transcribe` stage (the newest of them is the stage's state).
+STAGE_OF = {
+    "transcribe_indic": "transcribe",
+    "ingest_transcription": "transcribe",
+    "identify_speakers": "diarize",
+}
+JOB_STAGES = (*STAGES, *STAGE_OF)
 MAX_ERROR_CHARS = 500
+
+
+def stage_of(job_stage: str) -> str:
+    return STAGE_OF.get(job_stage, job_stage)
 
 
 class StageState(StrEnum):
@@ -49,12 +63,14 @@ class StageState(StrEnum):
     RUNNING = "running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 class PipelineState(StrEnum):
     AWAITING_AUDIO = "awaiting_audio"
     RUNNING = "running"
     FAILED = "failed"
+    CANCELLED = "cancelled"
     SUCCEEDED = "succeeded"
     IDLE = "idle"
 
@@ -64,6 +80,8 @@ class StageStatus:
     stage: str
     state: StageState
     job_id: uuid.UUID | None = None
+    # The job that stands for the stage (e.g. transcribe_indic for transcribe).
+    job_stage: str | None = None
     attempts: int = 0
     max_attempts: int | None = None
     # The last attempt's error: why it failed, or why it is being retried.
@@ -92,6 +110,7 @@ def stage_status(stage: str, job: Job | None) -> StageStatus:
         stage=stage,
         state=StageState(job.status.value),
         job_id=job.id,
+        job_stage=job.stage,
         attempts=job.attempts,
         max_attempts=job.max_attempts,
         error=error_summary(job.last_error) if job.status == JobStatus.FAILED or retrying else None,
@@ -110,13 +129,15 @@ def latest_jobs(
     """The newest job of each pipeline stage, through the access check (rule 4)."""
     stmt = (
         select(Job)
-        .where(Job.conversation_id == conversation_id, Job.stage.in_(STAGES))
+        .where(Job.conversation_id == conversation_id, Job.stage.in_(JOB_STAGES))
         .order_by(Job.created_at.desc(), Job.id)
     )
     stmt = restrict_to_accessible(stmt, user, Job.conversation_id, level)
     newest: dict[str, Job] = {}
     for job in db.scalars(stmt):
-        newest.setdefault(job.stage, job)
+        if job.stage == "identify_speakers":
+            continue  # part of diarize, but never what diarize's state is
+        newest.setdefault(stage_of(job.stage), job)
     return newest
 
 
@@ -128,6 +149,8 @@ def pipeline_state(recording_complete: bool, stages: list[StageStatus]) -> Pipel
         return PipelineState.RUNNING
     if StageState.FAILED in states:
         return PipelineState.FAILED
+    if StageState.CANCELLED in states:
+        return PipelineState.CANCELLED
     if states == {StageState.SUCCEEDED}:
         return PipelineState.SUCCEEDED
     return PipelineState.IDLE
@@ -142,14 +165,18 @@ def pipeline_states(
         return {}
     stmt = (
         select(Job)
-        .where(Job.conversation_id.in_(ids), Job.stage.in_(STAGES))
+        .where(Job.conversation_id.in_(ids), Job.stage.in_(JOB_STAGES))
         .ext(distinct_on(Job.conversation_id, Job.stage))
         .order_by(Job.conversation_id, Job.stage, Job.created_at.desc(), Job.id)
     )
     newest: dict[uuid.UUID, dict[str, Job]] = defaultdict(dict)
     for job in db.scalars(restrict_to_accessible(stmt, user, Job.conversation_id)):
-        if job.conversation_id is not None:
-            newest[job.conversation_id][job.stage] = job
+        if job.conversation_id is None or job.stage == "identify_speakers":
+            continue
+        stage = stage_of(job.stage)
+        held = newest[job.conversation_id].get(stage)
+        if held is None or (job.created_at, str(job.id)) > (held.created_at, str(held.id)):
+            newest[job.conversation_id][stage] = job
     return {
         c.id: pipeline_state(
             c.recording_completed_at is not None,

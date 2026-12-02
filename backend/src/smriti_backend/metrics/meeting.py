@@ -184,6 +184,12 @@ def golden_scores(db: Session, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, dict
     return out
 
 
+def _sum_ms(*values: int | None) -> int | None:
+    """The sum of the known values; None if none is known."""
+    known = [v for v in values if v is not None]
+    return sum(known) if known else None
+
+
 def meeting_metrics(
     db: Session, conversation_ids: Sequence[uuid.UUID], rates: Rates
 ) -> dict[uuid.UUID, dict[str, Any]]:
@@ -404,6 +410,24 @@ def meeting_metrics(
 
         tjob = newest.get("transcribe")
         processing_ms = _ms(tjob.first_started_at, tjob.finished_at) if tjob else None
+        remote = newest.get("transcribe_indic")
+        if remote is not None and (tjob is None or remote.created_at >= tjob.created_at):
+            # The Indic worker transcribed it (10.17): its run plus writing the result.
+            ingest = newest.get("ingest_transcription")
+            processing_ms = _sum_ms(
+                _ms(remote.first_started_at, remote.finished_at),
+                _ms(ingest.first_started_at, ingest.finished_at) if ingest else None,
+            )
+
+        def run_of(*job_stages: str, jobs: dict[str, Job] = newest) -> int | None:
+            return _sum_ms(
+                *(
+                    _ms(j.first_started_at, j.finished_at)
+                    for st in job_stages
+                    if (j := jobs.get(st)) is not None and j.status == JobStatus.SUCCEEDED
+                )
+            )
+
         recognition_ms = latest_run.recognition_ms if latest_run else None
         basis = recognition_ms if recognition_ms is not None else processing_ms
         n_segments, n_words, n_speakers = seg_stats.get(cur, (0, 0, 0)) if cur else (0, 0, 0)
@@ -433,6 +457,21 @@ def meeting_metrics(
             "speakers": n_speakers if cur_kind and cur_kind != "raw_asr" else None,
             "word_confidence": bool(raws) and raws[-1].id in with_words,
             "golden": golden.get(cid),
+            "peak_memory_mb": latest_run.peak_memory_mb if latest_run else None,
+            "threads": latest_run.threads if latest_run else None,
+        }
+        # Speed (10.17): how long each part took, numbers only.
+        speed = {
+            "audio_ms": audio_ms,
+            "transcribe_ms": processing_ms,
+            "recognition_ms": recognition_ms,
+            "real_time_factor": transcription["real_time_factor"],
+            "peak_memory_mb": transcription["peak_memory_mb"],
+            "threads": transcription["threads"],
+            "speakers_ms": run_of("diarize", "identify_speakers"),
+            "screening_ms": run_of("screen"),
+            "summary_ms": run_of("summarize", "evaluate_summary"),
+            "action_points_ms": run_of("extract_actions", "follow_up"),
         }
 
         screening = {
@@ -566,6 +605,7 @@ def meeting_metrics(
             "transcription": transcription,
             "screening": screening,
             "stages": stages,
+            "speed": speed,
             "ai_steps": ai_steps,
             "cost": cost,
             "quality": quality,

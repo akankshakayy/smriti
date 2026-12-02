@@ -4,8 +4,10 @@ A claimed job holds a lease (see smriti_backend.jobs.queue) that this loop
 renews every heartbeat while the stage runs. By default each job runs in its
 own process (`WORKER_ISOLATE_JOBS`), because that is the only way to stop one:
 
-- a job running past `JOB_MAX_RUNTIME_SECONDS` is treated as hung: its process
-  is stopped and the attempt fails (retryable);
+- a job running past its stage's hard time limit (`JOB_STAGE_MAX_SECONDS`, else
+  `JOB_MAX_RUNTIME_SECONDS`) is stopped and fails without a retry;
+- a job someone cancelled is stopped within `JOB_CANCEL_CHECK_SECONDS` (its status
+  is already `cancelled`; nothing is recorded over it);
 - a job process that dies (crash, out of memory) fails its attempt (retryable);
 - if this worker dies, its job processes exit too and the lease runs out, so
   the next worker run claims the job again;
@@ -48,6 +50,8 @@ class RunnerConfig:
     heartbeat_seconds: float = 30.0
     max_runtime_seconds: float = 6 * 3600.0
     isolate: bool = True
+    cancel_check_seconds: float = 2.0
+    stage_max_seconds: tuple[tuple[str, float], ...] = ()
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "RunnerConfig":
@@ -55,7 +59,12 @@ class RunnerConfig:
             heartbeat_seconds=settings.job_heartbeat_seconds,
             max_runtime_seconds=settings.job_max_runtime_seconds,
             isolate=settings.worker_isolate_jobs,
+            cancel_check_seconds=settings.job_cancel_check_seconds,
+            stage_max_seconds=tuple(sorted(settings.job_stage_max_seconds.items())),
         )
+
+    def limit_of(self, stage: str) -> float:
+        return dict(self.stage_max_seconds).get(stage, self.max_runtime_seconds)
 
 
 @dataclass(frozen=True)
@@ -103,6 +112,15 @@ def _stop(process: multiprocessing.process.BaseProcess) -> None:
         process.join()
 
 
+def _cancelled(queue: JobQueue, job: ClaimedJob) -> bool:
+    """A database hiccup is not a cancellation."""
+    try:
+        return queue.is_cancelled(job)
+    except OperationalError as exc:
+        logger.warning("job %s: cancellation check failed: %s", job.id, exc.orig)
+        return False
+
+
 def _renew(queue: JobQueue, job: ClaimedJob) -> bool:
     """Heartbeat; a database hiccup is not a lost lease (it may still expire)."""
     try:
@@ -126,18 +144,23 @@ def _run_isolated(
     process.start()
     send.close()
     started = time.monotonic()
-    deadline = started + config.max_runtime_seconds
+    limit = config.limit_of(job.stage)
+    deadline = started + limit
     next_beat = started + config.heartbeat_seconds
+    next_check = started + config.cancel_check_seconds
     while True:
-        process.join(max(0.0, min(next_beat, deadline) - time.monotonic()))
+        process.join(max(0.0, min(next_beat, next_check, deadline) - time.monotonic()))
         if not process.is_alive():
             break
         now = time.monotonic()
         if now >= deadline:
             _stop(process)
-            return Outcome(
-                "timeout", f"timed out after {config.max_runtime_seconds:.0f}s (hung?); stopped"
-            )
+            return Outcome("timeout", f"stopped after its time limit of {limit:.0f} s")
+        if now >= next_check:
+            if _cancelled(queue, job):
+                _stop(process)
+                return Outcome("cancelled", "cancelled; stopped the job process")
+            next_check = now + config.cancel_check_seconds
         if now >= next_beat:
             if not _renew(queue, job):
                 _stop(process)
@@ -167,7 +190,7 @@ def _run_inline(
     done = threading.Event()
 
     def beat() -> None:
-        deadline = time.monotonic() + config.max_runtime_seconds
+        deadline = time.monotonic() + config.limit_of(job.stage)
         while not done.wait(config.heartbeat_seconds):
             if time.monotonic() >= deadline:
                 logger.error(
@@ -274,11 +297,21 @@ def run_once(
     elif outcome.kind == "lost":
         logger.warning("%s: %s", log, outcome.detail)
         _record(telemetry, job, "lost", started)
+    elif outcome.kind == "cancelled":
+        logger.info("%s: %s", log, outcome.detail)
+        _record(telemetry, job, "cancelled", started)
+    elif outcome.kind == "timeout":
+        logger.error("%s: %s", log, outcome.detail)
+        if queue.mark_timed_out(job, config.limit_of(job.stage)) is None:
+            logger.warning("%s: lease was taken over; time limit not recorded", log)
+            _record(telemetry, job, "lost", started, outcome.detail)
+        else:
+            _record(telemetry, job, "failed", started, "StageTimeLimitError: time limit")
     elif outcome.kind == "permanent":
         logger.error("%s: permanent failure:\n%s", log, outcome.detail)
         queue.mark_failed(job, outcome.detail, retryable=False)
         _record(telemetry, job, "failed", started, outcome.detail)
-    else:  # error, timeout, crashed: worth another attempt
+    else:  # error, crashed: worth another attempt
         logger.error("%s: %s:\n%s", log, outcome.kind, outcome.detail)
         status = queue.mark_failed(job, outcome.detail or outcome.kind)
         if status is None:
@@ -311,11 +344,13 @@ def run_forever(
     # their lease runs out; nothing to do at startup.
     config = config or RunnerConfig()
     logger.info(
-        "worker started; polling every %ss for stages %s (heartbeat %ss, max runtime %ss, %s)",
+        "worker started; polling every %ss for stages %s (heartbeat %ss, time limit %ss, "
+        "per stage %s, %s)",
         poll_interval,
         sorted(handlers),
         config.heartbeat_seconds,
         config.max_runtime_seconds,
+        dict(config.stage_max_seconds) or "none",
         "one process per job" if config.isolate else "jobs run in the worker",
     )
     while not stop.is_set():

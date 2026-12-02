@@ -14,7 +14,7 @@ export const FALLBACK_REASONS: Record<string, string> = {
   not_allowed_for_cloud: "this meeting is not approved for cloud transcription",
 };
 
-const PROVIDER_NAMES: Record<string, string> = { faster_whisper: "Whisper", sarvam: "Sarvam" };
+const PROVIDER_NAMES: Record<string, string> = { faster_whisper: "Whisper", sarvam: "Sarvam", indic_worker: "Indic worker" };
 
 /** Shown when the current transcript came from a fallback provider. The owner (or an
  *  admin) can re-transcribe with Sarvam: a new version, later steps rerun on it. */

@@ -46,4 +46,20 @@ describe("MeetingMetricsView", () => {
     expect(screen.getByText("No AI calls for this meeting yet.")).toBeInTheDocument();
     expect(screen.getByText("not diarized yet")).toBeInTheDocument();
   });
+  it("shows how long each part took: transcription with memory and threads, then every later stage", () => {
+    const speed = {
+      audio_ms: 3_600_000, transcribe_ms: 1_500_000, recognition_ms: 1_200_000, real_time_factor: 0.333,
+      peak_memory_mb: 9216, threads: 16, speakers_ms: 90_000, screening_ms: 4_000, summary_ms: 120_000, action_points_ms: 60_000,
+    };  // prettier-ignore
+    render(<MeetingMetricsView m={{ ...MEETING, speed }} />);
+    const card = screen.getByRole("region", { name: "Speed" });
+    expect(card).toHaveTextContent(/Audio length\s*1 h 0 min/);
+    expect(card).toHaveTextContent(/Time to transcribe\s*25 min/);
+    expect(card).toHaveTextContent(/Real-time factor\s*0\.33×/);
+    expect(card).toHaveTextContent(/Peak memory\s*9\.0 GB/);
+    expect(card).toHaveTextContent(/CPU threads\s*16/);
+    expect(card).toHaveTextContent(/Speakers and voice matching\s*1 min 30 s/);
+    expect(card).toHaveTextContent(/Summary\s*2 min/);
+    expect(card).toHaveTextContent(/Action points\s*1 min/);
+  });
 });

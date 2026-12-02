@@ -97,6 +97,41 @@ python scripts/eko_deploy.py deploy           # build (≈10 min the first time)
 python scripts/eko_deploy.py status
 ```
 
+## The Indic worker on the host (plan 10.17)
+
+Speech-to-text runs first on **Indic-Transcribe core** (float32, the pinned revision),
+on the R730 host under the project user (no sudo), as the user service
+`smriti-indic-worker` (like Ollama). It asks the app for work over HTTPS with its
+service token, so the containers need no route to the host. While it is down (not
+seen for `INDIC_WORKER_ALIVE_SECONDS`), meetings go to Whisper in the app
+(`fallback_reason` `worker_down`, admins notified).
+
+```
+python scripts/indic_worker_host.py token       # INDIC_WORKER_TOKEN in .env (once; never printed)
+python scripts/eko_deploy.py secrets            # ... and into eko-deploy (the app keeps its hash)
+python scripts/indic_worker_host.py upload      # committed main
+python scripts/indic_worker_host.py setup       # its own env, same versions as the 4.13 runs
+python scripts/indic_worker_host.py configure   # the host's .env (through stdin)
+python scripts/indic_worker_host.py install     # enable + start the service
+python scripts/indic_worker_host.py status | logs | restart | stop
+```
+
+It reuses the models already on the host (the 4.13 cache and the diarization ONNX
+files) and uses at most 16 threads. Revoke its token from the admin API
+(`POST /api/admin/service-tokens/{id}/revoke`): the worker gets 401 at once; a new
+token needs `token` (after removing the old line from `.env`), `secrets`, `deploy`,
+`configure`, `restart`.
+
+## One-time start-up actions
+
+`OPS_RETRANSCRIBE` (a secret, from `.env`) asks the next start to re-transcribe one
+meeting, e.g. `{"title": "...", "owner": "...", "providers": ["indic_worker"]}`:
+`OPS_DELAY_SECONDS` (300) after start, when the previous release is gone, the one
+meeting with exactly that title and owner has its running stages cancelled and a new
+transcription queued. Nothing happens unless exactly one meeting matches; it runs
+once (audited) and may stay set. The log shows only `ops retranscribe: <n> matching
+meeting(s)` and the meeting's id.
+
 ## Update to a new version
 
 Merge to `main` as usual, then:

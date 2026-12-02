@@ -14,7 +14,8 @@ export type PipelineStatus =
   | "finding_speakers"
   | "summarizing"
   | "summarized"
-  | "failed";
+  | "failed"
+  | "cancelled";
 
 /** Where a conversation is in the pipeline, from what the API reports. */
 export function pipelineStatus(
@@ -28,7 +29,8 @@ export function pipelineStatus(
 
 /** The pill to show: a failed pipeline wins over how far it got. */
 export function displayStatus(status: PipelineStatus, state: PipelineState | undefined): PipelineStatus {
-  return state === "failed" ? "failed" : status;
+  if (state === "failed" || state === "cancelled") return state;
+  return status;
 }
 
 /** Poll only while the worker has a stage waiting or running. A failed, finished
@@ -41,10 +43,19 @@ export function stageOf(jobs: ConversationStatus | undefined, stage: StageName):
   return jobs?.stages.find((s) => s.stage === stage);
 }
 
-/** Stages whose newest job failed, or that are waiting to retry after an error. */
+/** Stages whose newest job failed or was cancelled, or that are waiting to retry after an error. */
 export function troubledStages(jobs: ConversationStatus | undefined): StageStatus[] {
-  return (jobs?.stages ?? []).filter((s) => s.state === "failed" || (s.state === "pending" && s.error));
+  return (jobs?.stages ?? []).filter(
+    (s) => s.state === "failed" || s.state === "cancelled" || (s.state === "pending" && s.error),
+  );
 }
+
+/** Speech recognizers by name, as people read them. */
+export const PROVIDER_LABEL: Record<string, string> = {
+  indic_worker: "Indic worker (on premises)",
+  faster_whisper: "Whisper (on premises)",
+  sarvam: "Sarvam (cloud, dev only)",
+};
 
 export const STAGE_LABEL: Record<StageName, string> = {
   transcribe: "Transcription",
@@ -74,6 +85,7 @@ export const STATUS_LABEL: Record<PipelineStatus, string> = {
   summarizing: "Summarizing",
   summarized: "Summarized",
   failed: "Failed",
+  cancelled: "Stopped",
 };
 
 export const STATUS_TONE: Record<PipelineStatus, string> = {
@@ -83,6 +95,7 @@ export const STATUS_TONE: Record<PipelineStatus, string> = {
   summarizing: "pill-coral",
   summarized: "pill-mint",
   failed: "pill-danger",
+  cancelled: "pill-sun",
 };
 
 export const MEETING_LABEL: Record<MeetingType, string> = {

@@ -122,14 +122,48 @@ class Settings(BaseSettings):
     # Which speech recognizer the transcribe stage uses. faster_whisper: local (above).
     # sarvam: Sarvam's Saaras through its batch API, a CLOUD service, development only
     # and only for CLOUD_ALLOWED_RECORDINGS (CLAUDE.md rule 1).
-    asr_provider: Literal["faster_whisper", "sarvam"] = "faster_whisper"
+    # indic_worker: Indic-Transcribe core on the R730 host (on premises), reached as a
+    # remote worker (`remote_asr`); faster_whisper takes over while it is down.
+    asr_provider: Literal["faster_whisper", "sarvam", "indic_worker"] = "faster_whisper"
     # An ordered chain (plan 4.11), e.g. "sarvam,faster_whisper": the first provider
     # that can transcribe the meeting does. A later one takes over when an earlier
     # one is unavailable (credits exhausted, rate limits that persist after retries,
     # an outage longer than SARVAM_FALLBACK_AFTER_SECONDS) or not allowed for the
     # meeting (rule 1). A rejected key never falls back: the job fails and admins
     # are told. Empty: just ASR_PROVIDER.
-    asr_providers: Annotated[tuple[Literal["faster_whisper", "sarvam"], ...], NoDecode] = ()
+    asr_providers: Annotated[
+        tuple[Literal["faster_whisper", "sarvam", "indic_worker"], ...], NoDecode
+    ] = ()
+    # Providers people may also choose (restart a stage, re-transcribe) that are not
+    # in the default chain, e.g. "sarvam".
+    asr_extra_providers: Annotated[
+        tuple[Literal["faster_whisper", "sarvam", "indic_worker"], ...], NoDecode
+    ] = ()
+
+    # The Indic worker (remote_asr). The token is a SECRET (eko-deploy / .env only):
+    # the app stores only its SHA-256 as the operator organization's service token.
+    indic_worker_token: SecretStr | None = None
+    # The worker counts as alive while it called in within this many seconds.
+    indic_worker_alive_seconds: float = Field(default=120.0, gt=0)
+    # A remote job nobody claimed for this long while no worker is alive goes to the
+    # fallback providers (worker_down).
+    indic_worker_fallback_after_seconds: float = Field(default=600.0, gt=0)
+    indic_worker_max_attempts: int = Field(default=2, ge=1)
+    # On the worker host: the app's address and how often to ask for work; cuts per
+    # speaker turn (same speaker merged across gaps up to MERGE_GAP, padded, at most
+    # MAX_CUT seconds including the padding).
+    indic_worker_app_url: str = "http://127.0.0.1:8000"
+    indic_worker_poll_seconds: float = Field(default=10.0, gt=0)
+    indic_worker_pad_ms: int = Field(default=200, ge=0, le=2000)
+    indic_worker_merge_gap_ms: int = Field(default=1000, ge=0)
+    indic_worker_max_cut_seconds: float = Field(default=29.5, ge=5, le=45)
+    # One-time operations at start-up (development, operator only): a JSON request,
+    # e.g. {"title": "...", "owner": "...", "providers": ["indic_worker"]}: the one
+    # meeting with exactly that title and owner has its pipeline cancelled and is
+    # re-transcribed. Done once per request (audited); nothing if not exactly one match.
+    ops_retranscribe: str | None = None
+    # Seconds after start-up before it runs (the previous release is gone by then).
+    ops_delay_seconds: float = Field(default=300.0, ge=0)
     # sarvam: the API key (git-ignored .env, like every secret), base URL, model and
     # mode (codemix: English words in Roman, Hindi in Devanagari), language code
     # ("unknown" = detect), seconds between status polls, the most seconds one track
@@ -356,8 +390,14 @@ class Settings(BaseSettings):
     # is not renewed for job_lease_seconds (worker died), the job is claimed again.
     job_lease_seconds: float = Field(default=120.0, gt=0)
     job_heartbeat_seconds: float = Field(default=30.0, gt=0)
-    # A job running longer than this is treated as hung: stopped and retried.
+    # Hard time limit of a stage: a job running longer is stopped and fails (no
+    # retry; it can be queued again by hand). JOB_STAGE_MAX_SECONDS overrides it per
+    # stage, e.g. "transcribe=21600,diarize=7200,transcribe_indic=21600".
     job_max_runtime_seconds: float = Field(default=6 * 3600.0, gt=0)
+    job_stage_max_seconds: Annotated[dict[str, float], NoDecode] = Field(default_factory=dict)
+    # How often a running job is checked for cancellation (the process is stopped
+    # within about this long after someone cancels it).
+    job_cancel_check_seconds: float = Field(default=2.0, gt=0)
     # Run each job in its own process, so a hung or crashing stage can be stopped.
     worker_isolate_jobs: bool = True
     # Telemetry is buffered in memory and written by a background thread.
@@ -371,7 +411,28 @@ class Settings(BaseSettings):
         """The ASR providers in order (ASR_PROVIDERS, else just ASR_PROVIDER)."""
         return self.asr_providers or (self.asr_provider,)
 
-    @field_validator("asr_providers", mode="before")
+    @property
+    def asr_selectable(self) -> tuple[str, ...]:
+        """Providers a person may pick: the chain plus ASR_EXTRA_PROVIDERS."""
+        return tuple(dict.fromkeys((*self.asr_chain, *self.asr_extra_providers)))
+
+    @field_validator("job_stage_max_seconds", mode="before")
+    @classmethod
+    def _stage_limits(cls, value: object) -> object:
+        if isinstance(value, str):
+            limits: dict[str, float] = {}
+            for part in value.split(","):
+                if part.strip():
+                    stage, _, seconds = part.partition("=")
+                    limits[stage.strip()] = float(seconds)
+            return limits
+        return value
+
+    def stage_max_seconds(self, stage: str) -> float:
+        """The hard time limit of one stage (JOB_STAGE_MAX_SECONDS, else the default)."""
+        return self.job_stage_max_seconds.get(stage, self.job_max_runtime_seconds)
+
+    @field_validator("asr_providers", "asr_extra_providers", mode="before")
     @classmethod
     def _comma_separated_providers(cls, value: object) -> object:
         if isinstance(value, str):

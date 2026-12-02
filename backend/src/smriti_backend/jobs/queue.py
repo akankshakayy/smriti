@@ -71,9 +71,24 @@ class JobQueue(Protocol):
         """
         ...
 
-    def claim_next(self, skip_stages: Collection[str] = ()) -> ClaimedJob | None:
+    def claim_next(
+        self,
+        skip_stages: Collection[str] = (),
+        *,
+        only_stages: Collection[str] | None = None,
+        organization_id: uuid.UUID | None = None,
+    ) -> ClaimedJob | None:
         """Take back jobs whose lease expired, then atomically move the oldest due
-        pending job (not of `skip_stages`) to running under a new lease and return it."""
+        pending job (not of `skip_stages`; only of `only_stages` and of
+        `organization_id` when given) to running under a new lease and return it."""
+        ...
+
+    def is_cancelled(self, job: ClaimedJob) -> bool:
+        """True once the job was cancelled (the runner then stops it)."""
+        ...
+
+    def mark_timed_out(self, job: ClaimedJob, limit_seconds: float) -> JobStatus | None:
+        """Record that the stage hit its hard time limit (failed, no retry)."""
         ...
 
     def heartbeat(self, job: ClaimedJob) -> bool:
@@ -128,7 +143,15 @@ class PostgresJobQueue:
                 own_session.add(job)
         return job.id
 
-    def claim_next(self, skip_stages: Collection[str] = ()) -> ClaimedJob | None:
+    def claim_next(
+        self,
+        skip_stages: Collection[str] = (),
+        *,
+        only_stages: Collection[str] | None = None,
+        organization_id: uuid.UUID | None = None,
+    ) -> ClaimedJob | None:
+        """The next due job, not of `skip_stages`; with `only_stages`, only of those
+        (and, with `organization_id`, only that organization's: a remote worker)."""
         with self._sessions.begin() as session:
             self._take_back_expired(session)
         stmt = (
@@ -137,6 +160,8 @@ class PostgresJobQueue:
                 Job.status == JobStatus.PENDING,
                 Job.run_after <= func.now(),
                 Job.stage.not_in(skip_stages) if skip_stages else true(),
+                Job.stage.in_(only_stages) if only_stages is not None else true(),
+                Job.organization_id == organization_id if organization_id else true(),
             )
             .order_by(Job.run_after, Job.created_at)
             .limit(1)
@@ -196,6 +221,12 @@ class PostgresJobQueue:
             )
             return result.rowcount == 1
 
+    def is_cancelled(self, job: ClaimedJob) -> bool:
+        """True once someone cancelled the job (checked every few seconds while it runs)."""
+        with self._sessions() as session:
+            status = session.scalar(select(Job.status).where(Job.id == job.id))
+            return status == JobStatus.CANCELLED
+
     def mark_succeeded(self, job: ClaimedJob) -> bool:
         with self._sessions.begin() as session:
             row = self._held(session, job)
@@ -224,6 +255,15 @@ class PostgresJobQueue:
                 row.transition(JobStatus.FAILED)
                 row.finished_at = datetime.now(UTC)
             return row.status
+
+    def mark_timed_out(self, job: ClaimedJob, limit_seconds: float) -> JobStatus | None:
+        """The stage ran past its hard time limit: failed, not retried (it can be
+        queued again by hand, e.g. with another provider)."""
+        return self.mark_failed(
+            job,
+            f"StageTimeLimitError: stopped after its time limit of {limit_seconds:.0f} s",
+            retryable=False,
+        )
 
     @staticmethod
     def _held(session: Session, job: ClaimedJob) -> Job | None:

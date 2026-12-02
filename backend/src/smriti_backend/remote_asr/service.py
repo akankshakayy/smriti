@@ -1,0 +1,237 @@
+"""Remote transcription by the Indic worker (provider `indic_worker`).
+
+Flow: the app's `transcribe` stage, when `indic_worker` comes first in its chain and
+the worker of the meeting's organization is alive, queues a `transcribe_indic` job
+(REMOTE_STAGE) instead of transcribing; the app's own worker never claims those.
+The Indic worker claims it over HTTPS (`remote_asr.api`), downloads the tracks,
+diarizes, transcribes each speaker turn and sends back segments, turns and one
+embedding per speaker. The app compares the embeddings with the meeting's enrolled
+attendees at once (`speaker_id.matching`) and keeps only the scores; the result
+(without embeddings) goes to Storage and an `ingest_transcription` job writes the
+raw version, after which the usual stages run (diarize reuses the worker's turns).
+
+If the worker is down (not seen for INDIC_WORKER_ALIVE_SECONDS), `transcribe` uses
+the next provider at once (fallback_reason `worker_down`); a remote job left waiting
+for longer than INDIC_WORKER_FALLBACK_AFTER_SECONDS, or one the worker gave up on, is
+handed to the fallback providers the same way (`hand_over_stale`).
+
+The Indic-Transcribe licence allows self-hosting for Eko's own use only, so a token
+is bound to one organization, and only that organization's jobs reach it.
+"""
+
+import hashlib
+import logging
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from smriti_backend.audit.logger import record
+from smriti_backend.audit.models import AuditAction
+from smriti_backend.jobs import Job, JobQueue, JobStatus
+from smriti_backend.notifications.admins import notify_admins
+from smriti_backend.orgs.config import operator
+from smriti_backend.remote_asr.models import SCOPE_TRANSCRIPTION, ServiceToken
+from smriti_backend.settings import Settings
+
+logger = logging.getLogger(__name__)
+
+PROVIDER = "indic_worker"
+REMOTE_STAGE = "transcribe_indic"
+INGEST_STAGE = "ingest_transcription"
+TOKEN_NAME = "indic-worker"
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def bootstrap_token(db: Session, token: str | None) -> str:
+    """Make sure the INDIC_WORKER_TOKEN secret is a service token of the operator
+    organization (once, audited). A token someone revoked stays revoked: a new secret
+    is needed. Returns what happened (for the log; never the token)."""
+    if not token:
+        return "not configured"
+    digest = token_hash(token)
+    existing = db.scalar(select(ServiceToken).where(ServiceToken.token_sha256 == digest))
+    if existing is not None:
+        return "revoked" if existing.revoked_at else "present"
+    org = operator(db)
+    row = ServiceToken(
+        name=TOKEN_NAME,
+        scope=SCOPE_TRANSCRIPTION,
+        token_sha256=digest,
+        organization_id=org.id,
+    )
+    db.add(row)
+    db.flush()
+    record(
+        db,
+        actor_id=None,
+        action=AuditAction.CREATE,
+        resource_type="service_token",
+        resource_id=row.id,
+        details={"name": TOKEN_NAME, "scope": SCOPE_TRANSCRIPTION, "source": "secret"},
+    )
+    return "created"
+
+
+def find_token(db: Session, token: str) -> ServiceToken | None:
+    """The active token with this value, or None."""
+    row = db.scalar(select(ServiceToken).where(ServiceToken.token_sha256 == token_hash(token)))
+    if row is None or row.revoked_at is not None:
+        return None
+    return row
+
+
+def worker_alive(db: Session, organization_id: uuid.UUID | None, settings: Settings) -> bool:
+    """A worker of this organization called in within INDIC_WORKER_ALIVE_SECONDS."""
+    if organization_id is None:
+        return False
+    since = datetime.now(UTC) - timedelta(seconds=settings.indic_worker_alive_seconds)
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(ServiceToken)
+            .where(
+                ServiceToken.organization_id == organization_id,
+                ServiceToken.scope == SCOPE_TRANSCRIPTION,
+                ServiceToken.revoked_at.is_(None),
+                ServiceToken.last_seen_at >= since,
+            )
+        )
+        or 0
+    ) > 0
+
+
+def queue_remote(
+    db: Session,
+    queue: JobQueue,
+    conversation_id: uuid.UUID,
+    replaces: uuid.UUID | None,
+    fallbacks: list[str],
+    settings: Settings,
+) -> uuid.UUID:
+    """The remote job for the Indic worker (in the caller's transaction)."""
+    return queue.enqueue(
+        REMOTE_STAGE,
+        {
+            "conversation_id": str(conversation_id),
+            "replaces": str(replaces) if replaces else None,
+            "fallbacks": fallbacks,
+        },
+        max_attempts=settings.indic_worker_max_attempts,
+        session=db,
+    )
+
+
+def hand_over(
+    db: Session, queue: JobQueue, job: Job, reason: str, *, cancel: bool = True
+) -> uuid.UUID | None:
+    """Give a remote job's meeting to its fallback providers (a new `transcribe` job
+    recording why). With `cancel`, the remote job itself becomes cancelled (it is not
+    a failure of the meeting). None when there is no fallback."""
+    fallbacks = [p for p in job.payload.get("fallbacks") or [] if p != PROVIDER]
+    if cancel and job.status in (JobStatus.PENDING, JobStatus.RUNNING):
+        job.transition(JobStatus.CANCELLED)
+        job.finished_at = datetime.now(UTC)
+        job.lease_token = job.lease_expires_at = None
+        job.last_error = f"handed to {', '.join(fallbacks) or 'nobody'}: {reason}"
+    if not fallbacks:
+        return None
+    new_id = queue.enqueue(
+        "transcribe",
+        {
+            "conversation_id": job.payload["conversation_id"],
+            "replaces": job.payload.get("replaces"),
+            "providers": fallbacks,
+            "prior_attempts": [{"provider": PROVIDER, "outcome": "unavailable", "reason": reason}],
+        },
+        session=db,
+    )
+    record(
+        db,
+        actor_id=None,
+        action=AuditAction.CREATE,
+        resource_type="job",
+        resource_id=new_id,
+        details={
+            "conversation_id": job.payload["conversation_id"],
+            "stage": "transcribe",
+            "fallback_for": str(job.id),
+            "reason": reason,
+            "providers": fallbacks,
+        },
+    )
+    notify_admins(
+        db,
+        "asr_fallback",
+        {
+            "conversation_id": job.payload["conversation_id"],
+            "from": PROVIDER,
+            "to": fallbacks[0],
+            "reason": reason,
+        },
+        conversation_id=uuid.UUID(job.payload["conversation_id"]),
+    )
+    return new_id
+
+
+def hand_over_stale(db: Session, queue: JobQueue, settings: Settings) -> int:
+    """Remote jobs still waiting after INDIC_WORKER_FALLBACK_AFTER_SECONDS while no
+    worker of their organization is alive go to the fallback providers. Called by the
+    app's worker loop. Returns how many were handed over."""
+    since = datetime.now(UTC) - timedelta(seconds=settings.indic_worker_fallback_after_seconds)
+    waiting = db.scalars(
+        select(Job)
+        .where(
+            Job.stage == REMOTE_STAGE,
+            Job.status == JobStatus.PENDING,
+            Job.created_at < since,
+        )
+        .with_for_update(skip_locked=True)
+    ).all()
+    handed = 0
+    for job in waiting:
+        if worker_alive(db, job.organization_id, settings):
+            continue
+        hand_over(db, queue, job, "worker_down")
+        handed += 1
+    # The hard time limit applies to remote jobs too: the worker hears it at its next
+    # heartbeat and stops.
+    limit = settings.stage_max_seconds(REMOTE_STAGE)
+    for job in db.scalars(
+        select(Job)
+        .where(
+            Job.stage == REMOTE_STAGE,
+            Job.status == JobStatus.RUNNING,
+            Job.started_at < datetime.now(UTC) - timedelta(seconds=limit),
+        )
+        .with_for_update(skip_locked=True)
+    ):
+        job.transition(JobStatus.FAILED)
+        job.finished_at = datetime.now(UTC)
+        job.lease_token = job.lease_expires_at = None
+        job.last_error = f"StageTimeLimitError: stopped after its time limit of {limit:.0f} s"
+        logger.error("remote job %s: past its time limit; failed", job.id)
+    if handed:
+        logger.warning("handed %d remote transcription job(s) to fallbacks: worker down", handed)
+    return handed
+
+
+def result_key(conversation_id: uuid.UUID | str, job_id: uuid.UUID) -> str:
+    return f"conversations/{conversation_id}/remote/{job_id}.json"
+
+
+def strip_embeddings(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The tracks as stored: everything but the speaker embeddings (never stored)."""
+    out = []
+    for t in tracks:
+        t = dict(t)
+        t["speakers"] = [
+            {k: v for k, v in sp.items() if k != "embedding"} for sp in t.get("speakers") or []
+        ]
+        out.append(t)
+    return out

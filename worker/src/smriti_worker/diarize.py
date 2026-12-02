@@ -22,9 +22,9 @@ diarized as before.
 import json
 import logging
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from sqlalchemy import Select, String, exists, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session, aliased, sessionmaker
 
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
+from smriti_backend.context.models import GlossaryTerm, Person
 from smriti_backend.conversations.models import (
     Conversation,
     MeetingType,
@@ -43,6 +44,7 @@ from smriti_backend.conversations.models import (
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.storage import Storage
+from smriti_backend.transcript_normalize import GlossaryEntry, Normalizer, default_normalizer
 from smriti_worker.diarization import Diarizer, SpeakerTurn
 from smriti_worker.echo import (
     FRAME_MS,
@@ -199,6 +201,76 @@ class _Input:
     meeting_type: MeetingType
     segments: list[RawSegment]
     tracks: list[_Track]
+    organization_id: uuid.UUID | None = None
+    # A remote provider's own speaker turns per track and speaker scores (10.17).
+    provider_output: dict | None = None
+
+
+# Bump when the normalizer's rules change (recorded with every diarized version).
+NORMALIZER_VERSION = "transcript_normalize@1"
+
+
+def org_normalizer(session: Session, organization_id: uuid.UUID | None) -> Normalizer:
+    """Glossary terms and people of the meeting's organization, plus the
+    English-in-Devanagari dictionary (`transcript_normalize`)."""
+    entries = [
+        GlossaryEntry(term, tuple(aliases or ()))
+        for term, aliases in session.execute(
+            select(GlossaryTerm.term, GlossaryTerm.aliases).where(
+                GlossaryTerm.organization_id == organization_id
+            )
+        )
+    ] + [
+        GlossaryEntry(name, tuple(aliases or ()))
+        for name, aliases in session.execute(
+            select(Person.name, Person.aliases).where(Person.organization_id == organization_id)
+        )
+    ]
+    return default_normalizer(entries)
+
+
+def normalize_pieces(pieces: list[Piece], normalizer: Normalizer) -> tuple[list[Piece], dict]:
+    """Every piece's text normalized (junk, glossary spellings, English words in Roman
+    script); the raw version is untouched (rule 2). Returns counts only."""
+    out: list[Piece] = []
+    rules: Counter[str] = Counter()
+    changed = 0
+    for p in pieces:
+        text, changes = normalizer.normalize(p.text)
+        if changes:
+            changed += 1
+            rules.update(c.rule for c in changes)
+        out.append(replace(p, text=text) if text != p.text else p)
+    return out, {"version": NORMALIZER_VERSION, "changed_segments": changed, "changes": dict(rules)}
+
+
+def provider_turns(data: _Input) -> dict[TrackSource, list[SpeakerTurn]]:
+    """The remote provider's turns per track (it diarized before transcribing)."""
+    turns = (data.provider_output or {}).get("turns") or {}
+    return {
+        TrackSource(source): [
+            SpeakerTurn(int(t["start_ms"]), int(t["end_ms"]), int(t["speaker"])) for t in items
+        ]
+        for source, items in turns.items()
+    }
+
+
+def speaker_matches(data: _Input, labels: dict[tuple[TrackSource, int], str]) -> dict | None:
+    """The provider's speaker scores keyed by this version's labels (user ids and
+    numbers only), for identify_speakers."""
+    scores = (data.provider_output or {}).get("speaker_scores")
+    if not scores:
+        return None
+    by_label = {}
+    for sp in scores.get("speakers") or []:
+        label = labels.get((TrackSource(sp["source"]), int(sp["speaker"])))
+        if label and label != MIC_LABEL:
+            by_label[label] = {"seconds": sp.get("seconds"), "scores": sp.get("scores") or []}
+    return {
+        "model": scores.get("model"),
+        "attendees": scores.get("attendees") or [],
+        "labels": by_label,
+    }
 
 
 def mic_turns(duration_ms: int, echo: Sequence[EchoRegion]) -> list[SpeakerTurn]:
@@ -310,6 +382,8 @@ def _load_input(
             meeting_type=conversation.meeting_type,
             segments=_attach_words(db_segments, raw_output),
             tracks=[_Track(t.source, t.storage_key) for t in tracks],
+            organization_id=conversation.organization_id,
+            provider_output=raw_output.get("provider_output"),
         )
 
 
@@ -351,11 +425,20 @@ def diarize_conversation(
     online = data.meeting_type == MeetingType.ONLINE
     sources_with_speech = {s.source for s in data.segments}
     turns: dict[TrackSource, list[SpeakerTurn]] = {}
+    # A provider that diarized before transcribing (the Indic worker) gave its turns:
+    # they are used as they are (its segments were cut along them).
+    given = provider_turns(data)
+    model_name = diarizer.model_name
+    if given:
+        model_name = str((data.provider_output or {}).get("diarization_model") or "provider")
     for track in data.tracks:
         if track.source not in sources_with_speech:
             continue
         if online and track.source == TrackSource.MIC:
             continue  # the person recording: "Me", see below
+        if given:
+            turns[track.source] = given.get(track.source, [])
+            continue
         logger.info("diarizing %s track of %s", track.source.value, conversation_id)
         with storage.open(track.storage_key) as audio:
             turns[track.source] = diarizer.diarize(audio)
@@ -379,6 +462,11 @@ def diarize_conversation(
     else:
         labels = speaker_labels(pieces)
     removed_ms = sum(p.end_ms - p.start_ms for p in removed)
+    with sessions() as session:
+        pieces, normalization = normalize_pieces(
+            pieces, org_normalizer(session, data.organization_id)
+        )
+    matches = speaker_matches(data, labels)
     if online:
         logger.info(
             "conversation %s: removed %.1f s of mic echo (%d piece(s); echo delay %s ms)",
@@ -394,7 +482,11 @@ def diarize_conversation(
         "transcript_id": str(transcript_id),
         "conversation_id": str(conversation_id),
         "derived_from": str(data.raw_transcript_id),
-        "model": diarizer.model_name,
+        "model": model_name,
+        # Glossary / script normalization of the text (counts only; raw untouched).
+        "normalization": normalization,
+        # A remote provider's speaker scores by label (user ids and numbers only).
+        "speaker_matches": matches,
         "tracks": [
             {
                 "source": source.value,
@@ -451,7 +543,7 @@ def diarize_conversation(
                     # The text is the raw version's: same recognizer (and fallback).
                     provider=raw_provider,
                     fallback_reason=raw_fallback,
-                    model=diarizer.model_name,
+                    model=model_name,
                     raw_output_key=output_key,
                 )
             )
@@ -482,8 +574,9 @@ def diarize_conversation(
                     "conversation_id": str(conversation_id),
                     "kind": TranscriptKind.DIARIZED.value,
                     "derived_from": str(data.raw_transcript_id),
-                    "model": diarizer.model_name,
+                    "model": model_name,
                     "segment_count": len(pieces),
+                    "normalized_segments": normalization["changed_segments"],
                     "speaker_count": len(labels),
                     "echo_removed_ms": removed_ms if online else None,
                 },
