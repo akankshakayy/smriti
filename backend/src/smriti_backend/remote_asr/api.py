@@ -18,7 +18,7 @@ import json
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
@@ -34,9 +34,11 @@ from smriti_backend.jobs import ClaimedJob, Job, JobStatus
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.remote_asr.models import SCOPE_TRANSCRIPTION, ServiceToken
 from smriti_backend.remote_asr.service import (
+    EVAL_STAGE,
     INGEST_STAGE,
     PROVIDER,
     REMOTE_STAGE,
+    REMOTE_STAGES,
     find_token,
     hand_over,
     result_key,
@@ -98,7 +100,11 @@ def _audit(
 def _held_job(db: DbSession, token: ServiceToken, job_id: uuid.UUID, lease: str) -> Job:
     """The job, locked, if it is this organization's remote job and the lease holds."""
     job = db.get(Job, job_id, with_for_update=True)
-    if job is None or job.stage != REMOTE_STAGE or job.organization_id != token.organization_id:
+    if (
+        job is None
+        or job.stage not in REMOTE_STAGES
+        or job.organization_id != token.organization_id
+    ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="job not found")
     if job.status != JobStatus.RUNNING or str(job.lease_token) != lease:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="this lease no longer holds the job")
@@ -138,9 +144,13 @@ class ClaimOut(BaseModel):
 
 @router.post("/claim", response_model=ClaimOut, responses={204: {"description": "no work"}})
 def claim(
-    token: Token, db: DbSession, queue: AppJobQueue, settings: AppSettings
+    token: Token,
+    db: DbSession,
+    queue: AppJobQueue,
+    settings: AppSettings,
+    stage: Literal["transcribe_indic", "transcribe_indic_eval"] = REMOTE_STAGE,
 ) -> ClaimOut | Response:
-    claimed = queue.claim_next(only_stages=[REMOTE_STAGE], organization_id=token.organization_id)
+    claimed = queue.claim_next(only_stages=[stage], organization_id=token.organization_id)
     if claimed is None:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     cid = uuid.UUID(claimed.payload["conversation_id"])
@@ -215,7 +225,11 @@ def heartbeat(
     job_id: uuid.UUID, body: LeaseIn, token: Token, db: DbSession, queue: AppJobQueue
 ) -> HeartbeatOut:
     job = db.get(Job, job_id)
-    if job is None or job.stage != REMOTE_STAGE or job.organization_id != token.organization_id:
+    if (
+        job is None
+        or job.stage not in REMOTE_STAGES
+        or job.organization_id != token.organization_id
+    ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="job not found")
     if job.status != JobStatus.RUNNING or str(job.lease_token) != body.lease_token:
         return HeartbeatOut(continue_=False)
@@ -341,6 +355,44 @@ def result(
         segments=sum(len(t.segments) for t in body.tracks),
         speakers=sum(len(t.speakers) for t in body.tracks),
     )
+    db.commit()
+    return {"status": "accepted"}
+
+
+class EvaluationIn(BaseModel):
+    lease_token: str
+    model: str = Field(max_length=200)
+    # Numbers only (words, repetition share, agreement, seconds) per track.
+    tracks: list[dict[str, Any]] = Field(max_length=4)
+
+
+def _numbers_only(value: object) -> bool:
+    if isinstance(value, dict):
+        return all(isinstance(k, str) and _numbers_only(v) for k, v in value.items())
+    if isinstance(value, list):
+        return all(_numbers_only(v) for v in value)
+    return value is None or isinstance(value, (int, float, bool)) or value in ("mic", "system")
+
+
+@router.post("/jobs/{job_id}/evaluation", status_code=status.HTTP_202_ACCEPTED)
+def evaluation(
+    job_id: uuid.UUID, body: EvaluationIn, token: Token, db: DbSession
+) -> dict[str, str]:
+    """The enhancement trial's numbers (10.21): stored (Storage + audit), nothing else."""
+    job = _held_job(db, token, job_id, body.lease_token)
+    if job.stage != EVAL_STAGE:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="not an evaluation job")
+    if not _numbers_only(body.tracks):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="numbers only")
+    cid = job.payload["conversation_id"]
+    key = f"conversations/{cid}/eval/{job.id}.json"
+    get_storage().save(
+        key, json.dumps({"model": body.model, "tracks": body.tracks}).encode(), overwrite=True
+    )
+    job.transition(JobStatus.SUCCEEDED)
+    job.finished_at = datetime.now(UTC)
+    job.lease_token = job.lease_expires_at = None
+    _audit(db, token, AuditAction.CREATE, "enhancement_trial", job.id, tracks=body.tracks)
     db.commit()
     return {"status": "accepted"}
 

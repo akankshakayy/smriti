@@ -279,6 +279,16 @@ def ingest_transcription(payload: dict[str, Any]) -> None:
         raise PermanentError(str(exc)) from exc
 
 
+def measure_levels(payload: dict[str, Any]) -> None:
+    """How loud each line of the current transcript was (10.21)."""
+    from smriti_worker.levels import measure_levels as run_levels
+
+    try:
+        run_levels(_conversation_id(payload), get_sessionmaker(), get_storage())
+    except UnreadableAudioError as exc:
+        raise PermanentError(str(exc)) from exc
+
+
 def voice_enrollment_digest(payload: dict[str, Any]) -> None:
     """The daily voice enrollment summary for each organization's admins."""
     from zoneinfo import ZoneInfo
@@ -373,6 +383,7 @@ HANDLERS: dict[str, Handler] = {
     "mark_overdue": mark_overdue,
     "voice_enrollment_digest": voice_enrollment_digest,
     "ingest_transcription": ingest_transcription,
+    "measure_levels": measure_levels,
     "answer_question": answer_question,
     "purge_files": purge_files,
     "identify_speakers": identify_speakers,

@@ -19,6 +19,7 @@ from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.confidence import low_confidence_spans, words_for
 from smriti_backend.conversations.corrections import corrected_texts
+from smriti_backend.conversations.levels import levels_for
 from smriti_backend.conversations.models import (
     Conversation,
     MeetingType,
@@ -105,6 +106,9 @@ class SegmentOut(BaseModel):
     confidence_known: bool = False
     # A person corrected this line (plan 14.3); `text` is the corrected text.
     edited: bool = False
+    # How loud the line was (dBFS) and whether it is quiet enough to check (10.21).
+    level_dbfs: float | None = None
+    low_audio: bool = False
 
 
 class ShareRequest(BaseModel):
@@ -309,8 +313,12 @@ def list_segments(
     for segment_id in corrected:  # the recognizer's confidence no longer applies
         words.pop(segment_id, None)
     threshold = settings.asr_low_confidence_threshold
+    levels = levels_for(db, [s.id for s in segments])
 
     def confidence(out: SegmentOut) -> SegmentOut:
+        if out.id in levels:
+            out.level_dbfs = levels[out.id]
+            out.low_audio = levels[out.id] < settings.low_audio_dbfs
         if out.id in moved:
             out.speaker_label, out.speaker_moved = moved[out.id], True
         if out.id in words:

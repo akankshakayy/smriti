@@ -131,7 +131,12 @@ def ops_run_stages(sessions: sessionmaker[Session], queue: JobQueue, settings: S
     if not settings.ops_run_stages:
         return "not requested"
     data = json.loads(settings.ops_run_stages)
-    stages = [s for s in data.get("stages") or [] if s in STAGES and s != "transcribe"]
+    # Pipeline stages, plus measure_levels and the enhancement trial (10.21).
+    stages = [
+        s
+        for s in data.get("stages") or []
+        if (s in STAGES and s != "transcribe") or s in ("measure_levels", "enhancement_eval")
+    ]
     cid = uuid.UUID(str(data["conversation_id"]))
     digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
     with sessions.begin() as db:
@@ -154,6 +159,12 @@ def ops_run_stages(sessions: sessionmaker[Session], queue: JobQueue, settings: S
             last = newest.get(stage)
             if last is not None and last.status in (JobStatus.FAILED, JobStatus.CANCELLED):
                 queued.append(str(queue.enqueue(last.stage, dict(last.payload), session=db)))
+            elif stage == "enhancement_eval":
+                payload = {"conversation_id": str(cid)}
+                queued.append(str(queue.enqueue("transcribe_indic_eval", payload, session=db)))
+            elif last is None and stage == "measure_levels":
+                payload = {"conversation_id": str(cid)}
+                queued.append(str(queue.enqueue(stage, payload, session=db)))
         record(
             db,
             actor_id=None,

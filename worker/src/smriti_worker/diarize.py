@@ -657,6 +657,10 @@ def diarize_conversation(
             # The current version changed: screen it for PII (plan 6.2), which then
             # queues summarize and the search re-index.
             queue.enqueue("screen", {"conversation_id": str(conversation_id)}, session=session)
+            # How loud each line was, for "low audio, please check" (10.21).
+            queue.enqueue(
+                "measure_levels", {"conversation_id": str(conversation_id)}, session=session
+            )
             # Suggest names for the new speakers from enrolled attendees (10.13).
             queue.enqueue(
                 "identify_speakers", {"conversation_id": str(conversation_id)}, session=session

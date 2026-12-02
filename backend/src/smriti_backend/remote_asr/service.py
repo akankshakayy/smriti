@@ -40,6 +40,9 @@ logger = logging.getLogger(__name__)
 
 PROVIDER = "indic_worker"
 REMOTE_STAGE = "transcribe_indic"
+# The speech-enhancement trial on one meeting (10.21): numbers only, never ingested.
+EVAL_STAGE = "transcribe_indic_eval"
+REMOTE_STAGES = (REMOTE_STAGE, EVAL_STAGE)
 INGEST_STAGE = "ingest_transcription"
 TOKEN_NAME = "indic-worker"
 

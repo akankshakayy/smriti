@@ -558,6 +558,10 @@ def main() -> int:
     pack = commands.add_parser(
         "golden-pack", help="draft golden packs for meetings in selected.txt"
     )
+    enhance = commands.add_parser(
+        "enhance-eval", help="speech enhancement trial on the golden calls (10.21, host)"
+    )
+    enhance.add_argument("--limit", type=int, default=None)
     every = commands.add_parser("all", help="every suite (make eval)")
     every.add_argument("--include-drafts", action="store_true")
     every.add_argument("--asr-provider", action="append", choices=all_asr_providers())
@@ -666,6 +670,11 @@ def _dispatch(args: argparse.Namespace) -> int:
             return _answers(args.include_drafts)
         if args.command == "actions":
             return _actions(args.include_drafts)
+        if args.command == "enhance-eval":
+            from smriti_eval.enhance_eval import run as run_enhance
+
+            run_enhance(args.limit)
+            return 0
         if args.command == "golden-pack":
             return _golden_pack()
         if args.command == "golden-import-calls":
