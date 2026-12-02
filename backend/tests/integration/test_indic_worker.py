@@ -634,3 +634,40 @@ def test_the_one_time_action_needs_exactly_one_meeting(
         ).one()
         assert queued.payload["providers"] == ["indic_worker"]
     assert ops_retranscribe(sessions, queue, settings) == "already done"
+
+
+def test_a_stage_waiting_for_the_ai_usage_limit_says_until_when(
+    client: TestClient, world: dict[str, Any], queue: PostgresJobQueue
+) -> None:
+    cid = world["eko_meeting"]
+    job_id = queue.enqueue("summarize", {"conversation_id": str(cid)})
+    claimed = queue.claim_next()
+    assert claimed is not None and claimed.id == job_id
+    until = datetime(2030, 1, 1, 9, 31, tzinfo=UTC)
+    assert queue.mark_waiting(claimed, until)
+    body = client.get(f"/conversations/{cid}/status", headers=world["alice"].headers).json()
+    summarize = next(s for s in body["stages"] if s["stage"] == "summarize")
+    assert (summarize["state"], summarize["waiting_for"]) == ("pending", "ai_usage_limit")
+    assert summarize["waiting_until"].startswith("2030-01-01T09:31")
+    assert summarize["error"] is None and summarize["attempts"] == 0
+
+
+def test_the_one_time_action_queues_a_failed_stage_again_once(
+    world: dict[str, Any], sessions: sessionmaker[Session], queue: PostgresJobQueue
+) -> None:
+    from smriti_backend.ops.one_shot import ops_run_stages
+
+    cid = world["eko_meeting"]
+    failed = queue.enqueue("summarize", {"conversation_id": str(cid)}, max_attempts=1)
+    claimed = queue.claim_next()
+    assert claimed is not None and claimed.id == failed
+    queue.mark_failed(claimed, "ClaudeUsageLimitError", retryable=False)
+    request = json.dumps({"conversation_id": str(cid), "stages": ["summarize", "index"]})
+    settings = get_settings().model_copy(update={"ops_run_stages": request})
+    assert ops_run_stages(sessions, queue, settings) == f"1 of 2 stage(s) queued for {cid}"
+    assert ops_run_stages(sessions, queue, settings) == "already done"
+    with sessions() as db:
+        pending = db.scalars(
+            select(Job).where(Job.stage == "summarize", Job.status == JobStatus.PENDING)
+        ).all()
+        assert len(pending) == 1

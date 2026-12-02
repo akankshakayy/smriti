@@ -37,6 +37,10 @@ class FakeQueue:
     def is_cancelled(self, job: ClaimedJob) -> bool:
         return False
 
+    def mark_waiting(self, job: ClaimedJob, until: object) -> bool:
+        self.waits = getattr(self, "waits", []) + [(job.id, until)]
+        return self.holds_lease
+
     def mark_timed_out(self, job: ClaimedJob, limit_seconds: float) -> JobStatus | None:
         return self.mark_failed(job, "StageTimeLimitError", retryable=False)
 

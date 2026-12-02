@@ -13,6 +13,16 @@ def hang(payload: dict[str, Any]) -> None:
     time.sleep(3600)
 
 
+def usage_limited(payload: dict[str, Any]) -> None:
+    """Fails like an AI provider at its usage limit, resetting at payload["until"]
+    (any exception with `resets_at` counts, as Claude's does)."""
+    from datetime import datetime
+
+    error = RuntimeError("usage limit")
+    error.resets_at = datetime.fromisoformat(payload["until"])  # type: ignore[attr-defined]
+    raise error
+
+
 def crash(payload: dict[str, Any]) -> None:
     os._exit(3)
 

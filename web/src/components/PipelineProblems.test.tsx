@@ -189,3 +189,22 @@ describe("a stopped stage", () => {
     expect(onRetry).toHaveBeenCalledWith("summarize", undefined);
   });
 });
+
+describe("a stage waiting for the AI usage limit", () => {
+  it("says it waits until the reset, with no error and nothing to press", () => {
+    const until = "2026-12-02T09:31:00Z";
+    const time = new Date(until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+    render(
+      <PipelineProblems
+        status={{ conversation_id: "c1", state: "running",
+                  stages: [stage({ stage: "summarize", state: "pending", attempts: 0, waiting_for: "ai_usage_limit", waiting_until: until })] }}  // prettier-ignore
+        canRetry
+        onRetry={vi.fn()}
+      />,
+    );
+    const card = screen.getByRole("status", { name: "Summary waiting" });
+    expect(card).toHaveTextContent(`Summary: waiting for AI usage limit to reset (until ${time})`);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+

@@ -29,9 +29,11 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 
 from smriti_backend.llm.client import ChatResult, LLMConfigError, LLMError, Message
+from smriti_backend.llm.usage_limit import reset_time
 from smriti_backend.settings import Settings
 
 Runner = Callable[..., subprocess.CompletedProcess[str]]
@@ -46,7 +48,13 @@ class ClaudeNotLoggedInError(LLMConfigError):
 
 
 class ClaudeUsageLimitError(LLMError):
-    """The Claude plan's usage or rate limit is reached; it resets later (retryable)."""
+    """The Claude plan's usage or rate limit is reached; it resets later. `resets_at`
+    is when (from Claude's message, plan 10.19), or None if it said no time; the
+    runner then waits until then instead of using up the stage's attempts."""
+
+    def __init__(self, message: str, resets_at: "datetime | None" = None) -> None:
+        super().__init__(message)
+        self.resets_at = resets_at
 
 
 class ClaudeTimeoutError(LLMError):
@@ -170,7 +178,8 @@ class ClaudeCliChat:
                 or _contains(message, "usage limit", "limit reached", "rate limit")
             ):
                 raise ClaudeUsageLimitError(
-                    f"Claude usage limit reached; try again after it resets: {message[:300]}"
+                    f"Claude usage limit reached; try again after it resets: {message[:300]}",
+                    resets_at=reset_time(message),
                 )
             if subtype == "error_max_turns":
                 raise LLMError(

@@ -202,6 +202,9 @@ export interface StageStatus {
   next_attempt_at: string | null;
   started_at: string | null;
   finished_at: string | null;
+  /** "ai_usage_limit": waiting for the AI provider's usage limit to reset, until `waiting_until`. */
+  waiting_for?: string | null;
+  waiting_until?: string | null;
 }
 
 export interface ConversationStatus {

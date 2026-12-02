@@ -169,3 +169,19 @@ def test_a_dead_worker_s_job_is_taken_over_after_its_lease_expires(
     assert (job.status, job.attempts) == (JobStatus.SUCCEEDED, 2)
     assert "lease expired during attempt 1" not in (job.last_error or "")  # cleared on success
     assert len(log.read_text().split()) == 2  # the killed run and the one that finished
+
+
+def test_an_ai_usage_limit_waits_until_the_reset_without_using_an_attempt(
+    sessions: sessionmaker[Session],
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    queue = make_queue(sessions)
+    until = (datetime.now(UTC) + timedelta(hours=2)).replace(microsecond=0)
+    job_id = queue.enqueue("limited", {"until": until.isoformat()}, max_attempts=1)
+    assert run_once(queue, {"limited": testing.usage_limited}, FAST)
+    job = load(sessions, job_id)
+    assert (job.status, job.attempts) == (JobStatus.PENDING, 0)  # the attempt given back
+    assert job.run_after == until
+    assert (job.last_error or "").startswith("AIUsageLimitWait")
+    assert run_once(queue, {"limited": testing.usage_limited}, FAST) is False  # not due yet

@@ -25,6 +25,7 @@ import time
 import traceback
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
+from datetime import datetime
 from multiprocessing.connection import Connection
 from typing import Any
 
@@ -32,6 +33,7 @@ from sqlalchemy.exc import OperationalError
 
 from smriti_backend.jobs import ClaimedJob, JobQueue, JobStatus
 from smriti_backend.jobs.queue import conversation_of
+from smriti_backend.llm.usage_limit import waiting_until
 from smriti_backend.settings import Settings
 from smriti_backend.telemetry import Event, EventType
 from smriti_backend.telemetry.direct import TelemetrySink
@@ -98,8 +100,12 @@ def _child_main(
         conn.send(("ok", ""))
     except PermanentError:
         conn.send(("permanent", traceback.format_exc()))
-    except BaseException:
-        conn.send(("error", traceback.format_exc()))
+    except BaseException as exc:
+        until = waiting_until(exc)
+        if until is not None:
+            conn.send(("wait", until.isoformat()))
+        else:
+            conn.send(("error", traceback.format_exc()))
     finally:
         conn.close()
 
@@ -207,7 +213,10 @@ def _run_inline(
         return Outcome("ok")
     except PermanentError:
         return Outcome("permanent", traceback.format_exc())
-    except Exception:
+    except Exception as exc:
+        until = waiting_until(exc)
+        if until is not None:
+            return Outcome("wait", until.isoformat())
         return Outcome("error", traceback.format_exc())
     finally:
         done.set()
@@ -297,6 +306,15 @@ def run_once(
     elif outcome.kind == "lost":
         logger.warning("%s: %s", log, outcome.detail)
         _record(telemetry, job, "lost", started)
+    elif outcome.kind == "wait":
+        # An AI usage limit: wait until it resets, without using up an attempt (10.19).
+        until = datetime.fromisoformat(outcome.detail)
+        if queue.mark_waiting(job, until):
+            logger.warning("%s: AI usage limit reached; waiting until %s", log, outcome.detail)
+            _record(telemetry, job, "waiting", started, "AIUsageLimitWait")
+        else:
+            logger.warning("%s: lease was taken over; wait not recorded", log)
+            _record(telemetry, job, "lost", started)
     elif outcome.kind == "cancelled":
         logger.info("%s: %s", log, outcome.detail)
         _record(telemetry, job, "cancelled", started)

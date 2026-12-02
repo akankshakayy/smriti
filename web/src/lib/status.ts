@@ -46,7 +46,10 @@ export function stageOf(jobs: ConversationStatus | undefined, stage: StageName):
 /** Stages whose newest job failed or was cancelled, or that are waiting to retry after an error. */
 export function troubledStages(jobs: ConversationStatus | undefined): StageStatus[] {
   return (jobs?.stages ?? []).filter(
-    (s) => s.state === "failed" || s.state === "cancelled" || (s.state === "pending" && s.error),
+    (s) =>
+      s.state === "failed" ||
+      s.state === "cancelled" ||
+      (s.state === "pending" && (s.error || s.waiting_for)),
   );
 }
 

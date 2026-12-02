@@ -30,6 +30,7 @@ from smriti_backend.access.query import restrict_to_accessible
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import Conversation
 from smriti_backend.jobs import Job, JobStatus
+from smriti_backend.jobs.queue import WAITING_PREFIX
 
 # In pipeline order.
 STAGES = (
@@ -90,6 +91,10 @@ class StageStatus:
     next_attempt_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    # Waiting for something outside Smriti before it runs again (plan 10.19):
+    # "ai_usage_limit" until `waiting_until`.
+    waiting_for: str | None = None
+    waiting_until: datetime | None = None
 
 
 def error_summary(error: str | None) -> str | None:
@@ -105,7 +110,8 @@ def error_summary(error: str | None) -> str | None:
 def stage_status(stage: str, job: Job | None) -> StageStatus:
     if job is None:
         return StageStatus(stage, StageState.NOT_STARTED)
-    retrying = job.status == JobStatus.PENDING and job.attempts > 0
+    waiting = job.status == JobStatus.PENDING and (job.last_error or "").startswith(WAITING_PREFIX)
+    retrying = job.status == JobStatus.PENDING and job.attempts > 0 and not waiting
     return StageStatus(
         stage=stage,
         state=StageState(job.status.value),
@@ -117,6 +123,8 @@ def stage_status(stage: str, job: Job | None) -> StageStatus:
         next_attempt_at=job.run_after if retrying else None,
         started_at=job.started_at,
         finished_at=job.finished_at,
+        waiting_for="ai_usage_limit" if waiting else None,
+        waiting_until=job.run_after if waiting else None,
     )
 
 

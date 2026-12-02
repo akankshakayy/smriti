@@ -25,6 +25,8 @@ from smriti_backend.jobs.models import Job
 from smriti_backend.jobs.states import JobStatus
 
 MAX_ERROR_LENGTH = 4000
+# last_error of a job waiting for an AI usage limit to reset (plan 10.19).
+WAITING_PREFIX = "AIUsageLimitWait"
 
 
 def clip_error(error: str, limit: int = MAX_ERROR_LENGTH) -> str:
@@ -89,6 +91,10 @@ class JobQueue(Protocol):
 
     def mark_timed_out(self, job: ClaimedJob, limit_seconds: float) -> JobStatus | None:
         """Record that the stage hit its hard time limit (failed, no retry)."""
+        ...
+
+    def mark_waiting(self, job: ClaimedJob, until: datetime) -> bool:
+        """Wait for an AI usage limit to reset; the attempt is given back."""
         ...
 
     def heartbeat(self, job: ClaimedJob) -> bool:
@@ -255,6 +261,21 @@ class PostgresJobQueue:
                 row.transition(JobStatus.FAILED)
                 row.finished_at = datetime.now(UTC)
             return row.status
+
+    def mark_waiting(self, job: ClaimedJob, until: datetime) -> bool:
+        """An AI usage limit is reached until `until` (plan 10.19): the job waits until
+        then and this attempt is given back (it did not fail). False if the lease was
+        lost."""
+        with self._sessions.begin() as session:
+            row = self._held(session, job)
+            if row is None:
+                return False
+            row.transition(JobStatus.PENDING)
+            row.attempts = max(0, row.attempts - 1)
+            row.run_after = until
+            row.last_error = f"{WAITING_PREFIX}: until {until.isoformat()}"
+            row.lease_token = row.lease_expires_at = None
+            return True
 
     def mark_timed_out(self, job: ClaimedJob, limit_seconds: float) -> JobStatus | None:
         """The stage ran past its hard time limit: failed, not retried (it can be
