@@ -17,6 +17,7 @@ p0 = [
   "10.11", "10.12", "10.13", "10.14", "10.15",      # speaker identification
   "10.16",                                          # voice enrollment visibility
   "10.17",                                          # stop transcription, Indic worker
+  "10.18", "10.19", "10.20", "10.21",               # fixes from the 1/12/26 meeting
   "4.11",                                           # transcription fallback
   "4.12", "4.13", "4.14", "4.15", "4.16", "4.17",   # open-source speech-to-text plan, speaker identification
   "5.8",                                            # development-only cloud providers
@@ -209,7 +210,11 @@ p0 = [
 "10.14" = { outcome = "Speakers named only with people's confirmation and consent", name = "Correct speakers in a meeting; action points follow the corrections", notes = "reports/2026-11-27-speakers-and-stt.md" }
 "10.15" = { outcome = "Speakers named only with people's confirmation and consent", name = "Measure how often speaker suggestions are right", notes = "reports/2026-11-27-speakers-and-stt.md" }
 "10.16" = { outcome = "Speakers named only with people's confirmation and consent", name = "Show people and admins how voice enrollment is going (quality, who enrolled, reminders)", notes = "reports/2026-12-02-voice-enrollment-visibility.md" }
-"10.17" = { outcome = "Meetings transcribed on premises with Indic-Transcribe, and stoppable", name = "Stop a meeting's processing; transcribe with Indic-Transcribe on Eko's server; show how long each step took", notes = "reports/2026-12-02-stop-and-indic-worker.md" }
+"10.17" = { outcome = "Meetings transcribed on premises with Indic-Transcribe, and stoppable", name = "Stop a meeting's processing, transcribe with Indic-Transcribe on Eko's server, and show how long each step took", notes = "reports/2026-12-02-stop-and-indic-worker.md" }
+"10.18" = { outcome = "Meetings transcribed on premises with Indic-Transcribe, and stoppable", name = "Write summaries and action points in English", notes = "reports/2026-12-02-meeting-fixes.md" }
+"10.19" = { outcome = "Meetings transcribed on premises with Indic-Transcribe, and stoppable", name = "Wait for the AI usage limit to reset instead of failing", notes = "reports/2026-12-02-meeting-fixes.md" }
+"10.20" = { outcome = "Meetings transcribed on premises with Indic-Transcribe, and stoppable", name = "Tell Smriti how many speakers there were; re-identify or split speakers", notes = "reports/2026-12-02-meeting-fixes.md" }
+"10.21" = { outcome = "Meetings transcribed on premises with Indic-Transcribe, and stoppable", name = "Hear faint voices better and flag quiet passages", notes = "reports/2026-12-02-meeting-fixes.md" }
 
 # Phase 11
 "11.1" = { name = "Question-answering assistant built on the recorded AI steps", notes = "reports/2026-11-22-qa-agent.md" }
