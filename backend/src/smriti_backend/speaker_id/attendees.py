@@ -86,3 +86,18 @@ def rematch(db: Session, queue: JobQueue, conversation_id: uuid.UUID) -> bool:
         return False
     queue.enqueue(MATCH_STAGE, {"conversation_id": str(conversation_id)}, session=db)
     return True
+
+
+def speaker_hint(db: Session, conversation: Conversation) -> int | None:
+    """How many people spoke (plan 10.20), a target for diarization: the meeting's
+    `expected_speakers`, else its attendee count when there are 2 or more."""
+    from sqlalchemy import func
+
+    if conversation.expected_speakers:
+        return conversation.expected_speakers
+    attendees = db.scalar(
+        select(func.count())
+        .select_from(MeetingAttendee)
+        .where(MeetingAttendee.conversation_id == conversation.id)
+    )
+    return int(attendees) if attendees and attendees >= 2 else None

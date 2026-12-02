@@ -226,8 +226,12 @@ class Engines:
         self.asr.load()
 
 
-def _turns_of(diarizer: SherpaOnnxDiarizer, path: Path) -> list[SpeakerTurn]:
+def _turns_of(
+    diarizer: SherpaOnnxDiarizer, path: Path, target: int | None = None
+) -> list[SpeakerTurn]:
     with path.open("rb") as f:
+        if target:
+            return diarizer.diarize(f, num_speakers=target)
         return diarizer.diarize(f)
 
 
@@ -270,7 +274,9 @@ def process(job: Job, client: Client, engines: Engines, beat: Heartbeat, folder:
         timings["download_seconds"] += time.monotonic() - started
         beat.check()
         started = time.monotonic()
-        turns = _turns_of(engines.diarizer, path)
+        hint = d.get("num_speakers_hint")
+        target = (max(1, hint - 1) if online else hint) if hint else None
+        turns = _turns_of(engines.diarizer, path, target)
         timings["diarization_seconds"] += time.monotonic() - started
         with path.open("rb") as f:
             pcm = decode_pcm(f)

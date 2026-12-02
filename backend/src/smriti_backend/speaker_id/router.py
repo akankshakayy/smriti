@@ -8,12 +8,14 @@ import uuid
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from smriti_backend.access.dependencies import EditableConversation, ViewableConversation
 from smriti_backend.api.deps import AppJobQueue, DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
+from smriti_backend.conversations.models import Conversation
 from smriti_backend.speaker_id import service
 from smriti_backend.speaker_id.attendees import AttendeeError, AttendeeIn, add_attendee, rematch
 from smriti_backend.speaker_id.editor import AttendeeOut, EditorOut, attendees, editor_view
@@ -276,4 +278,139 @@ def move_segment(
         telemetry,
         conversation,
         lambda: service.move_line(db, queue, conversation, segment_id, body.to, user),
+    )
+
+
+class SplitIn(BaseModel):
+    # The lines (of this speaker) that become a new speaker.
+    segment_ids: list[uuid.UUID] = Field(min_length=1, max_length=5000)
+
+
+@router.post(
+    "/conversations/{conversation_id}/speakers/{speaker_label}/split", response_model=EditorOut
+)
+def split_speaker(
+    speaker_label: str,
+    body: SplitIn,
+    conversation: EditableConversation,
+    user: CurrentUser,
+    db: DbSession,
+    queue: AppJobQueue,
+    telemetry: Telemetry,
+) -> EditorOut:
+    """Split speaker (10.20): the chosen lines become one new speaker."""
+    return _apply(
+        db,
+        telemetry,
+        conversation,
+        lambda: service.split(db, queue, conversation, speaker_label, body.segment_ids, user),
+    )
+
+
+class ExpectedIn(BaseModel):
+    # How many people spoke; null: use the number of attendees.
+    expected_speakers: int | None = Field(default=None, ge=1, le=30)
+
+
+@router.put("/conversations/{conversation_id}/expected-speakers", response_model=EditorOut)
+def set_expected_speakers(
+    body: ExpectedIn,
+    conversation: EditableConversation,
+    user: CurrentUser,
+    db: DbSession,
+    request: Request,
+) -> EditorOut:
+    """The meeting's number of speakers (10.20): a target for diarization (new
+    transcriptions and Re-identify), never a cap. Owners and editors; audited."""
+    before = conversation.expected_speakers
+    conversation.expected_speakers = body.expected_speakers
+    record(
+        db,
+        actor_id=user.id,
+        action=AuditAction.EDIT,
+        resource_type="expected_speakers",
+        resource_id=conversation.id,
+        details={"from": before, "to": body.expected_speakers},
+        request=request,
+    )
+    db.commit()
+    return editor_view(db, conversation)
+
+
+class ReidentifyIn(BaseModel):
+    num_speakers: int = Field(ge=1, le=30)
+
+
+class ReidentifyOut(BaseModel):
+    conversation_id: uuid.UUID
+    job_id: uuid.UUID
+    num_speakers: int
+
+
+@router.post("/conversations/{conversation_id}/speakers/reidentify", response_model=ReidentifyOut)
+def reidentify_speakers(
+    body: ReidentifyIn,
+    conversation: EditableConversation,
+    user: CurrentUser,
+    db: DbSession,
+    queue: AppJobQueue,
+    request: Request,
+) -> ReidentifyOut:
+    """Re-identify speakers (10.20): diarize the finished meeting again into exactly
+    `num_speakers` (no re-transcription), as a new version; then voice matching runs
+    again. Names confirmed for the old speakers are cleared (they would point at other
+    voices now). Owners and editors; 409 while speaker labelling or transcription runs."""
+    from datetime import UTC, datetime
+
+    from smriti_backend.conversations.models import Transcript, TranscriptKind
+    from smriti_backend.jobs import Job, JobStatus
+
+    db.execute(select(Conversation.id).where(Conversation.id == conversation.id).with_for_update())
+    busy = db.scalar(
+        select(Job.id).where(
+            Job.conversation_id == conversation.id,
+            Job.stage.in_(["transcribe", "transcribe_indic", "ingest_transcription", "diarize"]),
+            Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
+        )
+    )
+    if busy is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, detail="transcription or speaker labelling is running"
+        )
+    has_raw = db.scalar(
+        select(Transcript.id).where(
+            Transcript.conversation_id == conversation.id,
+            Transcript.kind == TranscriptKind.RAW_ASR,
+        )
+    )
+    if has_raw is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="the meeting has no transcript yet")
+    job_id = queue.enqueue(
+        "diarize",
+        {
+            "conversation_id": str(conversation.id),
+            "reidentify": {
+                "num_speakers": body.num_speakers,
+                "requested_at": datetime.now(UTC).isoformat(),
+                "actor_id": str(user.id),
+            },
+        },
+        session=db,
+    )
+    record(
+        db,
+        actor_id=user.id,
+        action=AuditAction.EDIT,
+        resource_type="speakers",
+        resource_id=conversation.id,
+        details={
+            "event": "reidentify_requested",
+            "num_speakers": body.num_speakers,
+            "job_id": str(job_id),
+        },
+        request=request,
+    )
+    db.commit()
+    return ReidentifyOut(
+        conversation_id=conversation.id, job_id=job_id, num_speakers=body.num_speakers
     )

@@ -42,6 +42,7 @@ from smriti_backend.remote_asr.service import (
     result_key,
     strip_embeddings,
 )
+from smriti_backend.speaker_id.attendees import speaker_hint
 from smriti_backend.speaker_id.matching import score_speakers
 from smriti_backend.storage import get_storage
 
@@ -131,6 +132,8 @@ class ClaimOut(BaseModel):
     max_cut_seconds: float
     max_speaker_seconds: float
     heartbeat_seconds: float
+    # How many people spoke (10.20): a target for diarization, not a cap.
+    num_speakers_hint: int | None = None
 
 
 @router.post("/claim", response_model=ClaimOut, responses={204: {"description": "no work"}})
@@ -169,6 +172,7 @@ def claim(
         max_cut_seconds=settings.indic_worker_max_cut_seconds,
         max_speaker_seconds=settings.speaker_match_max_seconds,
         heartbeat_seconds=settings.job_heartbeat_seconds,
+        num_speakers_hint=speaker_hint(db, conversation) if conversation else None,
     )
 
 

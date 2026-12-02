@@ -58,8 +58,11 @@ export function ConversationPage() {
   const status = c ? pipelineStatus(c) : undefined;
 
   const reloadAll = useCallback(async () => {
-    await Promise.all([conversation.reload(), tracks.reload(), segments.reload(), summary.reload(), jobs.reload()]);
-  }, [conversation, tracks, segments, summary, jobs]);
+    setSpeakerEdits(undefined);
+    await Promise.all([
+      conversation.reload(), tracks.reload(), segments.reload(), summary.reload(), jobs.reload(), speakerEditor.reload(),
+    ]);
+  }, [conversation, tracks, segments, summary, jobs, speakerEditor]);
 
   const retry = useCallback(
     async (stage: StageName, providers?: string[]) => {
@@ -303,7 +306,8 @@ export function ConversationPage() {
                 <Users size={20} /> Speakers
               </h2>
               <ErrorAlert error={speakerEditor.error} />
-              <SpeakerEditor conversationId={c.id} view={speakers} canEdit={canEdit} onChange={onSpeakers} ownerName={ownerName} />
+              <SpeakerEditor conversationId={c.id} view={speakers} canEdit={canEdit} onChange={onSpeakers} ownerName={ownerName}
+                             lines={segments.data ?? []} onReidentify={() => void reloadAll()} />
             </section>
           )}
 

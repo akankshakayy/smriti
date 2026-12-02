@@ -402,6 +402,46 @@ def move_line(
     return _finish(db, queue, meeting, EditResult(edit), actor)
 
 
+def split(
+    db: Session,
+    queue: JobQueue,
+    conversation: Conversation,
+    label: str,
+    segment_ids: list[uuid.UUID],
+    actor: User,
+) -> EditResult:
+    """Split speaker (plan 10.20): the chosen lines of `label` become one new speaker
+    (a number never used in the meeting). At least one line must stay with `label`.
+    Recorded as one move edit listing the lines; its name, if any, stays with `label`."""
+    meeting = load_meeting(db, conversation)
+    _check_label(meeting, label)
+    _check_not_me(meeting, label)
+    own = [s for s in meeting.segments if meeting.labels[s.id] == label]
+    wanted = set(segment_ids)
+    chosen = [s for s in own if s.id in wanted]
+    if not chosen or len(chosen) != len(wanted):
+        raise SpeakerEditError("choose lines of this speaker in the current transcript")
+    if len(chosen) == len(own):
+        raise SpeakerEditError("leave at least one line with the speaker")
+    seen = set(meeting.all_labels()) | {
+        s.speaker_label for s in meeting.segments if s.speaker_label
+    }
+    used = {_label_order(lb)[1] for lb in seen if _label_order(lb)[0] == 1}
+    to = f"Speaker {max(used, default=0) + 1}"
+    edit = _edit(
+        db,
+        meeting,
+        SpeakerEditKind.MOVE,
+        label,
+        actor,
+        split=len(chosen),
+        to=to,
+        segment_ids=[str(s.id) for s in chosen],
+    )
+    _override(db, meeting, edit, chosen, to)
+    return _finish(db, queue, meeting, EditResult(edit), actor)
+
+
 def mark_unknown(
     db: Session, queue: JobQueue, conversation: Conversation, label: str, actor: User
 ) -> EditResult:

@@ -408,6 +408,21 @@ export const mergeSpeaker = (id: string, label: string, into: string) =>
 export const markSpeakerUnknown = (id: string, label: string) =>
   request<SpeakerEditorView>(speakerUrl(id, label, "unknown"), { method: "POST" });
 
+/** Split speaker (10.20): the chosen lines become one new speaker. */
+export const splitSpeaker = (id: string, label: string, segmentIds: string[]) =>
+  request<SpeakerEditorView>(speakerUrl(id, label, "split"), { method: "POST", json: { segment_ids: segmentIds } });
+
+/** The meeting's number of speakers (10.20): a target for diarization, not a cap; null = attendees. */
+export const setExpectedSpeakers = (id: string, expected: number | null) =>
+  request<SpeakerEditorView>(`/conversations/${id}/expected-speakers`, { method: "PUT", json: { expected_speakers: expected } });
+
+/** Re-identify speakers (10.20): diarize again into exactly `n` speakers, no re-transcription. */
+export const reidentifySpeakers = (id: string, n: number) =>
+  request<{ conversation_id: string; job_id: string; num_speakers: number }>(`/conversations/${id}/speakers/reidentify`, {
+    method: "POST",
+    json: { num_speakers: n },
+  });
+
 /** `to` null: the line starts a new speaker. */
 export const moveLine = (id: string, segmentId: string, to: string | null) =>
   request<SpeakerEditorView>(`/conversations/${id}/segments/${segmentId}/speaker`, { method: "POST", json: { to } });

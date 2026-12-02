@@ -786,3 +786,97 @@ def test_the_dashboard_shows_suggestion_quality(
     assert {"accuracy", "false_suggestion_rate", "missed", "days"} <= set(
         body["speaker_suggestions"]
     )
+
+
+# --- speaker count, Re-identify, Split (plan 10.20) -------------------------------------
+
+
+def test_the_number_of_speakers_is_set_by_editors_and_audited(
+    client: TestClient, world: dict[str, Any], sessions: sessionmaker[Session]
+) -> None:
+    cid = world["cid"]
+    url = f"/conversations/{cid}/expected-speakers"
+    assert editor(client, world["owner"], cid)["speakers_hint"] == 3  # the three attendees
+    assert client.put(
+        url, json={"expected_speakers": 4}, headers=world["viewer"].headers
+    ).status_code in (403, 404)
+    assert (
+        client.put(url, json={"expected_speakers": 0}, headers=world["editor"].headers).status_code
+        == 422
+    )
+    view = client.put(url, json={"expected_speakers": 4}, headers=world["editor"].headers).json()
+    assert (view["expected_speakers"], view["speakers_hint"]) == (4, 4)
+    with sessions() as db:
+        entry = db.scalars(
+            select(AuditLog).where(AuditLog.resource_type == "expected_speakers")
+        ).one()
+        assert entry.details == {"from": None, "to": 4}
+
+
+def test_reidentify_queues_an_exact_diarization_once_for_editors(
+    client: TestClient, world: dict[str, Any], sessions: sessionmaker[Session]
+) -> None:
+    cid = world["cid"]
+    url = f"/conversations/{cid}/speakers/reidentify"
+    no_raw = client.post(url, json={"num_speakers": 3}, headers=world["owner"].headers)
+    assert no_raw.status_code == 409  # nothing to label again without a transcript
+    with sessions.begin() as db:
+        db.add(Transcript(conversation_id=cid, kind=TranscriptKind.RAW_ASR, provider="indic_worker"))
+    assert client.post(
+        url, json={"num_speakers": 3}, headers=world["viewer"].headers
+    ).status_code in (403, 404)
+    r = client.post(url, json={"num_speakers": 3}, headers=world["editor"].headers)
+    assert r.status_code == 200, r.text
+    with sessions() as db:
+        job = db.get(Job, uuid.UUID(r.json()["job_id"]))
+        assert job is not None and job.stage == "diarize"
+        assert job.payload["reidentify"]["num_speakers"] == 3
+        assert job.payload["reidentify"]["actor_id"] == str(world["editor"].id)
+    # Already labelling speakers: not twice at once.
+    assert (
+        client.post(url, json={"num_speakers": 2}, headers=world["owner"].headers).status_code
+        == 409
+    )
+
+
+def test_split_makes_the_ticked_lines_a_new_speaker(
+    client: TestClient, world: dict[str, Any], sessions: sessionmaker[Session]
+) -> None:
+    cid = world["cid"]
+    view = editor(client, world["owner"], cid)
+    one = speaker(view, "Speaker 1")
+    assert one["lines"] == 2
+    with sessions() as db:
+        lines = [
+            s.id
+            for s in db.scalars(
+                select(TranscriptSegment)
+                .where(
+                    TranscriptSegment.conversation_id == cid,
+                    TranscriptSegment.speaker_label == "Speaker 1",
+                )
+                .order_by(TranscriptSegment.start_ms)
+            )
+        ]
+    url = f"/conversations/{cid}/speakers/Speaker%201/split"
+    everything = client.post(
+        url, json={"segment_ids": [str(i) for i in lines]}, headers=world["editor"].headers
+    )
+    assert everything.status_code == 409  # at least one line stays
+    other = client.post(
+        url, json={"segment_ids": [str(uuid.uuid4())]}, headers=world["editor"].headers
+    )
+    assert other.status_code == 409
+    done = client.post(url, json={"segment_ids": [str(lines[1])]}, headers=world["editor"].headers)
+    assert done.status_code == 200, done.text
+    after = done.json()
+    assert speaker(after, "Speaker 1")["lines"] == 1
+    new = [s for s in after["speakers"] if s["label"] not in {x["label"] for x in view["speakers"]}]
+    assert len(new) == 1 and new[0]["lines"] == 1
+    with sessions() as db:
+        edit = db.scalars(select(SpeakerEdit).order_by(SpeakerEdit.created_at.desc())).first()
+        assert (
+            edit is not None
+            and edit.details["split"] == 1
+            and edit.details["to"] == new[0]["label"]
+        )

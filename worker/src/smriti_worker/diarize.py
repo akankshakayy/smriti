@@ -43,6 +43,7 @@ from smriti_backend.conversations.models import (
 )
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.speaker_id.attendees import speaker_hint
 from smriti_backend.storage import Storage
 from smriti_backend.transcript_normalize import GlossaryEntry, Normalizer, default_normalizer
 from smriti_worker.diarization import Diarizer, SpeakerTurn
@@ -204,6 +205,36 @@ class _Input:
     organization_id: uuid.UUID | None = None
     # A remote provider's own speaker turns per track and speaker scores (10.17).
     provider_output: dict | None = None
+    # How many people spoke (10.20): the meeting's number, else its attendees.
+    speakers_hint: int | None = None
+
+
+def _reidentified(
+    sessions: sessionmaker[Session], conversation_id: uuid.UUID, request: dict
+) -> bool:
+    """A diarized version was made for this meeting after the request (a retried job)."""
+    from datetime import datetime
+
+    asked = datetime.fromisoformat(str(request["requested_at"]))
+    with sessions() as session:
+        return (
+            session.scalar(
+                select(Transcript.id).where(
+                    Transcript.conversation_id == conversation_id,
+                    Transcript.kind == TranscriptKind.DIARIZED,
+                    Transcript.created_at > asked,
+                )
+            )
+            is not None
+        )
+
+
+def track_target(hint: int | None, online: bool) -> int | None:
+    """The target for one diarized track: online, the system track holds everyone but
+    the person recording ("Me", on the mic)."""
+    if not hint:
+        return None
+    return max(1, hint - 1) if online else hint
 
 
 # Bump when the normalizer's rules change (recorded with every diarized version).
@@ -350,7 +381,10 @@ def _attach_words(db_segments: Sequence[TranscriptSegment], raw_output: dict) ->
 
 
 def _load_input(
-    sessions: sessionmaker[Session], storage: Storage, conversation_id: uuid.UUID
+    sessions: sessionmaker[Session],
+    storage: Storage,
+    conversation_id: uuid.UUID,
+    again: bool = False,
 ) -> _Input | None:
     """What to diarize (the newest raw version), or None if it is already diarized."""
     with sessions() as session:
@@ -365,7 +399,7 @@ def _load_input(
         ).first()
         if raw is None or raw.raw_output_key is None:
             raise DiarizationInputError(f"conversation {conversation_id} has no raw transcript")
-        if _diarized_exists(session, raw.id):
+        if _diarized_exists(session, raw.id) and not again:
             return None
         db_segments = session.scalars(
             select(TranscriptSegment).where(TranscriptSegment.transcript_id == raw.id)
@@ -384,6 +418,7 @@ def _load_input(
             tracks=[_Track(t.source, t.storage_key) for t in tracks],
             organization_id=conversation.organization_id,
             provider_output=raw_output.get("provider_output"),
+            speakers_hint=speaker_hint(session, conversation),
         )
 
 
@@ -411,12 +446,18 @@ def diarize_conversation(
     diarizer: Diarizer,
     queue: JobQueue,
     echo_config: EchoConfig | None = None,
+    reidentify: dict | None = None,
 ) -> uuid.UUID | None:
     """Create the diarized transcript version and enqueue `screen` in the same
     transaction. Returns its id, or None if it already existed (a retried job is a
-    no-op)."""
+    no-op). `reidentify` (plan 10.20, {"num_speakers", "requested_at"}): diarize the
+    current raw version again from the audio into exactly that many speakers, as a
+    new diarized version (no re-transcription; done once per request)."""
     echo_config = echo_config or EchoConfig()
-    data = _load_input(sessions, storage, conversation_id)
+    if reidentify is not None and _reidentified(sessions, conversation_id, reidentify):
+        logger.info("conversation %s: speakers already re-identified", conversation_id)
+        return None
+    data = _load_input(sessions, storage, conversation_id, again=reidentify is not None)
     if data is None:
         logger.info("conversation %s is already diarized", conversation_id)
         return None
@@ -427,7 +468,9 @@ def diarize_conversation(
     turns: dict[TrackSource, list[SpeakerTurn]] = {}
     # A provider that diarized before transcribing (the Indic worker) gave its turns:
     # they are used as they are (its segments were cut along them).
-    given = provider_turns(data)
+    given = {} if reidentify is not None else provider_turns(data)
+    target = int(reidentify["num_speakers"]) if reidentify is not None else data.speakers_hint
+    exact = reidentify is not None
     model_name = diarizer.model_name
     if given:
         model_name = str((data.provider_output or {}).get("diarization_model") or "provider")
@@ -440,8 +483,12 @@ def diarize_conversation(
             turns[track.source] = given.get(track.source, [])
             continue
         logger.info("diarizing %s track of %s", track.source.value, conversation_id)
+        wanted = track_target(target, online)
         with storage.open(track.storage_key) as audio:
-            turns[track.source] = diarizer.diarize(audio)
+            if wanted:
+                turns[track.source] = diarizer.diarize(audio, num_speakers=wanted, exact=exact)
+            else:
+                turns[track.source] = diarizer.diarize(audio)
 
     analysis: EchoAnalysis | None = None
     if online and TrackSource.MIC in sources_with_speech:
@@ -466,7 +513,8 @@ def diarize_conversation(
         pieces, normalization = normalize_pieces(
             pieces, org_normalizer(session, data.organization_id)
         )
-    matches = speaker_matches(data, labels)
+    # The worker's scores are for its own turns: not for speakers found again (10.20).
+    matches = None if reidentify is not None else speaker_matches(data, labels)
     if online:
         logger.info(
             "conversation %s: removed %.1f s of mic echo (%d piece(s); echo delay %s ms)",
@@ -525,7 +573,7 @@ def diarize_conversation(
 
     try:
         with sessions.begin() as session:
-            if _diarized_exists(session, data.raw_transcript_id):
+            if reidentify is None and _diarized_exists(session, data.raw_transcript_id):
                 # Lost a race with another run; keep the first one.
                 storage.delete(output_key)
                 return None
@@ -545,6 +593,7 @@ def diarize_conversation(
                     fallback_reason=raw_fallback,
                     model=model_name,
                     raw_output_key=output_key,
+                    speakers_requested=target if reidentify is not None else None,
                 )
             )
             session.flush()
@@ -581,6 +630,30 @@ def diarize_conversation(
                     "echo_removed_ms": removed_ms if online else None,
                 },
             )
+            if reidentify is not None:
+                # Names were confirmed for the old labels, which now mean other voices:
+                # they are cleared (audited) and voice matching runs again (10.20).
+                from smriti_backend.conversations.models import SpeakerName
+
+                names = session.scalars(
+                    select(SpeakerName).where(SpeakerName.conversation_id == conversation_id)
+                ).all()
+                for name in names:
+                    session.delete(name)
+                record(
+                    session,
+                    actor_id=reidentify.get("actor_id") and uuid.UUID(reidentify["actor_id"]),
+                    action=AuditAction.EDIT,
+                    resource_type="speakers",
+                    resource_id=conversation_id,
+                    details={
+                        "event": "reidentified",
+                        "num_speakers": target,
+                        "speakers_found": len(labels),
+                        "names_cleared": len(names),
+                        "transcript_id": str(transcript_id),
+                    },
+                )
             # The current version changed: screen it for PII (plan 6.2), which then
             # queues summarize and the search re-index.
             queue.enqueue("screen", {"conversation_id": str(conversation_id)}, session=session)
