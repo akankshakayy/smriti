@@ -40,7 +40,7 @@ from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryIte
 
 logger = logging.getLogger(__name__)
 
-EVALUATE_PROMPT = ("summary.evaluate", 1)
+EVALUATE_PROMPT = ("summary.evaluate", 2)
 PROMPT_VERSION = f"{EVALUATE_PROMPT[0]}@{EVALUATE_PROMPT[1]}"
 VERDICTS = ("supported", "partial", "unsupported")
 BATCH = 15

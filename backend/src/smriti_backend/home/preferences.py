@@ -46,10 +46,22 @@ def preferences_of(row: UserPreferences | None) -> dict[str, Any]:
 
 def summary_language_for(db: Session, conversation_id: uuid.UUID, default: str) -> str:
     """The language new summaries of a meeting are written in: its owner's choice,
-    else the organization's SUMMARY_LANGUAGE."""
+    else the meeting's organization's (10.18: English unless its admins chose
+    otherwise), else `default` (SUMMARY_LANGUAGE)."""
     chosen = db.scalar(
         select(UserPreferences.summary_language)
         .join(Conversation, Conversation.owner_id == UserPreferences.user_id)
         .where(Conversation.id == conversation_id)
     )
-    return chosen or default
+    return chosen or organization_language(db, conversation_id) or default
+
+
+def organization_language(db: Session, conversation_id: uuid.UUID) -> str | None:
+    """The meeting's organization's summary language, if it set one."""
+    from smriti_backend.orgs.models import Organization
+
+    return db.scalar(
+        select(Organization.summary_language)
+        .join(Conversation, Conversation.organization_id == Organization.id)
+        .where(Conversation.id == conversation_id)
+    )

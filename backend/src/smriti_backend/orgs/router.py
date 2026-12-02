@@ -18,7 +18,7 @@ Every change is audited with what changed (e-mail addresses as counts only).
 
 import re
 import uuid
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile, status
 from pydantic import BaseModel, Field, field_validator
@@ -101,6 +101,7 @@ class OrganizationOut(BaseModel):
     sign_in_domain: Setting
     admin_emails: Setting
     retention_days: Setting
+    summary_language: Setting
     retention_enforced: bool = False  # nothing deletes by age yet
     cloud_allowed_recordings: Setting
     # Fields only operator admins may change.
@@ -127,6 +128,9 @@ def _out(org: Organization, settings: AppSettings) -> OrganizationOut:
         sign_in_domain=_setting(org.sign_in_domain, config.sign_in_domain(org, settings), op),
         admin_emails=_setting(org.admin_emails, sorted(config.admin_emails(org, settings)), op),
         retention_days=_setting(org.retention_days, org.retention_days, False),
+        summary_language=_setting(
+            org.summary_language, config.summary_language(org, settings), True
+        ),
         cloud_allowed_recordings=_setting(
             org.cloud_allowed_recordings,
             sorted(str(c) for c in config.cloud_allowed(org, settings)),
@@ -159,6 +163,8 @@ class OrganizationUpdate(BaseModel):
     brand_name: str | None = Field(default=None, max_length=100)
     admin_emails: list[str] | None = Field(default=None, max_length=200)
     retention_days: int | None = Field(default=None, ge=1, le=36500)
+    # Summaries and action points (10.18); null = English (SUMMARY_LANGUAGE).
+    summary_language: Literal["English", "Hindi"] | None = None
     sign_in_domain: str | None = Field(default=None, max_length=253)
     cloud_allowed_recordings: list[uuid.UUID] | None = Field(default=None, max_length=10000)
 
@@ -246,7 +252,7 @@ def update_organization(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail=f"{len(wanted - own)} id(s) are not meetings of this organization",
             )
-    for field in ("name", "brand_name", "retention_days", "sign_in_domain"):
+    for field in ("name", "brand_name", "retention_days", "summary_language", "sign_in_domain"):
         if field in fields:
             before, after = getattr(org, field), getattr(body, field)
             if before != after:

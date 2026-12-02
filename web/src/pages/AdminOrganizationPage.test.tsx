@@ -42,7 +42,7 @@ describe("AdminOrganizationPage", () => {
     await userEvent.click(screen.getByRole("button", { name: /Save settings/ }));
     await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
     const body = calls.find((c) => c.method === "PATCH")!.body as Record<string, unknown>;
-    expect(body).toMatchObject({ name: "Acme", brand_name: "Acme Memory", admin_emails: ["boss@acme.test"], retention_days: null });
+    expect(body).toMatchObject({ name: "Acme", brand_name: "Acme Memory", admin_emails: ["boss@acme.test"], retention_days: null, summary_language: null });
     expect(body).not.toHaveProperty("sign_in_domain");
     expect(body).not.toHaveProperty("cloud_allowed_recordings");
     expect(await screen.findByText("Saved.")).toBeInTheDocument();
@@ -54,5 +54,17 @@ describe("AdminOrganizationPage", () => {
     expect(await screen.findByPlaceholderText("eko.co.in")).toBeInTheDocument();
     expect(screen.getByText("install default")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("One meeting id per line")).toBeInTheDocument();
+  });
+
+  it("sets the language of summaries and action points (English by default)", async () => {
+    const calls = serve({ ...ACME, summary_language: { value: "English", source: "install" } });
+    render(<AdminOrganizationPage />);
+    const select = await screen.findByLabelText("Summary language");
+    expect(select).toHaveValue("");
+    expect(screen.getByRole("option", { name: "English (default)" })).toBeInTheDocument();
+    await userEvent.selectOptions(select, "Hindi");
+    await userEvent.click(screen.getByRole("button", { name: /Save settings/ }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+    expect(calls.find((c) => c.method === "PATCH")!.body).toMatchObject({ summary_language: "Hindi" });
   });
 });
