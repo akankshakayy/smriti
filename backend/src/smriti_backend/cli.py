@@ -79,6 +79,78 @@ def bootstrap_admin() -> int:
     return 0
 
 
+def bootstrap_admin_email() -> int:
+    """Give the bootstrap admin ADMIN_BOOTSTRAP_EMAIL so a Google sign-in with that
+    e-mail links to it. Only when the admin has no e-mail yet and no other account
+    (any case) has this one; audited as an admin change with no actor (start-up).
+    Otherwise nothing changes and the log says why, naming any account that already
+    has the e-mail with what it holds (never the address). Safe to leave set."""
+    from sqlalchemy import func, select
+
+    from smriti_backend.actions.models import ActionPointAssignee
+    from smriti_backend.auth.models import User, UserIdentity
+    from smriti_backend.conversations.models import Conversation
+    from smriti_backend.home.models import UserPreferences
+    from smriti_backend.settings import get_settings
+    from smriti_backend.speaker_id.models import VoiceProfile
+
+    s = get_settings()
+    if not s.admin_bootstrap_username or not s.admin_bootstrap_email:
+        return 0
+    email = s.admin_bootstrap_email.strip().lower()
+    tag = "admin bootstrap e-mail"
+    with get_sessionmaker()() as db:
+        admin = db.scalar(select(User).where(User.username == s.admin_bootstrap_username))
+        if admin is None:
+            print(f"{tag}: no user {s.admin_bootstrap_username!r}, nothing changed")
+            return 0
+        if (admin.email or "").lower() == email:
+            print(f"{tag}: {admin.username!r} already has it, nothing changed")
+            return 0
+        others = db.scalars(
+            select(User).where(func.lower(User.email) == email, User.id != admin.id)
+        ).all()
+        holdings = {
+            "meetings_owned": Conversation.owner_id,
+            "action_point_assignments": ActionPointAssignee.user_id,
+            "voiceprint": VoiceProfile.user_id,
+            "preferences": UserPreferences.user_id,
+            "google_identities": UserIdentity.user_id,
+        }
+        for other in others:
+            held = {
+                name: db.scalar(select(func.count()).where(column == other.id)) or 0
+                for name, column in holdings.items()
+            }
+            print(
+                f"{tag}: DUPLICATE: account {other.username!r} (id {other.id}, "
+                f"role {other.role.value}, active {other.is_active}, created "
+                f"{other.created_at:%Y-%m-%d %H:%M} UTC) already has this e-mail; "
+                f"holds {held}. Nothing changed on {admin.username!r}."
+            )
+        if others:
+            return 1
+        if admin.email:
+            print(f"{tag}: {admin.username!r} has another e-mail, never overwritten")
+            return 1
+        admin.email = email
+        record(
+            db,
+            actor_id=None,
+            action=AuditAction.EDIT,
+            resource_type="user",
+            resource_id=admin.id,
+            details={
+                "username": admin.username,
+                "email": {"from": None, "to": "set"},
+                "by": "start-up (ADMIN_BOOTSTRAP_EMAIL)",
+            },
+        )
+        db.commit()
+        print(f"{tag}: set on {admin.username!r} (audited)")
+    return 0
+
+
 def token_gap_report() -> int:
     """How far the context engine's token counts are from the model's real ones."""
     from smriti_backend.context.tokens import EstimatingCounter, get_token_counter, token_gap
