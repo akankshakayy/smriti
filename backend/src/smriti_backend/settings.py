@@ -162,6 +162,9 @@ class Settings(BaseSettings):
     # meeting with exactly that title and owner has its pipeline cancelled and is
     # re-transcribed. Done once per request (audited); nothing if not exactly one match.
     ops_retranscribe: str | None = None
+    # One-time: queue failed or cancelled stages of one meeting again, e.g.
+    # {"conversation_id": "...", "stages": ["summarize"]} (once, audited).
+    ops_run_stages: str | None = None
     # Seconds after start-up before it runs (the previous release is gone by then).
     ops_delay_seconds: float = Field(default=300.0, ge=0)
     # sarvam: the API key (git-ignored .env, like every secret), base URL, model and

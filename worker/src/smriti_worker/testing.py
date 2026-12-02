@@ -13,6 +13,15 @@ def hang(payload: dict[str, Any]) -> None:
     time.sleep(3600)
 
 
+def usage_limited(payload: dict[str, Any]) -> None:
+    """Fails like Claude at its usage limit, resetting at payload["until"]."""
+    from datetime import datetime
+
+    from smriti_backend.llm.claude_cli import ClaudeUsageLimitError
+
+    raise ClaudeUsageLimitError("usage limit", resets_at=datetime.fromisoformat(payload["until"]))
+
+
 def crash(payload: dict[str, Any]) -> None:
     os._exit(3)
 

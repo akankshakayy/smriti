@@ -132,6 +132,10 @@ transcription queued. Nothing happens unless exactly one meeting matches; it run
 once (audited) and may stay set. The log shows only `ops retranscribe: <n> matching
 meeting(s)` and the meeting's id.
 
+`OPS_RUN_STAGES` (also a secret) queues failed or cancelled stages of one meeting again,
+e.g. `{"conversation_id": "<id>", "stages": ["summarize"]}` (the later stages follow);
+once per request, audited; the log shows `ops run stages: <n> of <m> stage(s) queued`.
+
 ## Update to a new version
 
 Merge to `main` as usual, then:

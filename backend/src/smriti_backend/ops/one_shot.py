@@ -116,3 +116,50 @@ def ops_retranscribe(sessions: sessionmaker[Session], queue: JobQueue, settings:
             f"1 matching meeting ({cid}): {len(cancelled)} job(s) cancelled, "
             f"transcription queued ({job_id})"
         )
+
+
+STAGES_RESOURCE = "ops_run_stages"
+
+
+def ops_run_stages(sessions: sessionmaker[Session], queue: JobQueue, settings: Settings) -> str:
+    """OPS_RUN_STAGES: {"conversation_id": "<id>", "stages": ["summarize"]}. Each named
+    stage whose newest job failed or was cancelled is queued again (the later stages
+    follow by themselves). Once per request (audited); ids and counts only."""
+    from smriti_backend.jobs import Job, JobStatus
+    from smriti_backend.pipeline.status import STAGES, stage_of
+
+    if not settings.ops_run_stages:
+        return "not requested"
+    data = json.loads(settings.ops_run_stages)
+    stages = [s for s in data.get("stages") or [] if s in STAGES and s != "transcribe"]
+    cid = uuid.UUID(str(data["conversation_id"]))
+    digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    with sessions.begin() as db:
+        if db.scalar(
+            select(AuditLog.id).where(
+                AuditLog.resource_type == STAGES_RESOURCE,
+                cast(AuditLog.details["request"].astext, String) == digest,
+            )
+        ):
+            return "already done"
+        if db.get(Conversation, cid) is None:
+            return "no such meeting: nothing done"
+        newest: dict[str, Job] = {}
+        for job in db.scalars(
+            select(Job).where(Job.conversation_id == cid).order_by(Job.created_at.desc())
+        ):
+            newest.setdefault(stage_of(job.stage), job)
+        queued = []
+        for stage in stages:
+            last = newest.get(stage)
+            if last is not None and last.status in (JobStatus.FAILED, JobStatus.CANCELLED):
+                queued.append(str(queue.enqueue(last.stage, dict(last.payload), session=db)))
+        record(
+            db,
+            actor_id=None,
+            action=AuditAction.CREATE,
+            resource_type=STAGES_RESOURCE,
+            resource_id=cid,
+            details={"request": digest, "stages": stages, "jobs": queued},
+        )
+        return f"{len(queued)} of {len(stages)} stage(s) queued for {cid}"

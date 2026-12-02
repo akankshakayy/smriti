@@ -43,6 +43,9 @@ class StageOut(BaseModel):
     next_attempt_at: datetime | None
     started_at: datetime | None
     finished_at: datetime | None
+    # "ai_usage_limit": waiting for the AI provider's usage limit to reset (10.19).
+    waiting_for: str | None = None
+    waiting_until: datetime | None = None
 
 
 class PipelineStatusOut(BaseModel):

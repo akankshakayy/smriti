@@ -52,6 +52,7 @@ FROM_ENV = (
     "INDIC_WORKER_TOKEN",
     # A one-time start-up action (docs/deployment.md), e.g. re-transcribe one meeting.
     "OPS_RETRANSCRIBE",
+    "OPS_RUN_STAGES",
 )
 
 

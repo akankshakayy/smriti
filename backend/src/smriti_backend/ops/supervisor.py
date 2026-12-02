@@ -98,10 +98,14 @@ def run_one_shot(delay: float) -> None:
     try:
         from smriti_backend.db import get_sessionmaker
         from smriti_backend.jobs import get_job_queue
-        from smriti_backend.ops.one_shot import ops_retranscribe
+        from smriti_backend.ops.one_shot import ops_retranscribe, ops_run_stages
 
-        outcome = ops_retranscribe(get_sessionmaker(), get_job_queue(), get_settings())
-        logger.info("ops retranscribe: %s", outcome)
+        if get_settings().ops_retranscribe:
+            outcome = ops_retranscribe(get_sessionmaker(), get_job_queue(), get_settings())
+            logger.info("ops retranscribe: %s", outcome)
+        if get_settings().ops_run_stages:
+            outcome = ops_run_stages(get_sessionmaker(), get_job_queue(), get_settings())
+            logger.info("ops run stages: %s", outcome)
     except Exception:
         logger.exception("ops retranscribe failed")
 
@@ -223,7 +227,7 @@ def main() -> int:
     bootstrap_admin()
     bootstrap_service_token()
     threading.Thread(target=backfill_metrics, name="backfill-metrics", daemon=True).start()
-    if settings.ops_retranscribe:
+    if settings.ops_retranscribe or settings.ops_run_stages:
         threading.Thread(
             target=run_one_shot, args=(settings.ops_delay_seconds,), name="ops", daemon=True
         ).start()

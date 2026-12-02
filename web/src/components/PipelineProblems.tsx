@@ -1,4 +1,4 @@
-import { AlertTriangle, CircleStop, Loader2, RotateCcw } from "lucide-react";
+import { AlertTriangle, CircleStop, Clock3, Loader2, RotateCcw } from "lucide-react";
 import { useState } from "react";
 
 import type { ConversationStatus, StageName, StageStatus } from "../api/types";
@@ -54,6 +54,7 @@ function StageProblem({
   const cancelled = stage.state === "cancelled";
   const failed = stage.state === "failed" || cancelled;
   const choose = stage.stage === "transcribe" && providers.length > 0;
+  const waiting = stage.state === "pending" && stage.waiting_for === "ai_usage_limit";
 
   async function retry() {
     setBusy(true);
@@ -67,6 +68,21 @@ function StageProblem({
     }
   }
 
+  if (waiting) {
+    const until = stage.waiting_until
+      ? new Date(stage.waiting_until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
+      : undefined;
+    return (
+      <section className="clay card rise stage-problem" role="status" aria-label={`${label} waiting`}>
+        <h2 className="card-title">
+          <Clock3 size={20} /> {label}: waiting for AI usage limit to reset{until ? ` (until ${until})` : ""}
+        </h2>
+        <p className="faint" style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>
+          It runs again by itself then; nothing failed and nothing needs to be done.
+        </p>
+      </section>
+    );
+  }
   return (
     <section
       className={`clay card rise stage-problem`}
