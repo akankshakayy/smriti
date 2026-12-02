@@ -48,6 +48,12 @@ def cloud_allowed(org: Organization, settings: Settings) -> frozenset[uuid.UUID]
     return settings.cloud_allowed_recordings if org.is_operator else frozenset()
 
 
+def summary_language(org: Organization | None, settings: Settings) -> str:
+    """The organization's language for summaries and action points (10.18): its own
+    choice, else SUMMARY_LANGUAGE (English)."""
+    return (org.summary_language if org is not None else None) or settings.summary_language
+
+
 def brand_name(org: Organization) -> str:
     return org.brand_name or DEFAULT_BRAND
 

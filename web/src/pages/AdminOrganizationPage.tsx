@@ -54,13 +54,14 @@ function OrganizationForm({ org, onSaved }: { org: OrganizationSettings; onSaved
   const [brand, setBrand] = useState(org.brand_name.source === "organization" ? (org.brand_name.value ?? "") : "");
   const [admins, setAdmins] = useState((org.admin_emails.source === "organization" ? org.admin_emails.value ?? [] : []).join("\n"));
   const [retention, setRetention] = useState(org.retention_days.value ? String(org.retention_days.value) : "");
+  const [language, setLanguage] = useState(org.summary_language?.source === "organization" ? (org.summary_language.value ?? "") : "");
   const [domain, setDomain] = useState(org.sign_in_domain.source === "organization" ? (org.sign_in_domain.value ?? "") : "");
   const [cloud, setCloud] = useState((org.cloud_allowed_recordings.source === "organization" ? org.cloud_allowed_recordings.value ?? [] : []).join("\n"));
   const [error, setError] = useState<string>();
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => setSaved(false), [name, brand, admins, retention, domain, cloud]);
+  useEffect(() => setSaved(false), [name, brand, admins, retention, language, domain, cloud]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -72,6 +73,7 @@ function OrganizationForm({ org, onSaved }: { org: OrganizationSettings; onSaved
         brand_name: brand.trim() || null,
         admin_emails: parseList(admins),
         retention_days: retention ? Number(retention) : null,
+        summary_language: language ? (language as "English" | "Hindi") : null,
         ...(operator ? { sign_in_domain: domain.trim() || null, cloud_allowed_recordings: parseList(cloud) } : {}),
       });
       setSaved(true);
@@ -128,6 +130,24 @@ function OrganizationForm({ org, onSaved }: { org: OrganizationSettings; onSaved
             onChange={(e) => setAdmins(e.target.value)}
           />
         </label>
+      </section>
+
+      <section className="clay card stack" aria-label="Summaries">
+        <h2 className="card-title">Summaries and action points</h2>
+        <label className="field">
+          <span className="field-label">
+            Language {org.summary_language && <Source setting={org.summary_language} />}
+          </span>
+          <select className="input" value={language} onChange={(e) => setLanguage(e.target.value)} aria-label="Summary language">
+            <option value="">English (default)</option>
+            <option value="English">English</option>
+            <option value="Hindi">Hindi</option>
+          </select>
+        </label>
+        <p className="faint" style={{ margin: 0 }}>
+          Summaries and action points are written in this language whatever was spoken; transcripts and quotes stay as said.
+          A meeting owner can still choose another language for their summaries.
+        </p>
       </section>
 
       <section className="clay card stack" aria-label="Data">

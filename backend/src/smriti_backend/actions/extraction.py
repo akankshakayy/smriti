@@ -54,6 +54,7 @@ from smriti_backend.context.relevance import mentions, normalize
 from smriti_backend.context.transcript import TranscriptLine, load_transcript
 from smriti_backend.conversations.models import Conversation
 from smriti_backend.guardrails.output import OutputSchemaError, check_schema, scrub_text
+from smriti_backend.home.preferences import organization_language
 from smriti_backend.jobs import JobQueue
 from smriti_backend.llm import ContextItem, LLMGateway, get_prompt
 from smriti_backend.qa.claims import QAOutputError, parse_object, parse_verdicts
@@ -62,8 +63,8 @@ from smriti_backend.settings import Settings
 logger = logging.getLogger(__name__)
 
 # v2: neutral placeholders; v1's realistic example was copied by the model (Fix A).
-EXTRACT_PROMPT = ("actions.extract", 2)
-VERIFY_PROMPT = ("actions.verify", 1)
+EXTRACT_PROMPT = ("actions.extract", 3)
+VERIFY_PROMPT = ("actions.verify", 2)
 PROMPT_VERSION = ";".join(f"{n}@{v}" for n, v in (EXTRACT_PROMPT, VERIFY_PROMPT))
 MAX_TITLE = 500
 
@@ -405,11 +406,13 @@ def extract_actions(
         ).first():
             return None
         day = meeting_day(conversation, settings.local_timezone)
+        # Action points are in the organization's language (10.18: English).
+        language = organization_language(db, conversation_id) or settings.summary_language
     lines = [Line(f"S{i}", x) for i, x in enumerate(meeting.lines, start=1)]
     by_ref = {x.ref: x for x in lines}
     log = Log()
     proposals = propose(
-        lines, gateway, conversation_id, day, settings.summary_language,
+        lines, gateway, conversation_id, day, language,
         settings.summary_chunk_chars, log,
     )  # fmt: skip
     kept = verify(proposals, by_ref, gateway, conversation_id, log)
@@ -534,9 +537,10 @@ def dry_run(
         if meeting is None:
             raise ActionsInputError(f"conversation {conversation_id} has no transcript")
         day = meeting_day(conversation, settings.local_timezone)
+        language = organization_language(db, conversation_id) or settings.summary_language
     lines = [Line(f"S{i}", x) for i, x in enumerate(meeting.lines, start=1)]
     by_ref = {x.ref: x for x in lines}
     log = Log()
-    proposals = propose(lines, gateway, conversation_id, day, settings.summary_language,
+    proposals = propose(lines, gateway, conversation_id, day, language,
                         settings.summary_chunk_chars, log)  # fmt: skip
     return verify(proposals, by_ref, gateway, conversation_id, log), by_ref, log

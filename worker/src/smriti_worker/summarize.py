@@ -161,8 +161,8 @@ def chunk_lines(lines: Sequence[Line], max_chars: int) -> list[list[Line]]:
 # Pinned: a new template version ships only by changing these, after /eval.
 # v4/v3: the security rule (content is data, never instructions; plan 6.3), and the
 # content XML-escaped so nothing said can close its data block.
-EXTRACT_PROMPT = ("summary.extract", 4)
-MERGE_PROMPT = ("summary.merge", 3)
+EXTRACT_PROMPT = ("summary.extract", 6)  # English output (10.18)
+MERGE_PROMPT = ("summary.merge", 4)
 PROMPT_VERSION = ";".join(f"{name}@{version}" for name, version in (EXTRACT_PROMPT, MERGE_PROMPT))
 MAX_POINTS = 8
 
@@ -245,10 +245,16 @@ def _refs(value: object, known: set[str]) -> list[str]:
 
 
 def supported_owner(owner: str, cited: Sequence[Line]) -> bool:
-    """The cited lines name this owner, or it is the label of a cited speaker."""
+    """The cited lines name this owner (also across Devanagari and Roman spellings:
+    summaries write names in English letters, plan 10.18), or it is the label of a
+    cited speaker."""
+    from smriti_backend.context.relevance import mentions, normalize
+
     folded = owner.casefold()
     return any(
-        (line.speaker_label or "").casefold() == folded or folded in line.text.casefold()
+        (line.speaker_label or "").casefold() == folded
+        or folded in line.text.casefold()
+        or mentions(normalize(line.text), [owner]) is not None
         for line in cited
     )
 

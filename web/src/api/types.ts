@@ -649,6 +649,8 @@ export interface OrganizationSettings {
   sign_in_domain: OrgSetting<string>;
   admin_emails: OrgSetting<string[]>;
   retention_days: OrgSetting<number>;
+  /** Summaries and action points (10.18); English when not set. */
+  summary_language?: OrgSetting<string>;
   retention_enforced: boolean;
   cloud_allowed_recordings: OrgSetting<string[]>;
   operator_only: string[];
@@ -659,6 +661,7 @@ export interface OrganizationUpdate {
   brand_name?: string | null;
   admin_emails?: string[] | null;
   retention_days?: number | null;
+  summary_language?: "English" | "Hindi" | null;
   sign_in_domain?: string | null;
   cloud_allowed_recordings?: string[] | null;
 }

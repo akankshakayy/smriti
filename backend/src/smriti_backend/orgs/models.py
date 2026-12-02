@@ -54,6 +54,9 @@ class Organization(Base):
     logo_content_type: Mapped[str | None] = mapped_column(String(50))
     # Recorded, not enforced yet: nothing deletes meetings by age today.
     retention_days: Mapped[int | None] = mapped_column()
+    # Language of summaries and action points (plan 10.18); None = SUMMARY_LANGUAGE
+    # (English). A meeting owner's preference may still choose another for summaries.
+    summary_language: Mapped[str | None] = mapped_column(String(20))
     cloud_allowed_recordings: Mapped[list[uuid.UUID] | None] = mapped_column(ARRAY(Uuid()))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
