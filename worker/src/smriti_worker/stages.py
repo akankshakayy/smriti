@@ -7,6 +7,7 @@ raise PermanentError when retrying cannot help (e.g. invalid input).
 import logging
 import uuid
 from collections.abc import Callable
+from datetime import date
 from functools import lru_cache
 from typing import Any
 
@@ -234,6 +235,20 @@ def mark_overdue(payload: dict[str, Any]) -> None:
         overdue.mark_overdue(db)
 
 
+def voice_enrollment_digest(payload: dict[str, Any]) -> None:
+    """The daily voice enrollment summary for each organization's admins."""
+    from zoneinfo import ZoneInfo
+
+    from smriti_backend.speaker_id.enrollment_admin import send_digest
+
+    try:
+        day = date.fromisoformat(str(payload["day"]))
+    except (KeyError, ValueError) as exc:
+        raise PermanentError(str(exc)) from exc
+    with get_sessionmaker().begin() as db:
+        send_digest(db, day, ZoneInfo(get_settings().local_timezone))
+
+
 def purge_files(payload: dict[str, Any]) -> None:
     """Delete a deleted meeting's files from Storage (idempotent; plan 13.2.5)."""
     try:
@@ -312,6 +327,7 @@ HANDLERS: dict[str, Handler] = {
     "extract_actions": extract_actions,
     "follow_up": follow_up,
     "mark_overdue": mark_overdue,
+    "voice_enrollment_digest": voice_enrollment_digest,
     "answer_question": answer_question,
     "purge_files": purge_files,
     "identify_speakers": identify_speakers,

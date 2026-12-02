@@ -13,8 +13,9 @@
   (up to VOICE_MAX_RECORDINGS).
 - DELETE /me/voice: deletes the voiceprint, its update log and any recording waiting,
   at once.
-Only the person themself: there is no admin endpoint, and no response anywhere
-carries a voiceprint. Every action is audited (rule 5), never with audio or vectors.
+Only the person themself: admins see status only (`enrollment_admin_api`), and no
+response anywhere carries a voiceprint or audio. Every action is audited (rule 5),
+never with audio or vectors.
 """
 
 import uuid
@@ -31,10 +32,12 @@ from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.speaker_id import crypto
 from smriti_backend.speaker_id.consent import CONSENT_TEXT, SPEAKING_PROMPT
+from smriti_backend.speaker_id.enrollment_admin import record_event
 from smriti_backend.speaker_id.models import (
     EnrollmentKind,
     EnrollmentStatus,
     VoiceEnrollment,
+    VoiceEventKind,
     VoiceProfile,
     VoiceProfileUpdate,
 )
@@ -61,7 +64,12 @@ class ConsentOut(BaseModel):
 class EnrollmentOut(BaseModel):
     status: EnrollmentStatus
     kind: EnrollmentKind
+    # The quality check: accepted, or why to record again (too_short, too_quiet,
+    # too_loud, too_noisy, unreadable); `error` says it in plain words.
+    quality: str | None = None
     error: str | None
+    # Numbers only: speech seconds, loudness, clipping, noise and signal-to-noise.
+    quality_metrics: dict[str, float | None] | None = None
     created_at: datetime
     finished_at: datetime | None
 
@@ -231,6 +239,9 @@ def delete_my_voice(
         db.delete(profile)  # its update log cascades
     for e in waiting:
         db.delete(e)
+    if profile is not None or waiting:
+        # Kept (no audio, no voiceprint) so admins see "deleted by the person".
+        record_event(db, user.id, VoiceEventKind.DELETED)
     _audit(
         db,
         user,

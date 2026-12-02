@@ -32,6 +32,7 @@ from smriti_backend.conversations.models import (
 )
 from smriti_backend.jobs import Job
 from smriti_backend.notifications.models import Notification
+from smriti_backend.orgs import config
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id import crypto, voice_api
@@ -65,10 +66,10 @@ KEY = base64.b64encode(bytes(range(32))).decode()
 VOICES = {200: [1.0, 0.0, 0.0], 400: [0.0, 1.0, 0.0], 700: [0.0, 0.0, 1.0]}
 
 
-def all_speech(pcm: np.ndarray) -> np.ndarray:
+def all_speech(pcm: np.ndarray) -> list[tuple[int, int]]:
     """Voice activity detection for synthetic tones: all of it is "speech" (the real
     detector, Silero, rightly hears no speech in a sine wave)."""
-    return pcm
+    return [(0, len(pcm))] if len(pcm) else []
 
 
 class ToneExtractor:
@@ -341,7 +342,7 @@ def test_enrollment_needs_consent_stores_only_encrypted_audio_and_can_be_deleted
         assert db.scalars(select(Job).where(Job.stage == "enroll_voice")).one()
         enrollment_id, key = row.id, row.storage_key
     status = worker_speakers.enroll_voice(
-        enrollment_id, sessions, storage, get_settings(), ToneExtractor(), speech=all_speech
+        enrollment_id, sessions, storage, get_settings(), ToneExtractor(), detect=all_speech
     )  # type: ignore[arg-type]
     assert status == EnrollmentStatus.DONE
     assert not storage.exists(key)  # the recording is deleted once processed
@@ -389,7 +390,7 @@ def test_a_too_short_recording_fails_with_a_reason_and_is_deleted(
         key, eid = row.storage_key, row.id
     assert (
         worker_speakers.enroll_voice(
-            eid, sessions, storage, get_settings(), ToneExtractor(), speech=all_speech
+            eid, sessions, storage, get_settings(), ToneExtractor(), detect=all_speech
         )
         == EnrollmentStatus.FAILED
     )  # type: ignore[arg-type]
@@ -418,7 +419,7 @@ def _process(sessions: sessionmaker[Session], storage: LocalFileStorage, person:
         assert row is not None
         eid = row.id
     return worker_speakers.enroll_voice(
-        eid, sessions, storage, get_settings(), ToneExtractor(), speech=all_speech
+        eid, sessions, storage, get_settings(), ToneExtractor(), detect=all_speech
     ).value  # type: ignore[arg-type]
 
 
@@ -769,8 +770,9 @@ def test_suggestion_quality_comes_from_confirmations(
 
     now = datetime.now(UTC)
     with sessions() as db:
+        org = config.operator(db).id
         q = suggestion_quality(
-            db, now - timedelta(days=1), now + timedelta(days=1), ZoneInfo("Asia/Kolkata")
+            db, now - timedelta(days=1), now + timedelta(days=1), ZoneInfo("Asia/Kolkata"), org
         )
     assert (q["suggested"], q["judged"], q["correct"], q["wrong"]) == (2, 2, 1, 1)
     assert (q["accuracy"], q["false_suggestion_rate"]) == (0.5, 0.5)

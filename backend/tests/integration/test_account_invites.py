@@ -193,9 +193,16 @@ def test_enrollment_only_ever_enrolls_the_signed_in_person(
     assert client.get("/me/voice", headers=admin.headers).json()["last_enrollment"] is None
     # Signed out: nothing.
     assert client.post("/me/voice/enrollment", data=form).status_code == 401
-    # No route takes another person's id, and admins have no voice endpoints at all.
-    routes = list(create_app().openapi()["paths"])
+    # No enrollment route takes another person's id. Admins have status and a reminder
+    # only (10.16): nothing that records, reads or changes anyone's voice.
+    routes = create_app().openapi()["paths"]
     voice_routes = [p for p in routes if "voice" in p]
-    assert voice_routes and all(p.startswith("/me/voice") and "{" not in p for p in voice_routes)
+    mine = [p for p in voice_routes if p.startswith("/me/voice")]
+    assert mine and all("{" not in p for p in mine)
+    admin_routes = {p: set(routes[p]) for p in voice_routes if p not in mine}
+    assert admin_routes == {
+        "/admin/voice-enrollment": {"get"},
+        "/admin/voice-enrollment/{user_id}/remind": {"post"},
+    }
     with sessions() as db:
         assert db.scalars(select(User).where(User.username == "asha")).one().id == asha.id

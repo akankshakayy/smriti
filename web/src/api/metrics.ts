@@ -271,6 +271,8 @@ export interface SpeakerSuggestionDay {
 
 export interface SpeakerSuggestionQuality {
   note: string;
+  /** Active users of the organization with a voiceprint now. */
+  enrolled_users?: number;
   suggested: number;
   judged: number;
   correct: number;

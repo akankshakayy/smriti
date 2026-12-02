@@ -21,6 +21,7 @@ from smriti_backend.llm.models import LLMSnapshot, SnapshotStatus
 from smriti_backend.metrics.meeting import Rates, cost_block, is_cloud_llm, meeting_metrics, step_of
 from smriti_backend.metrics.models import TranscriptionRun
 from smriti_backend.settings import Settings
+from smriti_backend.speaker_id.enrollment_admin import enrolled_users
 from smriti_backend.speaker_id.evaluation import suggestion_quality
 from smriti_backend.telemetry.events import EventType
 from smriti_backend.telemetry.models import TelemetryEvent
@@ -373,7 +374,11 @@ def dashboard(
         },
         "asr": asr_groups,
         # Speaker suggestions judged by people's confirmations (plan 10.15).
-        "speaker_suggestions": suggestion_quality(db, lo, hi, tz),
+        "speaker_suggestions": {
+            **suggestion_quality(db, lo, hi, tz, organization_id),
+            # Active users with a voiceprint now (10.12 follow-up).
+            "enrolled_users": enrolled_users(db, organization_id),
+        },
         "llm": llm,
         "pipeline": {
             "stages": stages,

@@ -517,6 +517,7 @@ function SpeakerSection({ s }: { s: SpeakerSuggestionQuality }) {
       <div className="kpi-row">
         <Stat label="Suggestions" value={num(s.suggested)} note={`${num(s.judged)} confirmed or rejected`} />
         <Stat label="Accuracy" value={pct(s.accuracy)} note="right person ÷ judged" />
+        <Stat label="Enrolled users" value={num(s.enrolled_users ?? 0)} note="with a voiceprint now" />
         <Stat label="False suggestions" value={pct(s.false_suggestion_rate)} note="wrong person ÷ judged" />
         <Stat label="Missed" value={num(s.missed)} note="enrolled attendee named, no suggestion" />
         <Stat label="Mean match score" value={`${pct(s.mean_score_correct)} / ${pct(s.mean_score_wrong)}`} note="right / wrong" />

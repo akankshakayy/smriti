@@ -10,9 +10,12 @@ who did not enroll.
   speaker stays "unknown". The online mic ("Me"), speakers already named or marked
   unknown, and a person already rejected for that speaker are skipped. A new run
   replaces the open suggestions. Speaker embeddings live only in memory.
-- enroll_voice: an enrollment recording (free speech, decrypted from Storage) becomes
-  the person's voiceprint (encrypted), made from its detected speech only (at least
-  VOICE_ENROLL_MIN_SPEECH_SECONDS), and the recording is deleted. An optional second
+- enroll_voice: an enrollment recording (free speech, decrypted from Storage) is
+  checked (speech seconds, loudness, clipping, background noise: `voiceprint.judge`)
+  and, if accepted, becomes the person's voiceprint (encrypted), made from its
+  detected speech only; the recording is deleted either way. The quality verdict and
+  its numbers are kept on the enrollment, an event is recorded, and the admins of the
+  person's organization are notified of a new enrollment or re-recording. An optional second
   recording on another device is averaged into it (weighted by speech seconds).
 - learn_voice: a person confirmed that a speaker is an enrolled user: that speaker's
   speech in this meeting refines the voiceprint (running average). Once per meeting
@@ -30,6 +33,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
+from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import (
     Conversation,
     SpeakerName,
@@ -42,6 +46,7 @@ from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.settings import Settings
 from smriti_backend.speaker_id import crypto
+from smriti_backend.speaker_id.enrollment_admin import notify_enrollment, record_event
 from smriti_backend.speaker_id.labels import effective_labels
 from smriti_backend.speaker_id.models import (
     EnrollmentKind,
@@ -52,17 +57,23 @@ from smriti_backend.speaker_id.models import (
     SpeakerSuggestion,
     SuggestionStatus,
     VoiceEnrollment,
+    VoiceEventKind,
     VoiceProfile,
     VoiceProfileUpdate,
+    VoiceQuality,
 )
 from smriti_backend.storage import Storage
 from smriti_worker.asr import SAMPLE_RATE
 from smriti_worker.voiceprint import (
+    Spans,
     VoiceprintExtractor,
     average,
     cosine,
     decode,
-    speech_only,
+    judge,
+    measure,
+    speech_spans,
+    take,
 )
 
 if TYPE_CHECKING:
@@ -263,7 +274,7 @@ def enroll_voice(
     settings: Settings,
     extractor: VoiceprintExtractor,
     queue: object | None = None,
-    speech: "Callable[[np.ndarray], np.ndarray]" = speech_only,
+    detect: "Callable[[np.ndarray], Spans]" = speech_spans,
 ) -> EnrollmentStatus:
     with sessions() as db:
         row = db.get(VoiceEnrollment, enrollment_id)
@@ -275,39 +286,42 @@ def enroll_voice(
     error: str | None = None
     vector: list[float] | None = None
     seconds = 0.0
+    quality = VoiceQuality.UNREADABLE.value
+    metrics: dict[str, float | None] | None = None
     try:
         with storage.open(key) as f:
             pcm = decode(crypto.decrypt(f.read(), user_id, settings))
-        pcm = speech(pcm[: int(settings.voice_enroll_max_seconds * SAMPLE_RATE)])
-        seconds = len(pcm) / SAMPLE_RATE
-        needed = settings.voice_enroll_min_speech_seconds
-        if seconds < needed:
-            error = (
-                f"we heard about {seconds:.0f} s of speech; at least {needed:.0f} s are "
-                "needed. Please record again and keep talking a little longer"
-            )
-        else:
-            vector = extractor.embed(pcm)
+        pcm = pcm[: int(settings.voice_enroll_max_seconds * SAMPLE_RATE)]
+        spans = detect(pcm)
+        metrics = measure(pcm, spans)
+        seconds = float(metrics["speech_seconds"] or 0)
+        quality, error = judge(metrics, settings)
+        if error is None:
+            vector = extractor.embed(take(pcm, spans))
             if vector is None:
-                error = "no voice was heard in the recording"
+                quality, error = (
+                    VoiceQuality.UNREADABLE.value,
+                    "No voice was heard in the recording.",
+                )
     except Exception as exc:  # noqa: BLE001 - recorded for the person, then re-raised below
         if isinstance(exc, crypto.VoiceprintsDisabled):
             raise
-        error = f"the recording could not be read ({type(exc).__name__})"
+        error = f"The recording could not be read ({type(exc).__name__}). Please record again."
     with sessions.begin() as db:
         row = db.get(VoiceEnrollment, enrollment_id)
         if row is None:
             return EnrollmentStatus.FAILED
         profile = db.get(VoiceProfile, user_id) if vector is not None else None
         if vector is not None and adding and profile is None:
-            vector, error = None, "the voiceprint was deleted; make a first recording again"
+            vector, error = None, "Your voiceprint was deleted; make a first recording again."
         if (
             vector is not None
             and adding
             and profile is not None
             and (profile.model != extractor.model_name or profile.dimension != len(vector))
         ):
-            vector, error = None, "your voiceprint was made with another model; record again"
+            vector, error = None, "Your voiceprint was made with another model; record again."
+        existed = db.get(VoiceProfile, user_id) is not None
         if vector is not None and adding and profile is not None:
             # Another device: averaged with the voiceprint, weighted by speech seconds.
             old = crypto.decrypt_vector(profile.embedding_encrypted, user_id, settings)
@@ -343,6 +357,20 @@ def enroll_voice(
                     db.delete(update)
         row.status = EnrollmentStatus.DONE if vector is not None else EnrollmentStatus.FAILED
         row.error, row.seconds = error, round(seconds, 1)
+        if vector is None and quality == VoiceQuality.ACCEPTED.value:
+            quality = VoiceQuality.UNREADABLE.value  # accepted, but no voiceprint came of it
+        row.quality, row.quality_metrics = quality, metrics
+        if vector is None:
+            event = VoiceEventKind.NEEDS_RE_RECORDING
+        elif adding:
+            event = VoiceEventKind.DEVICE_ADDED
+        else:
+            event = VoiceEventKind.RE_RECORDED if existed else VoiceEventKind.ENROLLED
+        record_event(db, user_id, event, quality=quality)
+        if vector is not None:
+            person = db.get(User, user_id)
+            if person is not None:
+                notify_enrollment(db, person, event, quality)
         row.storage_key, row.finished_at = None, datetime.now(UTC)
         record(
             db,
@@ -355,6 +383,7 @@ def enroll_voice(
                 "status": row.status.value,
                 "kind": row.kind,
                 "speech_seconds": round(seconds, 1),
+                "quality": quality,
                 "recording_deleted": True,
             },
         )

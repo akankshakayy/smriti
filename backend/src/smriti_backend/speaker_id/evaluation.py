@@ -10,6 +10,7 @@ a suggestion was settled.
 - false-suggestion rate = wrong / judged
 """
 
+import uuid
 from collections import defaultdict
 from datetime import date, datetime
 from typing import Any
@@ -33,17 +34,23 @@ def _rates(correct: int, wrong: int) -> dict[str, float | None]:
     }
 
 
-def suggestion_quality(db: Session, lo: datetime, hi: datetime, tz: ZoneInfo) -> dict[str, Any]:
-    """Totals and a daily series for suggestions made / settled in [lo, hi)."""
+def suggestion_quality(
+    db: Session, lo: datetime, hi: datetime, tz: ZoneInfo, organization_id: uuid.UUID
+) -> dict[str, Any]:
+    """Totals and a daily series for one organization's suggestions made / settled in
+    [lo, hi) (plan 22.1: never another organization's)."""
     created = db.execute(
         select(SpeakerSuggestion.created_at).where(
-            SpeakerSuggestion.created_at >= lo, SpeakerSuggestion.created_at < hi
+            SpeakerSuggestion.organization_id == organization_id,
+            SpeakerSuggestion.created_at >= lo,
+            SpeakerSuggestion.created_at < hi,
         )
     ).all()
     settled = db.execute(
         select(
             SpeakerSuggestion.decided_at, SpeakerSuggestion.outcome, SpeakerSuggestion.score
         ).where(
+            SpeakerSuggestion.organization_id == organization_id,
             SpeakerSuggestion.outcome.is_not(None),
             SpeakerSuggestion.decided_at >= lo,
             SpeakerSuggestion.decided_at < hi,
@@ -53,7 +60,9 @@ def suggestion_quality(db: Session, lo: datetime, hi: datetime, tz: ZoneInfo) ->
         at
         for at, details in db.execute(
             select(SpeakerEdit.created_at, SpeakerEdit.details).where(
-                SpeakerEdit.created_at >= lo, SpeakerEdit.created_at < hi
+                SpeakerEdit.organization_id == organization_id,
+                SpeakerEdit.created_at >= lo,
+                SpeakerEdit.created_at < hi,
             )
         )
         if (details or {}).get("missed_enrolled")

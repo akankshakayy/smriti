@@ -34,6 +34,7 @@ from smriti_backend.recordings.router import router as recordings_router
 from smriti_backend.search.router import router as search_router
 from smriti_backend.security_headers import SecurityHeaders
 from smriti_backend.settings import get_settings
+from smriti_backend.speaker_id.enrollment_admin_api import router as voice_admin_router
 from smriti_backend.speaker_id.router import router as speaker_id_router
 from smriti_backend.speaker_id.voice_api import router as voice_router
 from smriti_backend.summaries.router import router as summaries_router
@@ -70,6 +71,7 @@ def create_app() -> FastAPI:
     app.include_router(speakers_router)
     app.include_router(speaker_id_router)
     app.include_router(voice_router)
+    app.include_router(voice_admin_router)
     app.include_router(sources_router)
     app.include_router(corrections_router)
     app.include_router(search_router)
