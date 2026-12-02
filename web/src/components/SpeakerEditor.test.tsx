@@ -91,4 +91,39 @@ describe("AttendeesPanel", () => {
     await waitFor(() => expect(calls.at(-1)).toMatchObject({ method: "DELETE" }));
     expect(calls.at(-1)!.url).toMatch(/\/attendees\/a2$/);
   });
+  it("sets the number of speakers and re-identifies with it", async () => {
+    const calls = serve();
+    const onReidentify = vi.fn();
+    render(<SpeakerEditor conversationId="c1" view={{ ...VIEW, speakers_hint: 3 }} canEdit onChange={vi.fn()} ownerName="Owner"
+                          onReidentify={onReidentify} />);  // prettier-ignore
+    const field = screen.getByLabelText("Number of speakers");
+    expect(field).toHaveAttribute("placeholder", "3");
+    await userEvent.type(field, "5");
+    await userEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    await waitFor(() => expect(calls.at(-1)!.url).toMatch(/\/conversations\/c1\/expected-speakers$/));
+    expect(JSON.parse(calls.at(-1)!.body!)).toEqual({ expected_speakers: 5 });
+    await userEvent.click(screen.getByRole("button", { name: /Re-identify speakers/ }));
+    await waitFor(() => expect(calls.at(-1)!.url).toMatch(/\/speakers\/reidentify$/));
+    expect(JSON.parse(calls.at(-1)!.body!)).toEqual({ num_speakers: 5 });
+    expect(await screen.findByText(/Re-identifying into 5 speakers/)).toBeInTheDocument();
+    expect(onReidentify).toHaveBeenCalled();
+  });
+
+  it("splits the ticked lines of a speaker into a new speaker", async () => {
+    const calls = serve();
+    const line = (id: string, start_ms: number) => ({
+      id, conversation_id: "c1", transcript_id: "t", source_segment_id: null, source: "mic" as const,
+      speaker_label: "Speaker 1", language: "hi", start_ms, end_ms: start_ms + 3000, text: `line ${id}`,
+    });  // prettier-ignore
+    const lines = [line("l1", 0), line("l2", 65_000), line("l3", 130_000)] as never[];
+    render(<SpeakerEditor conversationId="c1" view={VIEW} canEdit onChange={vi.fn()} ownerName="Owner" lines={lines} />);
+    const one = screen.getByRole("listitem", { name: "Speaker 1" });
+    await userEvent.click(within(one).getByRole("button", { name: /Split/ }));
+    const make = within(one).getByRole("button", { name: /a new speaker/ });
+    expect(make).toBeDisabled();
+    await userEvent.click(within(one).getByLabelText("Line at 1:05"));
+    await userEvent.click(within(one).getByRole("button", { name: /Make 1 line a new speaker/ }));
+    await waitFor(() => expect(calls.at(-1)!.url).toMatch(/\/speakers\/Speaker%201\/split$/));
+    expect(JSON.parse(calls.at(-1)!.body!)).toEqual({ segment_ids: ["l2"] });
+  });
 });

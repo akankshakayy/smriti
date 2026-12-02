@@ -59,6 +59,10 @@ class EditorOut(BaseModel):
     speakers: list[SpeakerOut]
     attendees: list[AttendeeOut]
     has_transcript: bool
+    # How many people spoke, as set on the meeting (10.20), and the target diarization
+    # uses (that number, else the attendees when 2 or more).
+    expected_speakers: int | None = None
+    speakers_hint: int | None = None
 
 
 def attendees(db: Session, conversation_id: uuid.UUID) -> list[AttendeeOut]:
@@ -76,7 +80,7 @@ def attendees(db: Session, conversation_id: uuid.UUID) -> list[AttendeeOut]:
     ]
 
 
-def editor_view(db: Session, conversation: Conversation) -> EditorOut:
+def _editor_view(db: Session, conversation: Conversation) -> EditorOut:
     people = attendees(db, conversation.id)
     try:
         meeting = load_meeting(db, conversation)
@@ -168,3 +172,13 @@ def editor_view(db: Session, conversation: Conversation) -> EditorOut:
         attendees=people,
         has_transcript=True,
     )
+
+
+def editor_view(db: Session, conversation: Conversation) -> EditorOut:
+    """The speaker editor, with the meeting's number of speakers (10.20)."""
+    from smriti_backend.speaker_id.attendees import speaker_hint
+
+    out = _editor_view(db, conversation)
+    out.expected_speakers = conversation.expected_speakers
+    out.speakers_hint = speaker_hint(db, conversation)
+    return out

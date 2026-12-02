@@ -1,8 +1,8 @@
-import { Check, GitMerge, HelpCircle, Pencil, Sparkles, UserRound, X } from "lucide-react";
+import { Check, GitMerge, HelpCircle, Pencil, RefreshCw, Scissors, Sparkles, UserRound, Users, X } from "lucide-react";
 import { useState } from "react";
 
 import * as api from "../api/endpoints";
-import type { EditorSpeaker, SpeakerEditorView } from "../api/types";
+import type { EditorSpeaker, Segment, SpeakerEditorView } from "../api/types";
 import { ErrorAlert } from "./ui";
 
 const STATE: Record<EditorSpeaker["state"], { label: string; tone: string }> = {
@@ -22,15 +22,23 @@ export function SpeakerEditor({
   canEdit,
   onChange,
   ownerName,
+  lines = [],
+  onReidentify,
 }: {
   conversationId: string;
   view: SpeakerEditorView;
   canEdit: boolean;
   onChange: (next: SpeakerEditorView) => void;
   ownerName: string;
+  /** The current transcript lines (to choose lines when splitting a speaker). */
+  lines?: Segment[];
+  /** Called once Re-identify speakers is queued (the page then follows its progress). */
+  onReidentify?: () => void;
 }) {
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [expected, setExpected] = useState(view.expected_speakers ? String(view.expected_speakers) : "");
+  const [queued, setQueued] = useState<number>();
 
   async function run(action: () => Promise<SpeakerEditorView>) {
     setError(undefined);
@@ -44,16 +52,60 @@ export function SpeakerEditor({
     }
   }
 
+  async function reidentify() {
+    const n = Number(expected || view.speakers_hint || 0);
+    if (!n) return;
+    setError(undefined);
+    setBusy(true);
+    try {
+      await api.reidentifySpeakers(conversationId, n);
+      setQueued(n);
+      onReidentify?.();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const count = canEdit && (
+    <div className="row speaker-count" style={{ gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+      <label className="row" style={{ gap: 6, fontSize: 13, fontWeight: 700 }}>
+        <Users size={14} /> Number of speakers
+        <input className="input input-sm" type="number" min={1} max={30} style={{ width: 70 }} aria-label="Number of speakers"
+               placeholder={view.speakers_hint ? String(view.speakers_hint) : "?"} value={expected} onChange={(e) => setExpected(e.target.value)} />
+      </label>
+      <button className="btn btn-sm btn-ghost" type="button" disabled={busy}
+              onClick={() => run(() => api.setExpectedSpeakers(conversationId, expected ? Number(expected) : null))}>Save</button>
+      {view.has_transcript && (
+        <button className="btn btn-sm" type="button" disabled={busy || !(expected || view.speakers_hint)} onClick={() => void reidentify()}>
+          <RefreshCw size={13} /> Re-identify speakers
+        </button>
+      )}
+      <span className="faint my-hint">
+        A target, not a limit: more voices are kept if heard. Re-identify labels the speakers again (no new transcript); names
+        confirmed for the current speakers are cleared.
+      </span>
+      {queued && <span className="faint my-hint" role="status">Re-identifying into {queued} speakers… this page updates when it is done.</span>}
+    </div>
+  );
+
   if (!view.speakers.length) {
-    return <p className="faint inbox-none">Speakers appear here once the meeting has been processed.</p>;
+    return (
+      <>
+        {count}
+        <p className="faint inbox-none">Speakers appear here once the meeting has been processed.</p>
+      </>
+    );
   }
   return (
     <div className="speaker-editor">
       <ErrorAlert error={error} />
+      {count}
       <ul className="inbox-list">
         {view.speakers.map((s) => (
           <SpeakerRow key={s.label} s={s} view={view} canEdit={canEdit} busy={busy} ownerName={ownerName}
-                      run={run} conversationId={conversationId} />
+                      run={run} conversationId={conversationId} lines={lines.filter((l) => l.speaker_label === s.label)} />
         ))}
       </ul>
       <p className="faint my-hint" style={{ marginTop: 10 }}>
@@ -64,10 +116,12 @@ export function SpeakerEditor({
   );
 }
 
-function SpeakerRow({ s, view, canEdit, busy, ownerName, run, conversationId }: {
+function SpeakerRow({ s, view, canEdit, busy, ownerName, run, conversationId, lines }: {
   s: EditorSpeaker; view: SpeakerEditorView; canEdit: boolean; busy: boolean; ownerName: string;
-  run: (action: () => Promise<SpeakerEditorView>) => Promise<void>; conversationId: string;
+  run: (action: () => Promise<SpeakerEditorView>) => Promise<void>; conversationId: string; lines: Segment[];
 }) {
+  const [splitting, setSplitting] = useState(false);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState(false);
   const [name, setName] = useState("");
   const [into, setInto] = useState("");
@@ -149,6 +203,32 @@ function SpeakerRow({ s, view, canEdit, busy, ownerName, run, conversationId }: 
                 <HelpCircle size={13} /> Unknown
               </button>
             )}
+            {lines.length > 1 && (
+              <button className="btn btn-sm btn-ghost" type="button" disabled={busy} onClick={() => { setPicked(new Set()); setSplitting(!splitting); }}>
+                <Scissors size={13} /> Split
+              </button>
+            )}
+          </div>
+        )}
+        {splitting && (
+          <div className="speaker-split" aria-label={`Split ${s.label}`}>
+            <p className="faint my-hint">Tick the lines spoken by someone else: they become a new speaker.</p>
+            <ul className="split-lines">
+              {lines.map((l) => (
+                <li key={l.id}>
+                  <label className="row" style={{ gap: 6 }}>
+                    <input type="checkbox" checked={picked.has(l.id)} aria-label={`Line at ${Math.floor(l.start_ms / 60000)}:${String(Math.floor((l.start_ms % 60000) / 1000)).padStart(2, "0")}`}
+                           onChange={(e) => { const next = new Set(picked); if (e.target.checked) next.add(l.id); else next.delete(l.id); setPicked(next); }} />
+                    <span className="faint">{Math.floor(l.start_ms / 60000)}:{String(Math.floor((l.start_ms % 60000) / 1000)).padStart(2, "0")}</span>
+                    <span>{l.text.length > 90 ? `${l.text.slice(0, 90)}…` : l.text}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+            <button className="btn btn-sm btn-primary" type="button" disabled={busy || picked.size === 0 || picked.size === lines.length}
+                    onClick={() => { const ids = [...picked]; setSplitting(false); void run(() => api.splitSpeaker(conversationId, s.label, ids)); }}>
+              <Scissors size={13} /> Make {picked.size || "the ticked"} line{picked.size === 1 ? "" : "s"} a new speaker
+            </button>
           </div>
         )}
       </div>

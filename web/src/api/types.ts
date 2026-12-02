@@ -558,6 +558,9 @@ export interface SpeakerEditorView {
   speakers: EditorSpeaker[];
   attendees: Attendee[];
   has_transcript: boolean;
+  /** How many people spoke, as set on the meeting (10.20), and the target diarization uses. */
+  expected_speakers?: number | null;
+  speakers_hint?: number | null;
 }
 
 export interface VoiceConsent {

@@ -42,8 +42,11 @@ class Diarizer(Protocol):
         """Identifies the engine and models, e.g. "sherpa-onnx:<segmentation>+<embedding>"."""
         ...
 
-    def diarize(self, audio: BinaryIO) -> list[SpeakerTurn]:
-        """Speaker turns of one track, ordered by start time."""
+    def diarize(
+        self, audio: BinaryIO, num_speakers: int | None = None, exact: bool = False
+    ) -> list[SpeakerTurn]:
+        """Speaker turns of one track, ordered by start time; `num_speakers` a target
+        (exact with `exact`)."""
         ...
 
 
@@ -94,10 +97,29 @@ class SherpaOnnxDiarizer:
                 )
                 if not config.validate():
                     raise DiarizationModelMissingError("invalid diarization configuration")
+                self._config = config
                 self._engine = sherpa_onnx.OfflineSpeakerDiarization(config)
             return self._engine
 
-    def diarize(self, audio: BinaryIO) -> list[SpeakerTurn]:
+    def _clusters(self, engine: "sherpa_onnx.OfflineSpeakerDiarization", count: int | None) -> None:
+        """Cluster into `count` speakers, or (None) by the similarity threshold."""
+        import sherpa_onnx
+
+        s = self._settings
+        self._config.clustering = (
+            sherpa_onnx.FastClusteringConfig(num_clusters=count)
+            if count
+            else sherpa_onnx.FastClusteringConfig(threshold=s.diarization_cluster_threshold)
+        )
+        engine.set_config(self._config)
+
+    def diarize(
+        self, audio: BinaryIO, num_speakers: int | None = None, exact: bool = False
+    ) -> list[SpeakerTurn]:
+        """Speaker turns. `num_speakers` (plan 10.20) is a target, not a cap: the
+        track is clustered by similarity first, and only if that finds fewer voices
+        is it clustered again into `num_speakers`; more voices than the target are
+        kept. `exact` (Re-identify speakers): exactly that many."""
         import av
         from faster_whisper.audio import decode_audio
 
@@ -106,7 +128,23 @@ class SherpaOnnxDiarizer:
             samples = decode_audio(audio, sampling_rate=engine.sample_rate)
         except av.error.InvalidDataError as exc:
             raise UnreadableAudioError(str(exc)) from exc
-        result = engine.process(samples).sort_by_start_time()
+        with self._lock:
+            if num_speakers and exact:
+                self._clusters(engine, num_speakers)
+                result = engine.process(samples)
+            else:
+                self._clusters(engine, None)
+                result = engine.process(samples)
+                found = result.num_speakers if num_speakers else 0
+                if num_speakers and found < num_speakers:
+                    logger.info(
+                        "diarization found %d voice(s), fewer than the %d expected: clustering "
+                        "again into %d", found, num_speakers, num_speakers,
+                    )  # fmt: skip
+                    self._clusters(engine, num_speakers)
+                    result = engine.process(samples)
+            self._clusters(engine, None)
+        result = result.sort_by_start_time()
         return [SpeakerTurn(_ms(t.start), _ms(t.end), t.speaker) for t in result]
 
 

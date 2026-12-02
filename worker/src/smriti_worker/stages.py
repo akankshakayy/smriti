@@ -152,6 +152,7 @@ def diarize(payload: dict[str, Any]) -> None:
             get_diarizer(),
             get_job_queue(),
             EchoConfig.from_settings(get_settings()),
+            reidentify=payload.get("reidentify"),
         )
     except (DiarizationInputError, DiarizationModelMissingError, UnreadableAudioError) as exc:
         # A missing model is a setup problem: fail now with the fix in the error,

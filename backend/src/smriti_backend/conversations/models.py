@@ -60,18 +60,22 @@ class Conversation(OrgScoped, Base):
         ForeignKey("users.id", ondelete="SET NULL")
     )
     recording_notice_version: Mapped[str | None] = mapped_column(String(50))
+    # How many people spoke, as the owner or an editor says (plan 10.20): a target
+    # for diarization, not a cap. None: the number of attendees is the hint.
+    expected_speakers: Mapped[int | None] = mapped_column()
 
 
 class Transcript(OrgScoped, Base):
     __tablename__ = "transcripts"
     __table_args__ = (
         # A conversation may have several raw ASR versions (a re-transcription adds
-        # one, never edits the old); diarization runs once per raw version.
+        # one, never edits the old); diarization runs once per raw version, plus any
+        # Re-identify speakers request (10.20: `speakers_requested` set).
         Index(
             "uq_transcripts_one_diarized_per_raw",
             "derived_from_id",
             unique=True,
-            postgresql_where=text("kind = 'diarized'"),
+            postgresql_where=text("kind = 'diarized' AND speakers_requested IS NULL"),
         ),
     )
 
@@ -96,6 +100,9 @@ class Transcript(OrgScoped, Base):
     model: Mapped[str | None] = mapped_column(String(200))
     # Storage key of the full, unmodified model output (words, probabilities, ...).
     raw_output_key: Mapped[str | None] = mapped_column(String(500))
+    # Re-identify speakers (10.20): the exact number of speakers asked for; None for
+    # the normal diarization.
+    speakers_requested: Mapped[int | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
