@@ -821,7 +821,9 @@ def test_reidentify_queues_an_exact_diarization_once_for_editors(
     no_raw = client.post(url, json={"num_speakers": 3}, headers=world["owner"].headers)
     assert no_raw.status_code == 409  # nothing to label again without a transcript
     with sessions.begin() as db:
-        db.add(Transcript(conversation_id=cid, kind=TranscriptKind.RAW_ASR, provider="indic_worker"))
+        db.add(
+            Transcript(conversation_id=cid, kind=TranscriptKind.RAW_ASR, provider="indic_worker")
+        )
     assert client.post(
         url, json={"num_speakers": 3}, headers=world["viewer"].headers
     ).status_code in (403, 404)
