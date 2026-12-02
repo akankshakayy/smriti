@@ -54,8 +54,8 @@ def active_grant(db: Session, admin: User, conversation_id: uuid.UUID) -> BreakG
 def check_grantable(db: Session, admin: User, conversation_id: uuid.UUID) -> Conversation:
     """LookupError: no such meeting; GrantError: `admin` already has an active grant."""
     conversation = db.get(Conversation, conversation_id)
-    if conversation is None:
-        raise LookupError("conversation not found")
+    if conversation is None or conversation.organization_id != admin.organization_id:
+        raise LookupError("conversation not found")  # another organization's: not found
     if active_grant(db, admin, conversation_id) is not None:
         raise GrantError("an active break-glass grant for this conversation already exists")
     return conversation

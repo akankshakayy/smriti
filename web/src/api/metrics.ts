@@ -208,7 +208,8 @@ export interface PerformanceDashboard {
       sarvam_seconds: number;
     }[];
     rates: { sarvam_inr_per_audio_hour: number | null; onprem_inr_per_compute_hour: number | null; usd_to_inr: number | null };
-    sarvam_meter: { today_hours: number; month_hours: number; budget_hours: number | null; budget_percent: number | null };
+    /** null: install-wide, shown to the operator's admins only. */
+    sarvam_meter: { today_hours: number; month_hours: number; budget_hours: number | null; budget_percent: number | null } | null;
   };
   series: DayPoint[];
   meetings: {

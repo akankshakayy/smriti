@@ -8,6 +8,7 @@ from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Time, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base
+from smriti_backend.orgs.models import OrgScoped
 
 
 class SummaryLanguage(StrEnum):
@@ -36,7 +37,7 @@ class ActionBoardView(StrEnum):
     MEETING = "meeting"
 
 
-class UserPreferences(Base):
+class UserPreferences(OrgScoped, Base):
     __tablename__ = "user_preferences"
     __table_args__ = (
         CheckConstraint(

@@ -131,7 +131,7 @@ def _attendees(db: Session, conversation: Conversation) -> tuple[set[uuid.UUID],
         select(SpeakerName.display_name).where(SpeakerName.conversation_id == conversation.id)
     ):
         names.add(name.casefold())
-        user_id, _ = resolve_person(db, name)
+        user_id, _ = resolve_person(db, name, conversation.organization_id)
         if user_id:
             users.add(user_id)
     return users, names

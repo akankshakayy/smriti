@@ -46,6 +46,7 @@ def search_users(
         select(User)
         .where(
             User.is_active.is_(True),
+            User.organization_id == user.organization_id,  # plan 22.1
             or_(
                 User.username.ilike(pattern, escape="\\"),
                 User.display_name.ilike(pattern, escape="\\"),

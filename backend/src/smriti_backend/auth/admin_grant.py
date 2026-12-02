@@ -28,7 +28,7 @@ def pending_grant(db: Session, user_id: uuid.UUID) -> ApprovalRequest | None:
 
 def _apply(db: Session, row: ApprovalRequest, checker: User) -> dict[str, Any]:
     user = db.get(User, uuid.UUID(row.payload["user_id"]), with_for_update=True)
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or user.organization_id != checker.organization_id:
         raise DecisionError("that account no longer exists or is disabled")
     if user.id == checker.id:
         raise SelfApprovalError("nobody can approve making themselves an admin")

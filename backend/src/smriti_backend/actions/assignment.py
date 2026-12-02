@@ -36,18 +36,22 @@ def unconfirmed_name(label: str) -> str:
     return f"unconfirmed ({label})"
 
 
-def resolve_person(db: Session, name: str) -> tuple[uuid.UUID | None, uuid.UUID | None]:
-    """(user id, people-directory id) for a name, only when exactly one matches."""
+def resolve_person(
+    db: Session, name: str, organization_id: uuid.UUID
+) -> tuple[uuid.UUID | None, uuid.UUID | None]:
+    """(user id, people-directory id) for a name, only when exactly one matches, in
+    the meeting's organization only (plan 22.1)."""
     folded = name.casefold()
     users = db.scalars(
         select(User.id).where(
+            User.organization_id == organization_id,
             User.is_active.is_(True),
             or_(func.lower(User.display_name) == folded, func.lower(User.username) == folded),
         )
     ).all()
     people = [
         p.id
-        for p in db.scalars(select(Person))
+        for p in db.scalars(select(Person).where(Person.organization_id == organization_id))
         if folded in {p.name.casefold(), *(a.casefold() for a in p.aliases)}
     ]
     return (users[0] if len(users) == 1 else None, people[0] if len(people) == 1 else None)
@@ -65,7 +69,7 @@ def assign_confirmed(
     db: Session, conversation: Conversation, a: ProposedAssignee, cited: Sequence[Line]
 ) -> Assignment | None:
     if a.name and name_in(a.name, cited):
-        user_id, person_id = resolve_person(db, a.name)
+        user_id, person_id = resolve_person(db, a.name, conversation.organization_id)
         return Assignment(a.name, True, user_id, person_id)
     labels = {x.line.speaker_label for x in cited if x.line.speaker_label}
     if not a.speaker or a.speaker not in labels:
@@ -78,7 +82,7 @@ def assign_confirmed(
             )
     name = confirmed_label(db, conversation, a.speaker)
     if name:
-        user_id, person_id = resolve_person(db, name)
+        user_id, person_id = resolve_person(db, name, conversation.organization_id)
         return Assignment(name, True, user_id, person_id, speaker_label=a.speaker)
     return Assignment(unconfirmed_name(a.speaker), False, speaker_label=a.speaker)
 
@@ -129,7 +133,7 @@ def fill_confirmed(
             ActionPointAssignee.confirmed.is_(False),
         )
     ).all()
-    user_id, person_id = resolve_person(db, name)
+    user_id, person_id = resolve_person(db, name, actor.organization_id)
     for row in rows:
         row.display_name, row.confirmed = name, True
         row.user_id, row.person_id = user_id, person_id

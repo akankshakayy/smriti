@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session
 
 from smriti_backend.auth.models import OidcLoginAttempt, Role, User, UserIdentity
 from smriti_backend.auth.setup_links import username_from_email
+from smriti_backend.orgs.models import Organization
 from smriti_backend.settings import Settings
 
 PROVIDER = "google"
@@ -60,8 +61,8 @@ MESSAGES: dict[str, str] = {
     "unverified_email": "This Google account's e-mail address is not verified.",
     "disabled": "Your Smriti account is disabled. Ask an admin to turn it back on.",
     "account_conflict": (
-        "This e-mail already belongs to a Smriti account linked to another Google "
-        "account. Ask an admin."
+        "This e-mail already belongs to another Smriti account (another Google account "
+        "or another organization). Ask an admin."
     ),
 }
 
@@ -73,10 +74,16 @@ class GoogleSignInError(Exception):
         self.domain = domain  # the token's hd, for the audit entry (never the e-mail)
 
 
-def message_for(reason: str, settings: Settings) -> str:
-    return MESSAGES.get(reason, MESSAGES["google_error"]).format(
-        domain=settings.google_allowed_domain
-    )
+def message_for(reason: str, domain: str | None) -> str:
+    return MESSAGES.get(reason, MESSAGES["google_error"]).format(domain=domain or "your company")
+
+
+def sign_in_domains(db: Session, settings: Settings) -> list[str]:
+    """Every organization's Google Workspace domain (plan 22.2)."""
+    from smriti_backend.orgs import config
+
+    found = {config.sign_in_domain(o, settings) for o in db.scalars(select(Organization))}
+    return sorted(d for d in found if d)
 
 
 class GoogleHttp(Protocol):
@@ -181,9 +188,11 @@ def begin(db: Session, settings: Settings, http: GoogleHttp) -> Begun:
         "nonce": nonce,
         "code_challenge": _pkce_challenge(verifier),
         "code_challenge_method": "S256",
-        "hd": settings.google_allowed_domain,  # a hint for Google's account picker only
         "prompt": "select_account",
     }
+    domains = sign_in_domains(db, settings)
+    if len(domains) == 1:  # a hint for Google's account picker only
+        params["hd"] = domains[0]
     endpoint = http.discovery()["authorization_endpoint"]
     return Begun(f"{endpoint}?{urlencode(params)}", browser)
 
@@ -247,20 +256,26 @@ def validate_id_token(
     return claims
 
 
-def check_workspace_account(claims: dict[str, Any], settings: Settings) -> str:
-    """The verified e-mail, if the validated token says it is an account of the allowed
-    Workspace domain. `hd` is set by Google only for Workspace accounts."""
+def check_workspace_account(
+    db: Session, claims: dict[str, Any], settings: Settings
+) -> tuple[str, Organization]:
+    """The verified e-mail and its organization, if the validated token says it is an
+    account of a Workspace domain an organization signs in with (plan 22.2). `hd` is
+    set by Google only for Workspace accounts."""
+    from smriti_backend.orgs.config import organization_for_domain
+
     hd = claims.get("hd")
     if not hd:
         raise GoogleSignInError("missing_domain")
-    if str(hd).lower() != settings.google_allowed_domain.lower():
+    org = organization_for_domain(db, str(hd), settings)
+    if org is None:
         raise GoogleSignInError("wrong_domain", domain=str(hd)[:100])
     if claims.get("email_verified") is not True:
         raise GoogleSignInError("unverified_email", domain=str(hd))
     email = claims.get("email")
     if not isinstance(email, str) or "@" not in email:
         raise GoogleSignInError("unverified_email", domain=str(hd))
-    return email.strip().lower()
+    return email.strip().lower(), org
 
 
 def finish(
@@ -302,8 +317,8 @@ def finish(
     if not isinstance(id_token, str):
         raise GoogleSignInError("google_error")
     claims = validate_id_token(id_token, settings, http, attempt.nonce)
-    email = check_workspace_account(claims, settings)
-    return attempt, claims, email
+    email, org = check_workspace_account(db, claims, settings)
+    return attempt, claims, email, org
 
 
 @dataclass(frozen=True)
@@ -314,7 +329,14 @@ class Resolved:
     made_admin: bool
 
 
-def resolve_user(db: Session, settings: Settings, claims: dict[str, Any], email: str) -> Resolved:
+def resolve_user(
+    db: Session, settings: Settings, claims: dict[str, Any], email: str, org: Organization
+) -> Resolved:
+    """The account in `org` (the organization of the token's domain); an identity or
+    e-mail that belongs to another organization is refused."""
+    from smriti_backend.orgs import config
+
+    domain = config.sign_in_domain(org, settings)
     subject = str(claims["sub"])
     now = datetime.now(UTC)
     identity = db.scalars(
@@ -325,8 +347,10 @@ def resolve_user(db: Session, settings: Settings, claims: dict[str, Any], email:
     if identity is not None:
         user = db.get(User, identity.user_id)
         assert user is not None  # cascade: an identity never outlives its user
+        if user.organization_id != org.id:
+            raise GoogleSignInError("account_conflict", domain=domain)
         if not user.is_active:
-            raise GoogleSignInError("disabled", domain=settings.google_allowed_domain)
+            raise GoogleSignInError("disabled", domain=domain)
         identity.email = email
         identity.last_login_at = now
         return Resolved(user, created=False, linked=False, made_admin=False)
@@ -334,15 +358,17 @@ def resolve_user(db: Session, settings: Settings, claims: dict[str, Any], email:
     created = False
     user = db.scalars(select(User).where(func.lower(User.email) == email)).first()
     if user is not None:
+        if user.organization_id != org.id:
+            raise GoogleSignInError("account_conflict", domain=domain)
         if not user.is_active:
-            raise GoogleSignInError("disabled", domain=settings.google_allowed_domain)
+            raise GoogleSignInError("disabled", domain=domain)
         other = db.scalars(
             select(UserIdentity.id).where(
                 UserIdentity.user_id == user.id, UserIdentity.provider == PROVIDER
             )
         ).first()
         if other is not None:
-            raise GoogleSignInError("account_conflict", domain=settings.google_allowed_domain)
+            raise GoogleSignInError("account_conflict", domain=domain)
     else:
         name = str(claims.get("name") or "").strip()[:200] or email.split("@", 1)[0]
         user = User(
@@ -354,6 +380,7 @@ def resolve_user(db: Session, settings: Settings, claims: dict[str, Any], email:
             auth_provider=PROVIDER,
             external_subject=subject,
             password_hash=None,
+            organization_id=org.id,
         )
         db.add(user)
         db.flush()
@@ -369,7 +396,7 @@ def resolve_user(db: Session, settings: Settings, claims: dict[str, Any], email:
         )
     )
     made_admin = False
-    if email in settings.initial_admin_emails and user.role != Role.ADMIN:
+    if email in config.admin_emails(org, settings) and user.role != Role.ADMIN:
         user.role = Role.ADMIN
         made_admin = True
     db.flush()

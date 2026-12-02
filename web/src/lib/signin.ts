@@ -12,11 +12,12 @@ const MESSAGES: Record<string, string> = {
   unverified_email: "This Google account's e-mail address is not verified.",
   disabled: "Your Smriti account is disabled. Ask an admin to turn it back on.",
   account_conflict:
-    "This e-mail already belongs to a Smriti account linked to another Google account. Ask an admin.",
+    "This e-mail already belongs to another Smriti account (another Google account or another organization). Ask an admin.",
 };
 
-export function signinErrorMessage(reason: string, domain = "eko.co.in"): string {
-  return (MESSAGES[reason] ?? MESSAGES.google_error).replace("{domain}", domain);
+export function signinErrorMessage(reason: string, domain?: string): string {
+  const message = MESSAGES[reason] ?? MESSAGES.google_error;
+  return domain ? message.replace("{domain}", domain) : message.replace(" (…@{domain})", "");
 }
 
 /** Read and remove ?signin_error=… from the address bar (so a reload doesn't repeat it). */

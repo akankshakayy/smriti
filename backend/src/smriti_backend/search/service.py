@@ -95,15 +95,17 @@ def _forms(text: NormalizedText) -> list[list[str]]:
     return [[w] for w in dict.fromkeys([*text.basic, *text.keys]) if _LEXEME.match(w)]
 
 
-def expand(db: Session, query: str) -> list[list[str]]:
+def expand(db: Session, query: str, user: User) -> list[list[str]]:
     """The query's terms: its words and their keys, plus every spelling of a glossary
-    term or person it mentions (multi-word spellings as phrases)."""
+    term or person of `user`'s organization it mentions (multi-word spellings as
+    phrases)."""
     text = normalize(query)
     terms = _forms(text)
     known: list[list[str]] = []
-    for row in db.scalars(select(GlossaryTerm)):
+    org = user.organization_id
+    for row in db.scalars(select(GlossaryTerm).where(GlossaryTerm.organization_id == org)):
         known.append([row.term, *row.aliases])
-    for row in db.scalars(select(Person)):
+    for row in db.scalars(select(Person).where(Person.organization_id == org)):
         known.append([row.name, *row.aliases])
     for names in known:
         if mentions(text, names):
@@ -157,7 +159,7 @@ def _restrict(stmt: Select[Any], db: Session, user: User, filters: Filters) -> S
         stmt = stmt.where(cast(SearchChunk.conversation_id, String).in_(pinned))
     if filters.person_id is not None:
         person = db.get(Person, filters.person_id)
-        if person is None:
+        if person is None or person.organization_id != user.organization_id:
             return stmt.where(literal(False))
         names = [person.name, *person.aliases]
         spoken = [SearchChunk.speakers.contains([n]) for n in names]
@@ -183,7 +185,7 @@ def _restrict(stmt: Select[Any], db: Session, user: User, filters: Filters) -> S
 def keyword_ranking(
     db: Session, user: User, query: str, filters: Filters, limit: int
 ) -> list[uuid.UUID]:
-    terms = expand(db, query)
+    terms = expand(db, query, user)
     if not terms:
         return []
     tsq = func.to_tsquery("simple", tsquery(terms))
@@ -278,7 +280,7 @@ def search(
     if not ranked:
         return results
 
-    terms = expand(db, query)
+    terms = expand(db, query, user)
     headline = (
         func.ts_headline(
             "simple",

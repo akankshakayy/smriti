@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
+from smriti_backend.orgs.models import OrgScopedOptional
 
 
 class SnapshotStatus(StrEnum):
@@ -25,7 +26,7 @@ class SnapshotStatus(StrEnum):
     ERROR = "error"
 
 
-class LLMSnapshot(Base):
+class LLMSnapshot(OrgScopedOptional, Base):
     __tablename__ = "llm_snapshots"
     __table_args__ = (Index("ix_llm_snapshots_template", "template_name", "template_version"),)
 

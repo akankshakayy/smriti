@@ -7,10 +7,11 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
+from smriti_backend.orgs.models import OrgScopedOptional
 from smriti_backend.telemetry.events import EventType
 
 
-class TelemetryEvent(Base):
+class TelemetryEvent(OrgScopedOptional, Base):
     """One thing a person did with Smriti's output. Events about a conversation
     hold its text, so they are deleted with it."""
 

@@ -7,6 +7,10 @@ control is applied in SQL before any row is retrieved (CLAUDE.md rule 4).
     stmt = select(TranscriptSegment)
     stmt = restrict_to_accessible(stmt, user, TranscriptSegment.conversation_id)
 
+Organizations (plan 22.1): every result is limited to the user's own organization,
+whatever the grants say (the database also refuses a share or grant across
+organizations), so no query built on these helpers can cross organizations.
+
 Who can access what:
 - owner: everything about their own conversations
 - shared users: what their grant's level allows (viewer or editor)
@@ -53,15 +57,17 @@ def direct_conversation_ids(
     return union(owned, shared)
 
 
-def accessible_conversation_ids(
-    user: User, level: AccessLevel = AccessLevel.VIEWER
-) -> Select[Any] | CompoundSelect:
-    """SQL selecting the ids of conversations `user` can access at `level` or above."""
-    direct = direct_conversation_ids(user, level)
+def accessible_conversation_ids(user: User, level: AccessLevel = AccessLevel.VIEWER) -> Select[Any]:
+    """SQL selecting the ids of conversations `user` can access at `level` or above,
+    in `user`'s organization only."""
+    ids: Select[Any] | CompoundSelect = direct_conversation_ids(user, level)
     if user.role == Role.ADMIN and level == AccessLevel.VIEWER:
         # Break-glass is read-only, and only while the user is still an admin.
-        return union(direct, active_break_glass(user))
-    return direct
+        ids = union(ids, active_break_glass(user))
+    return select(Conversation.id).where(
+        Conversation.organization_id == user.organization_id,
+        Conversation.id.in_(ids),
+    )
 
 
 def restrict_to_accessible(
@@ -81,6 +87,8 @@ def restrict_to_accessible(
 def access_level(db: Session, user: User, conversation: Conversation) -> AccessLevel | None:
     """The level `user` has on `conversation` (for showing what they may do; enforcement
     stays in `restrict_to_accessible`)."""
+    if conversation.organization_id != user.organization_id:
+        return None
     if conversation.owner_id == user.id:
         return AccessLevel.OWNER
     grant = db.scalar(

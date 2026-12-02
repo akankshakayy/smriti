@@ -6,9 +6,10 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base
+from smriti_backend.orgs.models import OrgScoped
 
 
-class InstructionFlag(Base):
+class InstructionFlag(OrgScoped, Base):
     """A transcript segment that looks like an instruction to an AI (plan 6.3).
     A flag never changes or hides the text; it makes the attempt visible."""
 

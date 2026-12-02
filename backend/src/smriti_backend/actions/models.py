@@ -33,6 +33,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
+from smriti_backend.orgs.models import OrgScoped
 
 
 class ActionStatus(StrEnum):
@@ -67,7 +68,7 @@ class Acceptance(StrEnum):
 BINDING = frozenset({Acceptance.BINDING, Acceptance.ACCEPTED})
 
 
-class ActionPoint(Base):
+class ActionPoint(OrgScoped, Base):
     __tablename__ = "action_points"
     __table_args__ = (
         # AI-made action points (no human creator) must cite their evidence (rule 3).
@@ -110,7 +111,7 @@ class ActionPoint(Base):
     close_reason: Mapped[str | None] = mapped_column(Text)
 
 
-class ActionPointAssignee(Base):
+class ActionPointAssignee(OrgScoped, Base):
     __tablename__ = "action_point_assignees"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -140,7 +141,7 @@ class ActionPointAssignee(Base):
     )
 
 
-class ActionPointDeadline(Base):
+class ActionPointDeadline(OrgScoped, Base):
     __tablename__ = "action_point_deadlines"
     __table_args__ = (
         CheckConstraint(
@@ -181,7 +182,7 @@ class ActionPointDeadline(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class ActionPointDependency(Base):
+class ActionPointDependency(OrgScoped, Base):
     """`action_point_id` is blocked by `blocked_by_id`."""
 
     __tablename__ = "action_point_dependencies"
@@ -199,7 +200,7 @@ class ActionPointDependency(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class ActionPointMention(Base):
+class ActionPointMention(OrgScoped, Base):
     __tablename__ = "action_point_mentions"
     __table_args__ = (UniqueConstraint("action_point_id", "conversation_id"),)
 
@@ -216,7 +217,7 @@ class ActionPointMention(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class ActionExtraction(Base):
+class ActionExtraction(OrgScoped, Base):
     """One extraction per transcript version (plan 10.3): the LLM calls made and
     what was dropped and why (no citation, unsupported by the verifier, a name
     not said, a deadline not said, ...)."""
@@ -244,7 +245,7 @@ class ProposalState(StrEnum):
     REJECTED = "rejected"
 
 
-class StatusProposal(Base):
+class StatusProposal(OrgScoped, Base):
     """A status change for an action point, proposed from what a later meeting said
     (plan 10.6). The AI is the maker; a person (the assignee or an editor of the
     meeting) is the checker: nothing changes status until they confirm."""
@@ -284,7 +285,7 @@ class StatusProposal(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class ActionFollowUp(Base):
+class ActionFollowUp(OrgScoped, Base):
     """One follow-up pass per transcript version (plan 10.6): which action points
     were considered and why, the LLM calls, and what was dropped."""
 

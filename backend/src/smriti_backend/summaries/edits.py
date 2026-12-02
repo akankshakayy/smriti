@@ -15,9 +15,10 @@ from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from smriti_backend.db import Base
+from smriti_backend.orgs.models import OrgScoped
 
 
-class SummaryItemEdit(Base):
+class SummaryItemEdit(OrgScoped, Base):
     __tablename__ = "summary_item_edits"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)

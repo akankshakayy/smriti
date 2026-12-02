@@ -68,6 +68,13 @@ def sessions(test_engine: Engine) -> Iterator[sessionmaker[Session]]:
     tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
     with test_engine.begin() as conn:
         conn.execute(text(f"TRUNCATE {tables} CASCADE"))
+        # The operator organization the migration creates ("Eko", plan 22.1).
+        conn.execute(
+            text(
+                "INSERT INTO organizations (id, slug, name, is_operator) "
+                "VALUES (gen_random_uuid(), 'eko', 'Eko', true)"
+            )
+        )
     yield sessionmaker(test_engine, expire_on_commit=False)
 
 

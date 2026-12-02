@@ -21,6 +21,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
+from smriti_backend.orgs.models import OrgScoped
 
 
 class QuestionStatus(StrEnum):
@@ -40,7 +41,7 @@ DONE = frozenset(
 )
 
 
-class Question(Base):
+class Question(OrgScoped, Base):
     __tablename__ = "qa_questions"
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -73,7 +74,7 @@ class Question(Base):
     error: Mapped[str | None] = mapped_column(Text)
 
 
-class QuestionSource(Base):
+class QuestionSource(OrgScoped, Base):
     """A meeting an answer cites (or was asked about)."""
 
     __tablename__ = "qa_question_sources"

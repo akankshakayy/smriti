@@ -49,7 +49,12 @@ def list_requests(
     request: Request,
     request_status: Annotated[RequestStatus | None, Query(alias="status")] = None,
 ) -> list[ApprovalRequest]:
-    stmt = select(ApprovalRequest).order_by(ApprovalRequest.created_at.desc()).limit(500)
+    stmt = (
+        select(ApprovalRequest)
+        .where(ApprovalRequest.organization_id == admin.organization_id)
+        .order_by(ApprovalRequest.created_at.desc())
+        .limit(500)
+    )
     if request_status is not None:
         stmt = stmt.where(ApprovalRequest.status == request_status)
     rows = list(db.scalars(stmt))
@@ -75,8 +80,11 @@ def decide_request(
     request: Request,
 ) -> ApprovalRequest:
     """Approve (the change is applied now) or reject another admin's request.
-    403: it is your own; 404: no such request; 409: already decided or can no
-    longer be applied."""
+    403: it is your own; 404: no such request (or another organization's); 409:
+    already decided or can no longer be applied."""
+    found = db.get(ApprovalRequest, request_id)
+    if found is None or found.organization_id != admin.organization_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="request not found")
     try:
         row = decide(
             db,

@@ -5,6 +5,7 @@ import { BrowserRouter, Link, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { Layout } from "./components/Layout";
 import { Backdrop, Empty, Loading } from "./components/ui";
+import { AdminOrganizationPage } from "./pages/AdminOrganizationPage";
 import { AdminPerformancePage } from "./pages/AdminPerformancePage";
 import { AdminStatusPage } from "./pages/AdminStatusPage";
 import { AdminUsersPage } from "./pages/AdminUsersPage";
@@ -75,6 +76,14 @@ function SignedInApp() {
             element={
               <AdminOnly>
                 <AdminPerformancePage />
+              </AdminOnly>
+            }
+          />
+          <Route
+            path="admin/organization"
+            element={
+              <AdminOnly>
+                <AdminOrganizationPage />
               </AdminOnly>
             }
           />

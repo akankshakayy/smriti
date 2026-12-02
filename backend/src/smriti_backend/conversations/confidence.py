@@ -22,12 +22,13 @@ from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
 from smriti_backend.conversations.models import Transcript, TranscriptKind, TranscriptSegment
 from smriti_backend.db import Base
+from smriti_backend.orgs.models import OrgScoped
 from smriti_backend.storage import Storage
 
 Word = list  # [start_ms, end_ms, word, probability]
 
 
-class SegmentWords(Base):
+class SegmentWords(OrgScoped, Base):
     __tablename__ = "segment_words"
 
     segment_id: Mapped[uuid.UUID] = mapped_column(

@@ -83,9 +83,10 @@ def create_invited_user(
     email: str,
     username: str | None = None,
     role: Role = Role.MEMBER,
+    organization_id: uuid.UUID | None = None,
 ) -> User:
     """A local account with no password yet (it cannot sign in until the person sets
-    one through a link)."""
+    one through a link), in `organization_id` (None: the operator organization)."""
     email = normalize_email(email)
     if session.scalars(select(User.id).where(func.lower(User.email) == email.lower())).first():
         raise EmailTakenError(f"{email!r} already has an account")
@@ -108,6 +109,8 @@ def create_invited_user(
         password_hash=None,
         is_active=True,
     )
+    if organization_id is not None:
+        user.organization_id = organization_id
     session.add(user)
     session.flush()
     return user

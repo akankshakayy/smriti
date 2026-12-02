@@ -135,7 +135,11 @@ def list_grants(
 ) -> list[GrantOut]:
     """Every admin's grants, newest first (for the weekly review)."""
     now = _now(db)
-    stmt = select(BreakGlassGrant).order_by(BreakGlassGrant.created_at.desc())
+    stmt = (
+        select(BreakGlassGrant)
+        .where(BreakGlassGrant.organization_id == admin.organization_id)
+        .order_by(BreakGlassGrant.created_at.desc())
+    )
     if active_only:
         stmt = stmt.where(BreakGlassGrant.revoked_at.is_(None), BreakGlassGrant.expires_at > now)
     rows = db.scalars(stmt.limit(500)).all()
@@ -153,9 +157,9 @@ def list_grants(
 
 @router.post("/{grant_id}/revoke", response_model=GrantOut)
 def revoke(grant_id: uuid.UUID, admin: AdminUser, db: DbSession, request: Request) -> GrantOut:
-    """End a grant now (any admin may end any grant)."""
+    """End a grant now (any admin of the organization may end any of its grants)."""
     row = db.get(BreakGlassGrant, grant_id, with_for_update=True)
-    if row is None:
+    if row is None or row.organization_id != admin.organization_id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="grant not found")
     now = _now(db)
     if row.revoked_at is None and row.expires_at > now:

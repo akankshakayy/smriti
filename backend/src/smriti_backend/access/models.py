@@ -6,6 +6,7 @@ from sqlalchemy import DateTime, ForeignKey, Index, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
+from smriti_backend.orgs.models import OrgScoped
 
 
 class AccessLevel(StrEnum):
@@ -23,7 +24,7 @@ class AccessLevel(StrEnum):
         return [level for level in AccessLevel if level.rank >= self.rank]
 
 
-class ConversationAccess(Base):
+class ConversationAccess(OrgScoped, Base):
     """A grant of access to one conversation for one user (sharing)."""
 
     __tablename__ = "conversation_access"
@@ -39,7 +40,7 @@ class ConversationAccess(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
-class BreakGlassGrant(Base):
+class BreakGlassGrant(OrgScoped, Base):
     """Break-glass: an admin's time-limited, read-only access to one conversation,
     requested with a written reason (admins cannot read meeting content otherwise).
     Active while `revoked_at` is NULL and `expires_at` is in the future (checked by

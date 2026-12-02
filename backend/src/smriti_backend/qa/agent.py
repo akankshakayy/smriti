@@ -186,7 +186,8 @@ class QAAgent:
         search tool applies the same limit in SQL, the gateway refuses anything else."""
         if not getattr(self._gateway, "is_cloud", False):
             return switches
-        scope = llm_cloud_scope(get_settings()) or frozenset()
+        with self._sessions() as db:
+            scope = llm_cloud_scope(get_settings(), db) or frozenset()
         if switches.meetings is not None:  # also a "my work" question: both limits
             scope = scope & switches.meetings
         return replace(switches, meetings=scope)

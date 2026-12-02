@@ -40,6 +40,7 @@ from smriti_backend.killswitch.models import AppSetting
 from smriti_backend.llm.models import LLMSnapshot
 from smriti_backend.metrics.models import EvalRun, TranscriptionRun
 from smriti_backend.notifications.models import Notification
+from smriti_backend.orgs.models import Organization
 from smriti_backend.pii.models import PiiScreening, PiiSpan
 from smriti_backend.qa.models import Question, QuestionSource
 from smriti_backend.recordings.models import AudioTrack, TrackChunk
@@ -81,6 +82,7 @@ __all__ = [
     "AgentRun",
     "AgentStep",
     "AppSetting",
+    "Organization",
     "ApprovalRequest",
     "ProviderUsageDay",
     "AudioTrack",

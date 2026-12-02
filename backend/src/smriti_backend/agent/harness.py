@@ -360,7 +360,10 @@ def decide(
     with sessions.begin() as db:
         approval = db.get(ToolApproval, approval_id, with_for_update=True)
         if approval is None or not (
-            decider.role == Role.ADMIN or approval.requested_for == decider.id
+            approval.requested_for == decider.id
+            or (  # an admin of the same organization only (plan 22.1)
+                decider.role == Role.ADMIN and approval.organization_id == decider.organization_id
+            )
         ):
             raise LookupError("approval not found")
         if approval.status != ApprovalStatus.PENDING:

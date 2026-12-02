@@ -225,7 +225,11 @@ def rename(
     _check_not_me(meeting, label)
     if user_id is not None:
         person = db.get(User, user_id)
-        if person is None or not person.is_active:
+        if (
+            person is None
+            or not person.is_active
+            or person.organization_id != meeting.conversation.organization_id
+        ):
             raise SpeakerEditError("no such user")
         display_name = display_name or person.display_name or person.username
     if not display_name or not display_name.strip():
@@ -234,7 +238,7 @@ def rename(
     if user_id is None:
         from smriti_backend.actions.assignment import resolve_person
 
-        user_id, _ = resolve_person(db, display_name)
+        user_id, _ = resolve_person(db, display_name, meeting.conversation.organization_id)
     before = named.display_name if named else None
     if named is None:
         named = SpeakerName(

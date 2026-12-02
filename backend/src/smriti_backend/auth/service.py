@@ -46,7 +46,9 @@ def create_local_user(
     password: str,
     display_name: str | None = None,
     role: Role = Role.MEMBER,
+    organization_id: uuid.UUID | None = None,
 ) -> User:
+    """`organization_id` None: the operator organization (the database default)."""
     username = normalize_username(username)
     if not USERNAME_PATTERN.match(username):
         raise InvalidUsernameError(
@@ -62,6 +64,8 @@ def create_local_user(
         password_hash=hash_password(password),
         is_active=True,
     )
+    if organization_id is not None:
+        user.organization_id = organization_id
     session.add(user)
     session.flush()
     return user

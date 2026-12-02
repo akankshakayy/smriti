@@ -42,6 +42,12 @@ from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import AdminUser
 from smriti_backend.llm.models import LLMSnapshot, SnapshotStatus
+from smriti_backend.orgs.scope import (
+    OperatorAdmin,
+    admin_may_see,
+    is_operator_admin,
+    visible_to_admin,
+)
 from smriti_backend.telemetry.events import EventType
 from smriti_backend.telemetry.models import TelemetryEvent
 from smriti_backend.telemetry.router import Telemetry
@@ -121,7 +127,13 @@ def list_events(
     limit: Limit = 100,
 ) -> list[EventOut]:
     """Newest first; page with `before` = the last row's occurred_at."""
-    stmt = select(TelemetryEvent).order_by(TelemetryEvent.occurred_at.desc()).limit(limit)
+    operator = is_operator_admin(db, admin)
+    stmt = (
+        select(TelemetryEvent)
+        .where(visible_to_admin(TelemetryEvent.organization_id, admin, operator))
+        .order_by(TelemetryEvent.occurred_at.desc())
+        .limit(limit)
+    )
     if event_type is not None:
         stmt = stmt.where(TelemetryEvent.event_type == event_type)
     if conversation_id is not None:
@@ -141,7 +153,7 @@ def list_events(
 @router.get("/events/{event_id}", response_model=EventOut)
 def get_event(event_id: uuid.UUID, admin: AdminUser, db: DbSession, request: Request) -> EventOut:
     row = db.get(TelemetryEvent, event_id)
-    if row is None:
+    if row is None or not admin_may_see(row.organization_id, admin, is_operator_admin(db, admin)):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="event not found")
     unseal = Unsealer(db, admin, [row.conversation_id])
     out = _event_out(row, unseal)
@@ -151,8 +163,9 @@ def get_event(event_id: uuid.UUID, admin: AdminUser, db: DbSession, request: Req
 
 
 @router.get("/telemetry/stats", response_model=TelemetryStatsOut)
-def telemetry_stats(admin: AdminUser, telemetry: Telemetry) -> TelemetryStatsOut:
-    """The background writer's counters since this API process started."""
+def telemetry_stats(admin: OperatorAdmin, telemetry: Telemetry) -> TelemetryStatsOut:
+    """The background writer's counters since this API process started (install-wide:
+    operator admins only)."""
     s = telemetry.stats
     return TelemetryStatsOut(
         pending=telemetry.pending(),
@@ -215,7 +228,13 @@ def list_snapshots(
     limit: Limit = 100,
 ) -> list[LLMSnapshot]:
     """Newest first, without the prompt and reply (GET /admin/snapshots/{id} has them)."""
-    stmt = select(LLMSnapshot).order_by(LLMSnapshot.created_at.desc()).limit(limit)
+    operator = is_operator_admin(db, admin)
+    stmt = (
+        select(LLMSnapshot)
+        .where(visible_to_admin(LLMSnapshot.organization_id, admin, operator))
+        .order_by(LLMSnapshot.created_at.desc())
+        .limit(limit)
+    )
     if purpose is not None:
         stmt = stmt.where(LLMSnapshot.purpose == purpose)
     if template_name is not None:
@@ -238,7 +257,7 @@ def get_snapshot(
     snapshot_id: uuid.UUID, admin: AdminUser, db: DbSession, request: Request
 ) -> SnapshotOut:
     row = db.get(LLMSnapshot, snapshot_id)
-    if row is None:
+    if row is None or not admin_may_see(row.organization_id, admin, is_operator_admin(db, admin)):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="snapshot not found")
     unseal = Unsealer(db, admin, [row.conversation_id])
     full = unseal.full(row.conversation_id)
@@ -294,9 +313,10 @@ def list_tools(admin: AdminUser, db: DbSession) -> list[ToolOut]:
 
 @router.patch("/tools/{name}", response_model=ToolOut)
 def set_tool_enabled(
-    name: str, body: ToolUpdate, admin: AdminUser, db: DbSession, request: Request
+    name: str, body: ToolUpdate, admin: OperatorAdmin, db: DbSession, request: Request
 ) -> ToolOut:
-    """The kill switch: takes effect on the next call, in every process."""
+    """The kill switch: takes effect on the next call, in every process. Install-wide:
+    operator admins only."""
     _tool_out(db, name)  # 404 for unknown tools
     setting = db.get(ToolSetting, name, with_for_update=True)
     if setting is None:
@@ -389,7 +409,13 @@ def list_runs(
     before: datetime | None = None,
     limit: Limit = 100,
 ) -> list[RunOut]:
-    stmt = select(AgentRun).order_by(AgentRun.created_at.desc()).limit(limit)
+    operator = is_operator_admin(db, admin)
+    stmt = (
+        select(AgentRun)
+        .where(visible_to_admin(AgentRun.organization_id, admin, operator))
+        .order_by(AgentRun.created_at.desc())
+        .limit(limit)
+    )
     if run_status is not None:
         stmt = stmt.where(AgentRun.status == run_status)
     if user_id is not None:
@@ -410,6 +436,10 @@ def list_runs(
 def get_run(run_id: uuid.UUID, admin: AdminUser, db: DbSession, request: Request) -> RunDetailOut:
     """A run with every step, in order; each step's snapshot is at /admin/snapshots/{id}."""
     run = db.get(AgentRun, run_id)
+    if run is not None and not admin_may_see(
+        run.organization_id, admin, is_operator_admin(db, admin)
+    ):
+        run = None
     if run is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="agent run not found")
     steps = db.scalars(
@@ -431,7 +461,12 @@ def list_approvals(
     approval_status: Annotated[ApprovalStatus | None, Query(alias="status")] = None,
     limit: Limit = 100,
 ) -> list[ApprovalOut]:
-    stmt = select(ToolApproval).order_by(ToolApproval.created_at.desc()).limit(limit)
+    stmt = (
+        select(ToolApproval)
+        .where(ToolApproval.organization_id == admin.organization_id)
+        .order_by(ToolApproval.created_at.desc())
+        .limit(limit)
+    )
     if approval_status is not None:
         stmt = stmt.where(ToolApproval.status == approval_status)
     rows = list(db.scalars(stmt))

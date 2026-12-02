@@ -17,10 +17,11 @@ S = TypeVar("S", bound=Select[Any])
 def restrict_action_points(stmt: S, user: User) -> S:
     mine = select(ActionPointAssignee.action_point_id).where(ActionPointAssignee.user_id == user.id)
     return stmt.where(
+        ActionPoint.organization_id == user.organization_id,  # plan 22.1
         or_(
             ActionPoint.origin_conversation_id.in_(accessible_conversation_ids(user)),
             ActionPoint.id.in_(mine),
-        )
+        ),
     )
 
 

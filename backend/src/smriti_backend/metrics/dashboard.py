@@ -2,14 +2,15 @@
 across meetings in a date range. Numbers, ids and provider/model/prompt names
 only; error types, never messages."""
 
+import uuid
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from smriti_backend.asr_usage import usage as sarvam_usage
 from smriti_backend.cloud import CLOUD_ASR_PROVIDERS
@@ -78,8 +79,18 @@ def dashboard(
     start: date | None = None,
     end: date | None = None,
     now: datetime | None = None,
+    *,
+    organization_id: uuid.UUID,
+    operator: bool = False,
 ) -> dict[str, Any]:
+    """One organization's numbers (plan 22.1). Install-level rows (jobs and LLM calls
+    about no meeting) and the Sarvam meter count only for the operator."""
     tz = ZoneInfo(settings.local_timezone)
+
+    def own(column: InstrumentedAttribute[Any]) -> ColumnElement[bool]:
+        mine: ColumnElement[bool] = column == organization_id
+        return or_(mine, column.is_(None)) if operator else mine
+
     now = now or datetime.now(UTC)
     lo, hi, first_day, last_day = window(start, end, tz, now.astimezone(tz).date())
     rates = Rates.of(settings)
@@ -92,6 +103,7 @@ def dashboard(
         db.execute(
             select(Conversation.id, Conversation.created_at)
             .where(Conversation.created_at >= lo, Conversation.created_at < hi)
+            .where(Conversation.organization_id == organization_id)
             .order_by(Conversation.created_at)
         ).all()
     )
@@ -160,7 +172,9 @@ def dashboard(
                 LLMSnapshot.template_version,
                 LLMSnapshot.purpose,
                 LLMSnapshot.created_at,
-            ).where(LLMSnapshot.created_at >= lo, LLMSnapshot.created_at < hi)
+            )
+            .where(LLMSnapshot.created_at >= lo, LLMSnapshot.created_at < hi)
+            .where(own(LLMSnapshot.organization_id))
         ).all()
     )
     by_model: dict[tuple[str, str], list[tuple[Any, ...]]] = defaultdict(list)
@@ -181,13 +195,18 @@ def dashboard(
     }
 
     # --- pipeline health: jobs created in range, and the queue now ------------------
-    jobs = list(db.scalars(select(Job).where(Job.created_at >= lo, Job.created_at < hi)))
+    jobs = list(
+        db.scalars(
+            select(Job).where(Job.created_at >= lo, Job.created_at < hi, own(Job.organization_id))
+        )
+    )
     errors: dict[str, Counter[str]] = defaultdict(Counter)
     for props in db.scalars(
         select(TelemetryEvent.properties).where(
             TelemetryEvent.event_type == EventType.PIPELINE_STAGE_FINISHED,
             TelemetryEvent.occurred_at >= lo,
             TelemetryEvent.occurred_at < hi,
+            own(TelemetryEvent.organization_id),
         )
     ):
         if props.get("error") and props.get("outcome") in ("retry", "failed"):
@@ -217,11 +236,16 @@ def dashboard(
     queue_now = dict(
         db.execute(
             select(Job.stage, func.count())
-            .where(Job.status == JobStatus.PENDING)
+            .where(Job.status == JobStatus.PENDING, own(Job.organization_id))
             .group_by(Job.stage)
         ).all()
     )
-    running_now = db.scalar(select(func.count()).where(Job.status == JobStatus.RUNNING)) or 0
+    running_now = (
+        db.scalar(
+            select(func.count()).where(Job.status == JobStatus.RUNNING, own(Job.organization_id))
+        )
+        or 0
+    )
     slowest = sorted(
         (s for s in stages if s["avg_run_ms"] is not None),
         key=lambda s: -(s["avg_run_ms"] or 0),
@@ -242,7 +266,9 @@ def dashboard(
             TranscriptionRun.billed_seconds,
             TranscriptionRun.recognition_ms,
             TranscriptionRun.audio_ms,
-        ).where(TranscriptionRun.created_at >= lo, TranscriptionRun.created_at < hi)
+        )
+        .where(TranscriptionRun.created_at >= lo, TranscriptionRun.created_at < hi)
+        .where(TranscriptionRun.organization_id == organization_id)
     ):
         d = day(created)
         audio_day[d] += (audio or 0) / 3_600_000
@@ -367,7 +393,10 @@ def dashboard(
                 "onprem_inr_per_compute_hour": rates.onprem_inr_per_compute_hour,
                 "usd_to_inr": rates.usd_to_inr,
             },
-            "sarvam_meter": {
+            # Install-wide (the Sarvam account): the operator only.
+            "sarvam_meter": None
+            if not operator
+            else {
                 "today_hours": meter.today_hours,
                 "month_hours": meter.month_hours,
                 "budget_hours": meter.budget_hours,

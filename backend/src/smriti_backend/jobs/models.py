@@ -8,9 +8,10 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base
 from smriti_backend.jobs.states import JobStatus, check_transition
+from smriti_backend.orgs.models import OrgScopedOptional
 
 
-class Job(Base):
+class Job(OrgScopedOptional, Base):
     """One pipeline stage to run, e.g. transcribe or summarize one meeting."""
 
     __tablename__ = "jobs"

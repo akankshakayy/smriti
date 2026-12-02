@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
+from smriti_backend.orgs.models import OrgScoped
 
 
 class RequestStatus(StrEnum):
@@ -16,7 +17,7 @@ class RequestStatus(StrEnum):
     REJECTED = "rejected"
 
 
-class ApprovalRequest(Base):
+class ApprovalRequest(OrgScoped, Base):
     """A change proposed by one user (the maker) that only another user (the
     checker) may approve or reject. The database refuses a decision by the maker."""
 
