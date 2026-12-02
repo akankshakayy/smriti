@@ -128,6 +128,8 @@ def test_states_attempts_and_errors(
         "next_attempt_at": None,
         "started_at": None,
         "finished_at": None,
+        "waiting_for": None,
+        "waiting_until": None,
     }
 
     queue.mark_succeeded(CLAIMS[uuid.UUID(by_stage(body)["diarize"]["job_id"])])

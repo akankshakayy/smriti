@@ -14,12 +14,13 @@ def hang(payload: dict[str, Any]) -> None:
 
 
 def usage_limited(payload: dict[str, Any]) -> None:
-    """Fails like Claude at its usage limit, resetting at payload["until"]."""
+    """Fails like an AI provider at its usage limit, resetting at payload["until"]
+    (any exception with `resets_at` counts, as Claude's does)."""
     from datetime import datetime
 
-    from smriti_backend.llm.claude_cli import ClaudeUsageLimitError
-
-    raise ClaudeUsageLimitError("usage limit", resets_at=datetime.fromisoformat(payload["until"]))
+    error = RuntimeError("usage limit")
+    error.resets_at = datetime.fromisoformat(payload["until"])  # type: ignore[attr-defined]
+    raise error
 
 
 def crash(payload: dict[str, Any]) -> None:
