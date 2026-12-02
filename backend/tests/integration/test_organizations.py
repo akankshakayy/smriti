@@ -49,6 +49,8 @@ from .test_google_signin import (  # noqa: F401  (fixtures)
     start,
 )
 from .test_qa import PromptAwareClient, make_agent, plan_dmt, support_all
+from .test_retranscribe import meeting as transcribed_meeting
+from .test_retranscribe import use
 from .test_search import meeting, run
 
 pytestmark = pytest.mark.integration
@@ -396,6 +398,31 @@ def test_install_wide_switches_belong_to_the_operator(
         "/admin/ai", json={"enabled": True, "reason": "back on after the test"}, headers=eko
     )
     assert on.status_code == 200
+
+
+def test_retranscribe_stays_inside_the_organization(
+    client: TestClient, world: dict[str, Any], sessions: sessionmaker[Session]
+) -> None:
+    eko, _ = transcribed_meeting(sessions, world["alice"], "credits_exhausted")
+    acme, _ = transcribed_meeting(sessions, world["mallory"], "outage")
+    use(client, environment="development", asr_providers=("sarvam", "faster_whisper"))
+    acme_admin, eko_admin = world["acme_admin"].headers, world["eko_admin"].headers
+
+    def one(cid: uuid.UUID, headers: dict[str, str]) -> int:
+        url = f"/conversations/{cid}/retranscribe"
+        return client.post(url, json={"provider": "sarvam"}, headers=headers).status_code
+
+    assert one(eko, acme_admin) == 404  # not even its existence
+    assert one(acme, eko_admin) == 404
+    for headers, mine in ((acme_admin, acme), (eko_admin, eko)):
+        listed = client.get("/admin/fallback-meetings", headers=headers).json()
+        assert [m["conversation_id"] for m in listed] == [str(mine)]
+    bulk = client.post(
+        "/admin/retranscribe", json={"conversation_ids": [str(eko)]}, headers=acme_admin
+    ).json()
+    assert bulk == [
+        {"conversation_id": str(eko), "queued": False, "job_id": None, "reason": "not found"}
+    ]
 
 
 # --- per-organization settings ------------------------------------------------------------
