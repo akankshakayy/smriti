@@ -47,6 +47,11 @@ FROM_ENV = (
     "INITIAL_ADMIN_EMAILS",
     "ADMIN_BOOTSTRAP_EMAIL",
     "BREAK_GLASS_ADMIN_EMAIL",
+    # The Indic worker's service token (10.17): made once in the laptop's .env by
+    # scripts/indic_worker_host.py token (it also goes to the host's .env).
+    "INDIC_WORKER_TOKEN",
+    # A one-time start-up action (docs/deployment.md), e.g. re-transcribe one meeting.
+    "OPS_RETRANSCRIBE",
 )
 
 

@@ -34,7 +34,13 @@ class FakeQueue:
         self.jobs.append(ClaimedJob(job_id, stage, payload, 1, max_attempts or 3, uuid.uuid4()))
         return job_id
 
-    def claim_next(self, skip_stages: Collection[str] = ()) -> ClaimedJob | None:
+    def is_cancelled(self, job: ClaimedJob) -> bool:
+        return False
+
+    def mark_timed_out(self, job: ClaimedJob, limit_seconds: float) -> JobStatus | None:
+        return self.mark_failed(job, "StageTimeLimitError", retryable=False)
+
+    def claim_next(self, skip_stages: Collection[str] = (), **_: object) -> ClaimedJob | None:
         for i, job in enumerate(self.jobs):
             if job.stage not in skip_stages:
                 return self.jobs.pop(i)

@@ -59,6 +59,10 @@ class Job(OrgScopedOptional, Base):
     lease_token: Mapped[uuid.UUID | None]
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Who cancelled it (NULL: the pipeline itself, e.g. handed to a fallback provider).
+    cancelled_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
 
     def transition(self, target: JobStatus) -> None:
         """Change status, enforcing the state machine. Always use this, never assign status."""

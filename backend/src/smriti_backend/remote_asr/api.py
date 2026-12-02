@@ -1,0 +1,366 @@
+"""The API the Indic worker calls (service token, `Authorization: Bearer <token>`).
+
+The token can only do this: claim its organization's remote transcription jobs,
+fetch the audio of a job it holds, renew the job (and hear that it was cancelled),
+and send back the result or a failure. Every claim, audio fetch, result and failure
+is audited (actor: none; the token id in the details). A revoked or unknown token
+gets 401 (audited as denied); another organization's job answers 404.
+
+- POST /worker/transcription/claim -> 204, or the job (id, lease, tracks, settings)
+- GET  /worker/transcription/jobs/{id}/tracks/{track_id}   (X-Lease-Token)
+- POST /worker/transcription/jobs/{id}/heartbeat -> {"continue": false} once the job
+  was cancelled or is no longer this worker's
+- POST /worker/transcription/jobs/{id}/result
+- POST /worker/transcription/jobs/{id}/fail
+"""
+
+import json
+import logging
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated, Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from smriti_backend.api.deps import AppJobQueue, AppSettings, DbSession, SessionFactory
+from smriti_backend.audit.logger import record, record_now
+from smriti_backend.audit.models import AuditAction, AuditOutcome
+from smriti_backend.conversations.models import Conversation
+from smriti_backend.jobs import ClaimedJob, Job, JobStatus
+from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.remote_asr.models import SCOPE_TRANSCRIPTION, ServiceToken
+from smriti_backend.remote_asr.service import (
+    INGEST_STAGE,
+    PROVIDER,
+    REMOTE_STAGE,
+    find_token,
+    hand_over,
+    result_key,
+    strip_embeddings,
+)
+from smriti_backend.speaker_id.matching import score_speakers
+from smriti_backend.storage import get_storage
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/worker/transcription", tags=["remote worker"])
+_bearer = HTTPBearer(auto_error=False)
+CHUNK = 1 << 20
+
+
+def service_token(
+    db: DbSession,
+    factory: SessionFactory,
+    request: Request,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
+) -> ServiceToken:
+    row = find_token(db, credentials.credentials) if credentials else None
+    if row is None or row.scope != SCOPE_TRANSCRIPTION:
+        record_now(
+            factory,
+            actor_id=None,
+            action=AuditAction.READ,
+            resource_type="service_token",
+            outcome=AuditOutcome.DENIED,
+            details={"reason": "unknown or revoked token" if credentials else "no token"},
+            request=request,
+        )
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            detail="invalid service token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    row.last_seen_at = datetime.now(UTC)
+    db.commit()
+    return row
+
+
+Token = Annotated[ServiceToken, Depends(service_token)]
+
+
+def _audit(
+    db: DbSession, token: ServiceToken, action: AuditAction, what: str, rid: object, **d: object
+) -> None:
+    record(
+        db,
+        actor_id=None,
+        action=action,
+        resource_type=what,
+        resource_id=rid,
+        details={"service_token": str(token.id), **d},
+    )
+
+
+def _held_job(db: DbSession, token: ServiceToken, job_id: uuid.UUID, lease: str) -> Job:
+    """The job, locked, if it is this organization's remote job and the lease holds."""
+    job = db.get(Job, job_id, with_for_update=True)
+    if job is None or job.stage != REMOTE_STAGE or job.organization_id != token.organization_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="job not found")
+    if job.status != JobStatus.RUNNING or str(job.lease_token) != lease:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="this lease no longer holds the job")
+    return job
+
+
+def _claimed(job: Job) -> ClaimedJob:
+    assert job.lease_token is not None
+    return ClaimedJob(
+        job.id, job.stage, dict(job.payload), job.attempts, job.max_attempts, job.lease_token
+    )
+
+
+class TrackOut(BaseModel):
+    track_id: uuid.UUID
+    source: str
+    sha256: str
+    size_bytes: int | None
+
+
+class ClaimOut(BaseModel):
+    job_id: uuid.UUID
+    lease_token: uuid.UUID
+    conversation_id: uuid.UUID
+    meeting_type: str
+    attempt: int
+    tracks: list[TrackOut]
+    # How to cut and pad speaker turns (from the app's settings).
+    pad_ms: int
+    merge_gap_ms: int
+    max_cut_seconds: float
+    max_speaker_seconds: float
+    heartbeat_seconds: float
+
+
+@router.post("/claim", response_model=ClaimOut, responses={204: {"description": "no work"}})
+def claim(
+    token: Token, db: DbSession, queue: AppJobQueue, settings: AppSettings
+) -> ClaimOut | Response:
+    claimed = queue.claim_next(only_stages=[REMOTE_STAGE], organization_id=token.organization_id)
+    if claimed is None:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    cid = uuid.UUID(claimed.payload["conversation_id"])
+    conversation = db.get(Conversation, cid)
+    tracks = db.scalars(
+        select(AudioTrack).where(AudioTrack.conversation_id == cid).order_by(AudioTrack.source)
+    ).all()
+    _audit(
+        db, token, AuditAction.READ, "remote_job", claimed.id, event="claimed", tracks=len(tracks)
+    )
+    db.commit()
+    return ClaimOut(
+        job_id=claimed.id,
+        lease_token=claimed.lease_token,
+        conversation_id=cid,
+        meeting_type=conversation.meeting_type.value if conversation else "in_room",
+        attempt=claimed.attempts,
+        tracks=[
+            TrackOut(
+                track_id=t.id,
+                source=t.source.value,
+                sha256=t.sha256,
+                size_bytes=getattr(t, "size_bytes", None),
+            )
+            for t in tracks
+        ],
+        pad_ms=settings.indic_worker_pad_ms,
+        merge_gap_ms=settings.indic_worker_merge_gap_ms,
+        max_cut_seconds=settings.indic_worker_max_cut_seconds,
+        max_speaker_seconds=settings.speaker_match_max_seconds,
+        heartbeat_seconds=settings.job_heartbeat_seconds,
+    )
+
+
+@router.get("/jobs/{job_id}/tracks/{track_id}")
+def track_audio(
+    job_id: uuid.UUID,
+    track_id: uuid.UUID,
+    token: Token,
+    db: DbSession,
+    x_lease_token: Annotated[str, Header()],
+) -> StreamingResponse:
+    job = _held_job(db, token, job_id, x_lease_token)
+    track = db.get(AudioTrack, track_id)
+    if track is None or str(track.conversation_id) != job.payload["conversation_id"]:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="track not found")
+    _audit(db, token, AuditAction.READ, "audio_track", track.id, job_id=str(job.id))
+    key = track.storage_key
+    db.commit()
+
+    def stream() -> Any:  # noqa: ANN401
+        with get_storage().open(key) as f:
+            while chunk := f.read(CHUNK):
+                yield chunk
+
+    return StreamingResponse(stream(), media_type="application/octet-stream")
+
+
+class LeaseIn(BaseModel):
+    lease_token: str
+
+
+class HeartbeatOut(BaseModel):
+    # False: stop now (cancelled, timed out or handed to someone else).
+    model_config = {"populate_by_name": True}
+    continue_: bool = Field(alias="continue")
+
+
+@router.post("/jobs/{job_id}/heartbeat", response_model=HeartbeatOut, response_model_by_alias=True)
+def heartbeat(
+    job_id: uuid.UUID, body: LeaseIn, token: Token, db: DbSession, queue: AppJobQueue
+) -> HeartbeatOut:
+    job = db.get(Job, job_id)
+    if job is None or job.stage != REMOTE_STAGE or job.organization_id != token.organization_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="job not found")
+    if job.status != JobStatus.RUNNING or str(job.lease_token) != body.lease_token:
+        return HeartbeatOut(continue_=False)
+    claimed = _claimed(job)
+    db.rollback()
+    return HeartbeatOut(continue_=queue.heartbeat(claimed))
+
+
+class SegmentIn(BaseModel):
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+    text: str = Field(max_length=20_000)
+    speaker: int | None = None
+    window_token_limit_reached: bool = False
+    replacement_chars_removed: int = 0
+
+
+class TurnIn(BaseModel):
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+    speaker: int
+
+
+class SpeakerIn(BaseModel):
+    speaker: int
+    seconds: float = Field(ge=0)
+    # Used for voice matching in memory, never stored.
+    embedding: list[float] = Field(min_length=8, max_length=4096)
+
+
+class ResultTrackIn(BaseModel):
+    track_id: uuid.UUID
+    source: str
+    language: str | None = None
+    duration_ms: int = Field(ge=0)
+    recognition_ms: int = Field(ge=0)
+    segments: list[SegmentIn] = Field(max_length=100_000)
+    turns: list[TurnIn] = Field(max_length=100_000)
+    speakers: list[SpeakerIn] = Field(default_factory=list, max_length=200)
+
+
+class ResultIn(BaseModel):
+    lease_token: str
+    model: str = Field(max_length=200)
+    diarization_model: str = Field(max_length=200)
+    embedding_model: str = Field(max_length=200)
+    tracks: list[ResultTrackIn] = Field(max_length=4)
+    # Numbers only: seconds per step, peak memory, threads, cuts.
+    metrics: dict[str, float | int | str | None] = Field(default_factory=dict)
+
+
+@router.post("/jobs/{job_id}/result", status_code=status.HTTP_202_ACCEPTED)
+def result(
+    job_id: uuid.UUID,
+    body: ResultIn,
+    token: Token,
+    db: DbSession,
+    queue: AppJobQueue,
+    settings: AppSettings,
+) -> dict[str, str]:
+    job = _held_job(db, token, job_id, body.lease_token)
+    cid = uuid.UUID(job.payload["conversation_id"])
+    own = {
+        t.id: t.source.value
+        for t in db.scalars(select(AudioTrack).where(AudioTrack.conversation_id == cid))
+    }
+    for t in body.tracks:
+        if own.get(t.track_id) != t.source:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="unknown track")
+    # Voice matching now, in memory: only the scores are kept (10.17).
+    scores = score_speakers(
+        db,
+        cid,
+        [
+            {
+                "source": t.source,
+                "speaker": sp.speaker,
+                "seconds": sp.seconds,
+                "embedding": sp.embedding,
+            }
+            for t in body.tracks
+            for sp in t.speakers
+        ],
+        body.embedding_model,
+        settings,
+    )
+    tracks = strip_embeddings([t.model_dump(mode="json") for t in body.tracks])
+    stored = {
+        "job_id": str(job.id),
+        "provider": PROVIDER,
+        "model": body.model,
+        "diarization_model": body.diarization_model,
+        "embedding_model": body.embedding_model,
+        "replaces": job.payload.get("replaces"),
+        "tracks": tracks,
+        "speaker_scores": scores,
+        "metrics": body.metrics,
+    }
+    key = result_key(cid, job.id)
+    get_storage().save(key, json.dumps(stored, ensure_ascii=False).encode(), overwrite=True)
+    job.transition(JobStatus.SUCCEEDED)
+    job.finished_at = datetime.now(UTC)
+    job.last_error = None
+    job.lease_token = job.lease_expires_at = None
+    queue.enqueue(
+        INGEST_STAGE,
+        {
+            "conversation_id": str(cid),
+            "result_key": key,
+            "replaces": job.payload.get("replaces"),
+            "remote_job_id": str(job.id),
+        },
+        session=db,
+    )
+    _audit(
+        db,
+        token,
+        AuditAction.CREATE,
+        "remote_job",
+        job.id,
+        event="result",
+        tracks=len(body.tracks),
+        segments=sum(len(t.segments) for t in body.tracks),
+        speakers=sum(len(t.speakers) for t in body.tracks),
+    )
+    db.commit()
+    return {"status": "accepted"}
+
+
+class FailIn(BaseModel):
+    lease_token: str
+    # The error type and a short reason (no meeting content).
+    error: str = Field(max_length=2000)
+    retryable: bool = True
+
+
+@router.post("/jobs/{job_id}/fail")
+def fail(
+    job_id: uuid.UUID, body: FailIn, token: Token, db: DbSession, queue: AppJobQueue
+) -> dict[str, str]:
+    job = _held_job(db, token, job_id, body.lease_token)
+    claimed = _claimed(job)
+    db.rollback()
+    outcome = queue.mark_failed(claimed, f"indic worker: {body.error}", retryable=body.retryable)
+    final = "retry" if outcome == JobStatus.PENDING else "failed"
+    if outcome == JobStatus.FAILED:
+        job = db.get(Job, job_id, with_for_update=True)
+        assert job is not None
+        hand_over(db, queue, job, "worker_failed", cancel=False)
+    _audit(db, token, AuditAction.EDIT, "remote_job", job_id, event="failed", outcome=final)
+    db.commit()
+    return {"status": final}

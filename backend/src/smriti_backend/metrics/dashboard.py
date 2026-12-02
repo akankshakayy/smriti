@@ -151,6 +151,17 @@ def dashboard(
             "avg_queue_wait_ms": _mean(x["transcription"]["queue_wait_ms"] for x in ms),
             "fallbacks": sum(bool(x["transcription"]["fallback_reason"]) for x in ms),
             "words": sum(x["transcription"]["words"] for x in ms),
+            # Reported by the Indic worker (10.17); None for providers that do not.
+            "avg_peak_memory_mb": _mean(x["transcription"]["peak_memory_mb"] for x in ms),
+            "max_peak_memory_mb": max(
+                (x["transcription"]["peak_memory_mb"] or 0 for x in ms), default=0
+            )
+            or None,
+            "threads": max((x["transcription"]["threads"] or 0 for x in ms), default=0) or None,
+            "avg_speakers_ms": _mean(x["speed"]["speakers_ms"] for x in ms),
+            "avg_screening_ms": _mean(x["speed"]["screening_ms"] for x in ms),
+            "avg_summary_ms": _mean(x["speed"]["summary_ms"] for x in ms),
+            "avg_action_points_ms": _mean(x["speed"]["action_points_ms"] for x in ms),
         }
         for (provider, model), ms in sorted(by_asr.items())
     ]

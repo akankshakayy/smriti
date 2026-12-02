@@ -39,6 +39,10 @@ class TranscriptionRun(OrgScoped, Base):
     # Including providers that failed before it (fallbacks).
     total_ms: Mapped[int | None] = mapped_column(BigInteger)
     billed_seconds: Mapped[float | None]
+    # Peak resident memory of the recognizer's process during the run, and its CPU
+    # threads (reported by the Indic worker; None for providers that do not report).
+    peak_memory_mb: Mapped[float | None]
+    threads: Mapped[int | None]
     # [{"source", "duration_ms", "language", "language_probability", "recognition_ms",
     #   "billed_seconds"}]
     tracks: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)

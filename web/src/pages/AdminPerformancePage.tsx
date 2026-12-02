@@ -190,6 +190,18 @@ function Dashboard({ d }: { d: PerformanceDashboard }) {
           head={["Provider", "Model", "Meetings", "Audio", "Avg real-time factor", "Avg processing", "Avg queue wait", "Fallbacks", "Words"]}
           rows={d.asr.map((a) => [a.provider, a.model || DASH, num(a.meetings), hours(a.audio_hours), rtf(a.avg_real_time_factor), duration(a.avg_processing_ms), duration(a.avg_queue_wait_ms), num(a.fallbacks), num(a.words)])}
         />
+        <Table
+          head={["Provider", "Peak memory", "CPU threads", "Speakers", "Screening", "Summary", "Action points"]}
+          rows={d.asr.map((a) => [
+            a.provider,
+            a.max_peak_memory_mb ? `${(a.max_peak_memory_mb / 1024).toFixed(1)} GB` : DASH,
+            a.threads ? num(a.threads) : DASH,
+            duration(a.avg_speakers_ms ?? null),
+            duration(a.avg_screening_ms ?? null),
+            duration(a.avg_summary_ms ?? null),
+            duration(a.avg_action_points_ms ?? null),
+          ])}
+        />
         <p className="muted">
           Audio source: {Object.entries(t.captures).map(([k, v]) => `${CAPTURE_LABEL[k] ?? k} ${v}`).join(" · ") || DASH} · Screening: {num(t.pii_spans)} personal numbers, {num(t.instruction_flags)} lines that look like AI instructions
         </p>

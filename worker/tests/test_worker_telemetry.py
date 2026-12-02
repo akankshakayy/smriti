@@ -31,7 +31,13 @@ class Queue:
         self.holds_lease = holds_lease
         self.results: list[str] = []
 
-    def claim_next(self, skip_stages: Collection[str] = ()) -> ClaimedJob | None:
+    def is_cancelled(self, job: ClaimedJob) -> bool:
+        return False
+
+    def mark_timed_out(self, job: ClaimedJob, limit_seconds: float) -> JobStatus | None:
+        return self.mark_failed(job, "StageTimeLimitError", retryable=False)
+
+    def claim_next(self, skip_stages: Collection[str] = (), **_: object) -> ClaimedJob | None:
         job, self.job = self.job, None  # type: ignore[assignment]
         return job
 

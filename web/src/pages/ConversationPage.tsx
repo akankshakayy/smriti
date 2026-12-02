@@ -2,6 +2,7 @@ import {
   ArrowLeft,
   AudioLines,
   CircleSlash,
+  CircleStop,
   Clock3,
   FileText,
   Gauge,
@@ -61,12 +62,26 @@ export function ConversationPage() {
   }, [conversation, tracks, segments, summary, jobs]);
 
   const retry = useCallback(
-    async (stage: StageName) => {
-      await api.retryStage(id, stage);
+    async (stage: StageName, providers?: string[]) => {
+      await api.retryStage(id, stage, providers);
       await reloadAll();
     },
     [id, reloadAll],
   );
+  const [stopping, setStopping] = useState(false);
+  const [stopError, setStopError] = useState<Error>();
+  const stop = useCallback(async () => {
+    setStopping(true);
+    setStopError(undefined);
+    try {
+      await api.cancelPipeline(id);
+      await reloadAll();
+    } catch (err) {
+      setStopError(err as Error);
+    } finally {
+      setStopping(false);
+    }
+  }, [id, reloadAll]);
 
   // A citation: show and flash the cited line (scroll again if it is already focused).
   const showSegment = useCallback(
@@ -209,7 +224,17 @@ export function ConversationPage() {
       ) : (
       <div className="detail">
         <div className="stack" style={{ gap: 24 }}>
-          <ErrorAlert error={jobs.error} />
+          <ErrorAlert error={jobs.error ?? stopError} />
+          {running && (c.owner_id === user.id || user.role === "admin") && (
+            <div className="row" style={{ gap: 12 }}>
+              <button className="btn btn-sm" type="button" onClick={() => void stop()} disabled={stopping}>
+                {stopping ? <Loader2 size={14} className="spin" /> : <CircleStop size={14} />} Stop processing
+              </button>
+              <span className="faint" style={{ fontSize: 13, fontWeight: 700 }}>
+                Stops what is running within seconds; what is done so far is kept, and you can start it again later.
+              </span>
+            </div>
+          )}
           <PipelineProblems status={jobs.data} canRetry={canEdit} onRetry={retry} />
           <FallbackBanner
             conversation={c}

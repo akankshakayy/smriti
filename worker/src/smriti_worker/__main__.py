@@ -20,6 +20,7 @@ import json
 import logging
 import signal
 import threading
+import time
 import uuid
 from types import FrameType, SimpleNamespace
 
@@ -28,6 +29,7 @@ from smriti_backend.actions.status import local_today
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.killswitch.service import AI_STAGES, ai_enabled
+from smriti_backend.remote_asr.service import REMOTE_STAGE, hand_over_stale
 from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id.enrollment_admin import ensure_daily_digest
 from smriti_backend.telemetry.direct import DirectTelemetry
@@ -55,11 +57,20 @@ def _run() -> None:
     def paused_stages() -> frozenset[str]:
         # The global AI kill switch: AI stages wait (not fail) while it is off.
         with sessions() as db:
-            return frozenset() if ai_enabled(db) else AI_STAGES
+            # The Indic worker's jobs are never run here (10.17).
+            return frozenset({REMOTE_STAGE}) | (frozenset() if ai_enabled(db) else AI_STAGES)
 
     last_day: list[str] = []
+    last_handover = [0.0]
 
     def daily() -> None:
+        # Every minute: remote transcription waiting while the Indic worker is down
+        # goes to the fallback providers (10.17).
+        now = time.monotonic()
+        if now - last_handover[0] >= 60:
+            last_handover[0] = now
+            with sessions.begin() as db:
+                hand_over_stale(db, get_job_queue(), settings)
         # Once per IST day: queue the overdue check (plan 10.7) and the voice
         # enrollment summary for admins (10.12 follow-up).
         today = local_today().isoformat()
@@ -120,6 +131,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="smriti_worker")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("run", help="poll the jobs table and run pending stages")
+    indic = commands.add_parser(
+        "indic-worker", help="the Indic worker on the host: transcribe remote jobs over HTTPS"
+    )
+    indic.add_argument("--once", action="store_true", help="at most one job, then exit")
     enqueue = commands.add_parser("enqueue", help="add a job to the queue")
     enqueue.add_argument("stage", choices=sorted(HANDLERS))
     enqueue.add_argument("payload", nargs="?", default="{}", help="JSON object")
@@ -162,6 +177,10 @@ def main() -> None:
         level=get_settings().log_level,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    if args.command == "indic-worker":
+        from smriti_worker.indic_worker import main as indic_main
+
+        return indic_main(once=args.once)
     if args.command == "run":
         _run()
     elif args.command == "retranscribe":

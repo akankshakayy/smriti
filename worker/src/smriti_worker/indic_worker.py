@@ -1,0 +1,376 @@
+"""The Indic worker (10.17): Indic-Transcribe core (float32, pinned revision) on the
+R730 host, under the project user (no sudo; a user systemd service like Ollama).
+Batch mode: it asks the app for work over HTTPS with its service token.
+
+    python -m smriti_worker indic-worker          # run forever
+    python -m smriti_worker indic-worker --once   # at most one job (checks)
+
+For each job: download the tracks (only while it holds the job's lease), diarize each
+track (the same sherpa-onnx models as the app), cut it into speaker turns (same
+speaker merged across short gaps, padded by INDIC_WORKER_PAD_MS, at most
+INDIC_WORKER_MAX_CUT_SECONDS including the padding), transcribe every cut on its own,
+and make one embedding per speaker (the enrollment model, so the app can compare it
+with voiceprints). The result goes back to the app; the audio files are deleted when
+the job ends, whatever happened. Nothing is written anywhere else.
+
+A heartbeat renews the lease; when the app answers "stop" (cancelled, time limit,
+handed over) the job is abandoned at the next cut, within seconds. Errors are
+reported as their type and a short reason, never with meeting text.
+"""
+
+import contextlib
+import logging
+import os
+import resource
+import shutil
+import tempfile
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from smriti_backend.settings import Settings, get_settings
+from smriti_worker.asr import SAMPLE_RATE
+from smriti_worker.diarization import SherpaOnnxDiarizer, SpeakerTurn
+from smriti_worker.turn_cuts import Cut, plan_cuts
+
+logger = logging.getLogger(__name__)
+
+API = "/api/worker/transcription"
+# A cut shorter than this has nothing to transcribe.
+MIN_CUT_MS = 300
+
+
+class Stopped(Exception):
+    """The app told this worker to stop the job."""
+
+
+@dataclass
+class Job:
+    data: dict[str, Any]
+
+    @property
+    def id(self) -> str:
+        return str(self.data["job_id"])
+
+    @property
+    def lease(self) -> str:
+        return str(self.data["lease_token"])
+
+
+class Memory(threading.Thread):
+    """Peak resident memory of this process while a job runs (sampled)."""
+
+    def __init__(self) -> None:
+        super().__init__(daemon=True)
+        self.peak_kb = 0
+        self._stop = threading.Event()
+
+    @staticmethod
+    def rss_kb() -> int:
+        try:
+            for line in Path("/proc/self/status").read_text().splitlines():
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+        except OSError:
+            pass
+        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+    def run(self) -> None:
+        while not self._stop.wait(0.5):
+            self.peak_kb = max(self.peak_kb, self.rss_kb())
+
+    def stop(self) -> float:
+        self._stop.set()
+        self.peak_kb = max(self.peak_kb, self.rss_kb())
+        return round(self.peak_kb / 1024, 1)
+
+
+class Client:
+    def __init__(self, settings: Settings) -> None:
+        if settings.indic_worker_token is None:
+            raise SystemExit("INDIC_WORKER_TOKEN is not set")
+        self._http = httpx.Client(
+            base_url=settings.indic_worker_app_url.rstrip("/"),
+            headers={"Authorization": f"Bearer {settings.indic_worker_token.get_secret_value()}"},
+            timeout=httpx.Timeout(60.0, read=600.0),
+        )
+
+    def claim(self) -> Job | None:
+        r = self._http.post(f"{API}/claim")
+        if r.status_code == 204:
+            return None
+        r.raise_for_status()
+        return Job(r.json())
+
+    def download(self, job: Job, track_id: str, to: Path) -> None:
+        with self._http.stream(
+            "GET", f"{API}/jobs/{job.id}/tracks/{track_id}", headers={"X-Lease-Token": job.lease}
+        ) as r:
+            r.raise_for_status()
+            with to.open("wb") as f:
+                for chunk in r.iter_bytes(1 << 20):
+                    f.write(chunk)
+
+    def heartbeat(self, job: Job) -> bool:
+        r = self._http.post(f"{API}/jobs/{job.id}/heartbeat", json={"lease_token": job.lease})
+        r.raise_for_status()
+        return bool(r.json().get("continue"))
+
+    def result(self, job: Job, body: dict[str, Any]) -> None:
+        r = self._http.post(
+            f"{API}/jobs/{job.id}/result", json={"lease_token": job.lease, **body}, timeout=600
+        )
+        r.raise_for_status()
+
+    def fail(self, job: Job, error: str, retryable: bool) -> None:
+        self._http.post(
+            f"{API}/jobs/{job.id}/fail",
+            json={"lease_token": job.lease, "error": error[:2000], "retryable": retryable},
+        )
+
+
+class Heartbeat(threading.Thread):
+    def __init__(self, client: Client, job: Job, every: float) -> None:
+        super().__init__(daemon=True)
+        self.client, self.job, self.every = client, job, every
+        self.stopped = threading.Event()  # the app said stop
+        self._done = threading.Event()
+
+    def run(self) -> None:
+        while not self._done.wait(self.every):
+            try:
+                if not self.client.heartbeat(self.job):
+                    self.stopped.set()
+                    return
+            except httpx.HTTPError as exc:
+                logger.warning("job %s: heartbeat failed (%s); will retry", self.job.id, exc)
+
+    def check(self) -> None:
+        if self.stopped.is_set():
+            raise Stopped(f"job {self.job.id}: the app asked to stop")
+
+    def end(self) -> None:
+        self._done.set()
+
+
+class Engines:
+    """The models, loaded once per process."""
+
+    def __init__(self, settings: Settings) -> None:
+        from smriti_worker.candidates.indic import IndicTranscribeTranscriber
+        from smriti_worker.voiceprint import VoiceprintExtractor
+
+        self.settings = settings
+        self.asr = IndicTranscribeTranscriber(settings, "core")
+        self.diarizer = SherpaOnnxDiarizer(settings)
+        self.voices = VoiceprintExtractor(settings)
+
+    def load(self) -> None:
+        self.asr.load()
+
+
+def _turns_of(diarizer: SherpaOnnxDiarizer, path: Path) -> list[SpeakerTurn]:
+    with path.open("rb") as f:
+        return diarizer.diarize(f)
+
+
+def _speaker_audio(pcm: Any, turns: list[SpeakerTurn], speaker: int, max_seconds: float) -> Any:  # noqa: ANN401
+    import numpy as np
+
+    per_ms = SAMPLE_RATE // 1000
+    parts, total = [], 0
+    for t in sorted(turns, key=lambda t: t.start_ms):
+        if t.speaker != speaker:
+            continue
+        piece = pcm[t.start_ms * per_ms : t.end_ms * per_ms]
+        parts.append(piece)
+        total += len(piece)
+        if total >= max_seconds * SAMPLE_RATE:
+            break
+    joined = np.concatenate(parts) if parts else pcm[:0]
+    return joined[: int(max_seconds * SAMPLE_RATE)]
+
+
+def process(job: Job, client: Client, engines: Engines, beat: Heartbeat, folder: Path) -> dict:
+    """Everything for one job; returns the result body."""
+    from smriti_worker.candidates.base import decode_pcm
+
+    s = engines.settings
+    d = job.data
+    pad = int(d["pad_ms"])
+    max_ms = int(d["max_cut_seconds"] * 1000) - 2 * pad
+    online = d["meeting_type"] == "online"
+    timings = {"download_seconds": 0.0, "diarization_seconds": 0.0, "recognition_seconds": 0.0,
+               "embedding_seconds": 0.0}  # fmt: skip
+    tracks_out = []
+    cuts_total = 0
+    audio_seconds = 0.0
+    for track in d["tracks"]:
+        beat.check()
+        path = folder / f"{track['track_id']}.audio"
+        started = time.monotonic()
+        client.download(job, track["track_id"], path)
+        timings["download_seconds"] += time.monotonic() - started
+        beat.check()
+        started = time.monotonic()
+        turns = _turns_of(engines.diarizer, path)
+        timings["diarization_seconds"] += time.monotonic() - started
+        with path.open("rb") as f:
+            pcm = decode_pcm(f)
+        duration_ms = len(pcm) * 1000 // SAMPLE_RATE
+        audio_seconds += duration_ms / 1000
+        cuts: list[Cut] = [
+            c
+            for c in plan_cuts(turns, pcm, pad_ms=pad, gap_ms=int(d["merge_gap_ms"]), max_ms=max_ms)
+            if c.end_ms - c.start_ms >= MIN_CUT_MS
+        ]
+        cuts_total += len(cuts)
+        segments = []
+        started = time.monotonic()
+        per_ms = SAMPLE_RATE // 1000
+        for cut in cuts:
+            beat.check()  # a cancelled job stops here, within one cut
+            piece = pcm[cut.start_ms * per_ms : cut.end_ms * per_ms]
+            for seg in engines.asr._decode_piece(piece, cut.start_ms * per_ms, 0):
+                segments.append(
+                    {
+                        "start_ms": seg.start_ms,
+                        "end_ms": seg.end_ms,
+                        "text": seg.text,
+                        "speaker": cut.speaker,
+                        "window_token_limit_reached": seg.window_token_limit_reached,
+                        "replacement_chars_removed": seg.replacement_chars_removed,
+                    }
+                )
+        recognition = time.monotonic() - started
+        timings["recognition_seconds"] += recognition
+        speakers = []
+        if not (online and track["source"] == "mic"):  # the person recording: "Me"
+            started = time.monotonic()
+            for speaker in sorted({t.speaker for t in turns}):
+                beat.check()
+                audio = _speaker_audio(pcm, turns, speaker, float(d["max_speaker_seconds"]))
+                seconds = len(audio) / SAMPLE_RATE
+                if seconds < s.speaker_match_min_seconds:
+                    continue
+                vector = engines.voices.embed(audio)
+                if vector is not None:
+                    speakers.append({"speaker": speaker, "seconds": round(seconds, 1),
+                                     "embedding": vector})  # fmt: skip
+            timings["embedding_seconds"] += time.monotonic() - started
+        tracks_out.append(
+            {
+                "track_id": track["track_id"],
+                "source": track["source"],
+                "language": s.candidate_language,
+                "duration_ms": duration_ms,
+                "recognition_ms": round(recognition * 1000),
+                "segments": segments,
+                "turns": [
+                    {"start_ms": t.start_ms, "end_ms": t.end_ms, "speaker": t.speaker}
+                    for t in turns
+                ],  # fmt: skip
+                "speakers": speakers,
+            }
+        )
+        path.unlink(missing_ok=True)
+    return {
+        "model": engines.asr.model_name,
+        "diarization_model": engines.diarizer.model_name,
+        "embedding_model": engines.voices.model_name,
+        "tracks": tracks_out,
+        "metrics": {
+            **{k: round(v, 2) for k, v in timings.items()},
+            "audio_seconds": round(audio_seconds, 2),
+            "cuts": cuts_total,
+            "threads": _threads(s),
+        },
+    }
+
+
+def _threads(settings: Settings) -> int:
+    try:
+        import torch
+
+        return int(torch.get_num_threads())
+    except ImportError:  # pragma: no cover
+        return int(settings.candidate_threads or os.cpu_count() or 1)
+
+
+def run_job(job: Job, client: Client, engines: Engines) -> str:
+    """One job, start to end; returns how it ended."""
+    beat = Heartbeat(client, job, max(5.0, float(job.data.get("heartbeat_seconds", 30)) / 2))
+    beat.start()
+    memory = Memory()
+    memory.start()
+    folder = Path(tempfile.mkdtemp(prefix="smriti-indic-"))
+    started = time.monotonic()
+    try:
+        body = process(job, client, engines, beat, folder)
+        body["metrics"]["total_seconds"] = round(time.monotonic() - started, 2)
+        body["metrics"]["peak_memory_mb"] = memory.stop()
+        if body["metrics"]["audio_seconds"]:
+            body["metrics"]["real_time_factor"] = round(
+                body["metrics"]["recognition_seconds"] / body["metrics"]["audio_seconds"], 3
+            )
+        beat.check()
+        client.result(job, body)
+        logger.info(
+            "job %s: done (%.0f s audio, %.0f s recognition)",
+            job.id,
+            body["metrics"]["audio_seconds"],
+            body["metrics"]["recognition_seconds"],
+        )
+        return "done"
+    except Stopped:
+        logger.info("job %s: stopped (cancelled or handed over)", job.id)
+        return "stopped"
+    except Exception as exc:  # noqa: BLE001 - reported to the app by type only
+        logger.exception("job %s failed", job.id)
+        retryable = not isinstance(exc, (ValueError, FileNotFoundError))
+        with contextlib.suppress(httpx.HTTPError):
+            client.fail(job, f"{type(exc).__name__}", retryable)
+        return "failed"
+    finally:
+        memory.stop()
+        beat.end()
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def main(once: bool = False) -> int:
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
+    settings = get_settings()
+    client = Client(settings)
+    engines = Engines(settings)
+    logger.info("loading %s", engines.asr.model_name)
+    engines.load()
+    logger.info("Indic worker ready; asking %s for work", settings.indic_worker_app_url)
+    while True:
+        try:
+            job = client.claim()
+        except httpx.HTTPError as exc:
+            logger.warning("claim failed (%s); retrying", exc)
+            job = None
+        if job is not None:
+            logger.info("job %s: claimed (%d track(s))", job.id, len(job.data["tracks"]))
+            run_job(job, client, engines)
+        elif once:
+            return 0
+        if once and job is not None:
+            return 0
+        if job is None:
+            time.sleep(settings.indic_worker_poll_seconds)
+
+
+def new_token() -> str:
+    """A fresh token (for `eko_deploy.py`): 48 random bytes, URL-safe."""
+    import secrets
+
+    return "swt_" + secrets.token_urlsafe(48) + "_" + uuid.uuid4().hex[:8]

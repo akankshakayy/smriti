@@ -75,6 +75,37 @@ def bootstrap_admin() -> None:
     bootstrap_admin_email()
 
 
+def bootstrap_service_token() -> None:
+    """INDIC_WORKER_TOKEN becomes the operator organization's service token (once)."""
+    try:
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.remote_asr.service import bootstrap_token
+
+        settings = get_settings()
+        token = (
+            settings.indic_worker_token.get_secret_value() if settings.indic_worker_token else None
+        )
+        with get_sessionmaker().begin() as db:
+            logger.info("indic worker token: %s", bootstrap_token(db, token))
+    except Exception:
+        logger.exception("indic worker token: bootstrap failed")
+
+
+def run_one_shot(delay: float) -> None:
+    """OPS_RETRANSCRIBE, after `delay` seconds: by then the previous release (whose
+    worker does not know the new stages) has been switched off."""
+    time.sleep(delay)
+    try:
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.jobs import get_job_queue
+        from smriti_backend.ops.one_shot import ops_retranscribe
+
+        outcome = ops_retranscribe(get_sessionmaker(), get_job_queue(), get_settings())
+        logger.info("ops retranscribe: %s", outcome)
+    except Exception:
+        logger.exception("ops retranscribe failed")
+
+
 def backfill_metrics() -> None:
     """Transcription numbers for raw versions made before they were collected (the
     deployment has no shell to run `smriti_worker backfill-metrics`). Never stops
@@ -190,7 +221,12 @@ def main() -> int:
     wait_for_database(settings)
     migrate()
     bootstrap_admin()
+    bootstrap_service_token()
     threading.Thread(target=backfill_metrics, name="backfill-metrics", daemon=True).start()
+    if settings.ops_retranscribe:
+        threading.Thread(
+            target=run_one_shot, args=(settings.ops_delay_seconds,), name="ops", daemon=True
+        ).start()
 
     children = {
         "api": subprocess.Popen(

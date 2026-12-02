@@ -187,9 +187,9 @@ export interface Summary {
 }
 
 export type StageName = "transcribe" | "diarize" | "screen" | "summarize" | "evaluate_summary" | "extract_actions" | "follow_up" | "index";
-export type StageState = "not_started" | "pending" | "running" | "succeeded" | "failed";
+export type StageState = "not_started" | "pending" | "running" | "succeeded" | "failed" | "cancelled";
 /** running: the worker is on it (poll); anything else: nothing moves on its own. */
-export type PipelineState = "awaiting_audio" | "running" | "failed" | "succeeded" | "idle";
+export type PipelineState = "awaiting_audio" | "running" | "failed" | "cancelled" | "succeeded" | "idle";
 
 export interface StageStatus {
   stage: StageName;
@@ -208,6 +208,8 @@ export interface ConversationStatus {
   conversation_id: string;
   state: PipelineState;
   stages: StageStatus[];
+  /** Speech recognizers a person may choose when queueing transcription again. */
+  providers?: string[];
 }
 
 export interface SearchHit {

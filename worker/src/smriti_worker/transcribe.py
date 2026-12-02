@@ -16,6 +16,7 @@ import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -77,7 +78,7 @@ def _already_done(session: Session, conversation_id: uuid.UUID, replaces: uuid.U
     return latest != replaces
 
 
-def _load_tracks(
+def load_tracks(
     sessions: sessionmaker[Session], conversation_id: uuid.UUID, replaces: uuid.UUID | None
 ) -> list[_Track] | None:
     """The tracks to transcribe, or None if the job's version already exists."""
@@ -118,18 +119,20 @@ def transcribe_conversation(
     replaces: uuid.UUID | None = None,
     settings: Settings | None = None,
     fallbacks: Sequence[Transcriber] = (),
+    prior_attempts: Sequence[dict[str, str]] = (),
 ) -> uuid.UUID | None:
     """Create a raw ASR transcript version and enqueue the `diarize` stage in the
     same transaction. With `replaces`, a new version next to that one. Returns its
     id, or None if it already existed (a retried job is a no-op)."""
-    tracks = _load_tracks(sessions, conversation_id, replaces)
+    tracks = load_tracks(sessions, conversation_id, replaces)
     if tracks is None:
         logger.info("conversation %s: raw transcript already done", conversation_id)
         return None
 
     settings = settings or get_settings()
     chain = [transcriber, *fallbacks]
-    attempts: list[dict[str, str]] = []
+    # Providers skipped before this stage ran (e.g. indic_worker while it was down).
+    attempts: list[dict[str, str]] = [dict(a) for a in prior_attempts]
     results: list[tuple[_Track, AsrResult]] = []
     track_ms: list[int] = []
     used: Transcriber | None = None
@@ -194,9 +197,49 @@ def transcribe_conversation(
         recognition_ms = sum(track_ms)
         break
     assert used is not None  # every path without a result raised
-    transcriber = used
     provider = provider_of(used)
     attempts.append({"provider": provider, "outcome": "used"})
+    return write_raw_version(
+        sessions,
+        storage,
+        queue,
+        settings,
+        conversation_id,
+        replaces,
+        results,
+        track_ms,
+        provider=provider,
+        model=used.model_name,
+        attempts=attempts,
+        recognition_ms=recognition_ms,
+        began=began,
+        is_cloud=bool(getattr(used, "is_cloud", False)),
+    )
+
+
+def write_raw_version(
+    sessions: sessionmaker[Session],
+    storage: Storage,
+    queue: JobQueue,
+    settings: Settings,
+    conversation_id: uuid.UUID,
+    replaces: uuid.UUID | None,
+    results: Sequence[tuple["_Track", AsrResult]],
+    track_ms: Sequence[int],
+    *,
+    provider: str,
+    model: str,
+    attempts: list[dict[str, str]],
+    recognition_ms: int,
+    began: float,
+    is_cloud: bool,
+    provider_output: dict[str, Any] | None = None,
+    run_extra: dict[str, Any] | None = None,
+) -> uuid.UUID | None:
+    """Write the raw version (Storage + rows), its metrics and the audit entries, and
+    queue `diarize`, in one transaction. Also used for the Indic worker's result
+    (`provider_output`: its turns and speaker scores; `run_extra`: peak memory,
+    threads). None if the version already exists."""
     # Why the first provider did not make it (None: it did).
     fallback_reason = next((a["reason"] for a in attempts if a["outcome"] != "used"), None)
     billed = sum(r.billed_seconds or 0.0 for _, r in results)
@@ -206,7 +249,7 @@ def transcribe_conversation(
     raw = {
         "transcript_id": str(transcript_id),
         "conversation_id": str(conversation_id),
-        "model": transcriber.model_name,
+        "model": model,
         "provider": provider,
         # Every provider tried, in order, and why it was skipped or not used (4.11).
         "attempts": attempts,
@@ -221,6 +264,8 @@ def transcribe_conversation(
             }
             for track, result in results
         ],
+        # What a remote provider sent besides the text (turns, speaker scores).
+        "provider_output": provider_output,
     }
     storage.save(raw_key, json.dumps(raw, ensure_ascii=False).encode())
 
@@ -237,7 +282,7 @@ def transcribe_conversation(
                     kind=TranscriptKind.RAW_ASR,
                     provider=provider,
                     fallback_reason=fallback_reason,
-                    model=transcriber.model_name,
+                    model=model,
                     raw_output_key=raw_key,
                 )
             )
@@ -267,22 +312,23 @@ def transcribe_conversation(
                 words_rows(row.id, transcript_id, asr.words) for row, asr in pairs if asr.words
             )
             queue.enqueue("diarize", {"conversation_id": str(conversation_id)}, session=session)
-            session.add(
-                run_metrics(
-                    transcript_id,
-                    conversation_id,
-                    provider=provider,
-                    model=transcriber.model_name,
-                    fallback_reason=fallback_reason,
-                    attempts=attempts,
-                    tracks=[
-                        (track.source.value, result, ms)
-                        for (track, result), ms in zip(results, track_ms, strict=True)
-                    ],
-                    recognition_ms=recognition_ms,
-                    total_ms=round((time.monotonic() - began) * 1000),
-                )
+            run = run_metrics(
+                transcript_id,
+                conversation_id,
+                provider=provider,
+                model=model,
+                fallback_reason=fallback_reason,
+                attempts=attempts,
+                tracks=[
+                    (track.source.value, result, ms)
+                    for (track, result), ms in zip(results, track_ms, strict=True)
+                ],
+                recognition_ms=recognition_ms,
+                total_ms=round((time.monotonic() - began) * 1000),
             )
+            for name, value in (run_extra or {}).items():
+                setattr(run, name, value)
+            session.add(run)
             record(
                 session,
                 actor_id=None,  # the pipeline, not a user
@@ -292,7 +338,7 @@ def transcribe_conversation(
                 details={
                     "conversation_id": str(conversation_id),
                     "kind": TranscriptKind.RAW_ASR.value,
-                    "model": transcriber.model_name,
+                    "model": model,
                     "provider": provider,
                     "segment_count": len(segments),
                     "replaces": str(replaces) if replaces else None,
@@ -313,11 +359,11 @@ def transcribe_conversation(
                     },
                     conversation_id=conversation_id,
                 )
-            if billed and getattr(used, "is_cloud", False):
+            if billed and is_cloud:
                 record_usage(
                     session, settings, billed, provider=provider, conversation_id=conversation_id
                 )
-            if getattr(used, "is_cloud", False):
+            if is_cloud:
                 # The audio went to a cloud provider: an export (rule 5).
                 record(
                     session,

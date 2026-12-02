@@ -4,8 +4,10 @@
        ▲                  │
        └──retry (backoff)─┤
                           └──out of attempts / permanent error──▶ failed
+    pending / running ──cancel (owner or admin)──▶ cancelled
 
-`succeeded` and `failed` are terminal.
+`succeeded`, `failed` and `cancelled` are terminal. A cancelled stage is not a
+failure: what was done before it is kept, and it can be queued again later.
 """
 
 from enum import StrEnum
@@ -16,13 +18,17 @@ class JobStatus(StrEnum):
     RUNNING = "running"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
+    CANCELLED = "cancelled"
 
 
 ALLOWED_TRANSITIONS: dict[JobStatus, frozenset[JobStatus]] = {
-    JobStatus.PENDING: frozenset({JobStatus.RUNNING}),
-    JobStatus.RUNNING: frozenset({JobStatus.SUCCEEDED, JobStatus.PENDING, JobStatus.FAILED}),
+    JobStatus.PENDING: frozenset({JobStatus.RUNNING, JobStatus.CANCELLED}),
+    JobStatus.RUNNING: frozenset(
+        {JobStatus.SUCCEEDED, JobStatus.PENDING, JobStatus.FAILED, JobStatus.CANCELLED}
+    ),
     JobStatus.SUCCEEDED: frozenset(),
     JobStatus.FAILED: frozenset(),
+    JobStatus.CANCELLED: frozenset(),
 }
 
 

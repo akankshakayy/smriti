@@ -60,6 +60,25 @@ export function MeetingMetricsView({ m }: { m: MeetingMetrics }) {
         <Stat label="Cost (charged)" value={inr(m.cost.total_inr)} note="Sarvam + on premises" />
       </div>
 
+      {m.speed && (
+        <Card title="Speed">
+          <Rows
+            rows={[
+              ["Audio length", duration(m.speed.audio_ms)],
+              ["Time to transcribe", duration(m.speed.transcribe_ms)],
+              ["Speech recognition", duration(m.speed.recognition_ms)],
+              ["Real-time factor", rtf(m.speed.real_time_factor)],
+              ["Peak memory", m.speed.peak_memory_mb != null ? `${(m.speed.peak_memory_mb / 1024).toFixed(1)} GB` : DASH],
+              ["CPU threads", m.speed.threads != null ? String(m.speed.threads) : DASH],
+              ["Speakers and voice matching", duration(m.speed.speakers_ms)],
+              ["Privacy screening", duration(m.speed.screening_ms)],
+              ["Summary", duration(m.speed.summary_ms)],
+              ["Action points", duration(m.speed.action_points_ms)],
+            ]}
+          />
+        </Card>
+      )}
+
       <Card title="Audio">
         <Rows
           rows={[

@@ -22,6 +22,7 @@ who did not enroll.
   and speaker; skipped if the name was changed since.
 """
 
+import json
 import logging
 import uuid
 from collections.abc import Callable, Sequence
@@ -142,6 +143,41 @@ def _current(db: Session, conversation_id: uuid.UUID) -> Transcript | None:
     ).first()
 
 
+def precomputed_matches(storage: Storage, diarization_key: str | None) -> dict | None:
+    """Speaker scores a remote provider's result brought (by label), or None."""
+    if not diarization_key or not storage.exists(diarization_key):
+        return None
+    with storage.open(diarization_key) as f:
+        return json.loads(f.read()).get("speaker_matches")
+
+
+def suggestions_from_scores(
+    given: dict,
+    wanted: Sequence[str],
+    rejected: set[tuple[str, uuid.UUID]],
+    settings: Settings,
+) -> list[tuple[str, uuid.UUID, float, float]]:
+    """The same rule as from audio: the best enrolled attendee not rejected for the
+    label, at or above the threshold, with enough speech."""
+    found = []
+    labels = given.get("labels") or {}
+    for label in wanted:
+        entry = labels.get(label)
+        if not entry or float(entry.get("seconds") or 0) < settings.speaker_match_min_seconds:
+            continue
+        scores = [
+            (float(s["score"]), uuid.UUID(s["user_id"]))
+            for s in entry.get("scores") or []
+            if (label, uuid.UUID(s["user_id"])) not in rejected
+        ]
+        if not scores:
+            continue
+        score, user = max(scores)
+        if score >= settings.speaker_match_threshold:
+            found.append((label, user, score, float(entry.get("seconds") or 0)))
+    return found
+
+
 def identify_speakers(
     conversation_id: uuid.UUID,
     sessions: sessionmaker[Session],
@@ -202,13 +238,24 @@ def identify_speakers(
         )
         audio = SpeakerAudio(db, storage, conversation_id)
         transcript_id = base.id
+        base_output_key = base.raw_output_key
     voices: dict[uuid.UUID, list[float]] = {}
-    if enrolled and crypto.enabled(settings):
+    found: list[tuple[str, uuid.UUID, float, float]] = []
+    model_name = extractor.model_name
+    given = precomputed_matches(storage, base_output_key)
+    if given is not None and sorted(given.get("attendees") or []) == sorted(
+        str(user_id) for user_id, _ in enrolled
+    ):
+        # The Indic worker embedded each speaker and the app scored them against the
+        # same enrolled attendees when the result arrived (10.17): no audio needed.
+        model_name = str(given.get("model") or model_name)
+        found = suggestions_from_scores(given, wanted, rejected, settings)
+        voices = {user_id: [] for user_id, _ in enrolled}
+    elif enrolled and crypto.enabled(settings):
         voices = {
             user_id: crypto.decrypt_vector(blob, user_id, settings) for user_id, blob in enrolled
         }
-    found: list[tuple[str, uuid.UUID, float, float]] = []
-    for label in wanted if voices else []:
+    for label in wanted if voices and given is None else []:
         lines = [s for s in segments if labels[s.id] == label]
         pcm, seconds = audio.speech(lines, settings.speaker_match_max_seconds)
         if pcm is None or seconds < settings.speaker_match_min_seconds:
@@ -244,7 +291,7 @@ def identify_speakers(
                     score=score,
                     threshold=settings.speaker_match_threshold,
                     seconds=round(seconds, 1),
-                    model=extractor.model_name,
+                    model=model_name,
                     status=SuggestionStatus.PENDING,
                 )
             )

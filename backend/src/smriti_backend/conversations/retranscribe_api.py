@@ -82,7 +82,7 @@ def latest_raw(db: Session, conversation_id: uuid.UUID) -> uuid.UUID | None:
 
 def refusal(db: Session, settings: Settings, conversation_id: uuid.UUID) -> str | None:
     """Why this meeting cannot be re-transcribed with Sarvam now (None: it can)."""
-    if PROVIDER not in settings.asr_chain:
+    if PROVIDER not in settings.asr_selectable:
         return "Sarvam is not configured (ASR_PROVIDERS)"
     try:
         cloud.check_allowed(
