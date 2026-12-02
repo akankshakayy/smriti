@@ -1,4 +1,4 @@
-.PHONY: up down migrate dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check
+.PHONY: up down migrate dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check notices notices-check
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -129,6 +129,15 @@ tracker:
 
 tracker-check:
 	uv run python scripts/task_tracker.py check
+
+# THIRD_PARTY_NOTICES.md: every dependency and model with its licence, flagging what
+# restricts offering Smriti as a service (licenses/models.toml holds the curated part).
+# `notices-check` fails when the committed file is out of date.
+notices:
+	uv run python scripts/third_party_notices.py
+
+notices-check:
+	uv run python scripts/third_party_notices.py --check
 
 lint:
 	uv run ruff check .

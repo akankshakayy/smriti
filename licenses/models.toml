@@ -1,0 +1,223 @@
+# Curated licence data for THIRD_PARTY_NOTICES.md (scripts/third_party_notices.py).
+#
+# Package metadata covers the Python and npm dependencies. What metadata cannot tell
+# is written here: the models Smriti can load, the services it can call (development
+# only), the servers it runs next to, packages installed only for evaluation, and
+# corrections for packages whose metadata is missing or incomplete.
+#
+# Write a licence only when it is certain (the model card, the repository, or the
+# project's own docs); otherwise write "verify": it is then flagged until checked.
+# `verdict` overrides the computed flag; `note` is shown next to the entry.
+
+# --- Models -------------------------------------------------------------------------
+
+[[model]]
+name = "Whisper large-v3 (CTranslate2 conversion)"
+id = "Systran/faster-whisper-large-v3"
+source = "https://huggingface.co/Systran/faster-whisper-large-v3"
+licence = "MIT"
+used_in = "worker: speech-to-text (ASR_MODEL=large-v3, production GPU)"
+note = "OpenAI Whisper weights (MIT), converted by Systran for faster-whisper"
+
+[[model]]
+name = "Whisper large-v3-turbo (CTranslate2 conversion)"
+id = "mobiuslabsgmbh/faster-whisper-large-v3-turbo"
+source = "https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo"
+licence = "MIT"
+used_in = "worker: speech-to-text (ASR_MODEL=large-v3-turbo, the default on CPU)"
+note = "OpenAI Whisper weights (MIT)"
+
+[[model]]
+name = "Whisper small (CTranslate2 conversion)"
+id = "Systran/faster-whisper-small"
+source = "https://huggingface.co/Systran/faster-whisper-small"
+licence = "MIT"
+used_in = "worker: speech-to-text fallback on the deployment (ASR_MODEL=small)"
+note = "OpenAI Whisper weights (MIT)"
+
+[[model]]
+name = "Silero VAD v6"
+id = "silero_vad_v6.onnx (bundled in faster-whisper)"
+source = "https://github.com/snakers4/silero-vad"
+licence = "MIT"
+used_in = "worker: voice activity detection (ASR, voice enrollment speech check)"
+
+[[model]]
+name = "pyannote segmentation-3.0 (sherpa-onnx ONNX export)"
+id = "sherpa-onnx-pyannote-segmentation-3-0"
+source = "https://huggingface.co/pyannote/segmentation-3.0"
+licence = "MIT"
+used_in = "worker: speaker diarization (make diarization-models)"
+
+[[model]]
+name = "WeSpeaker ResNet34-LM (VoxCeleb), sherpa-onnx export"
+id = "wespeaker_en_voxceleb_resnet34_LM.onnx"
+source = "https://github.com/wenet-e2e/wespeaker"
+licence = "verify"
+used_in = "worker: speaker embeddings for diarization and voiceprints (make diarization-models)"
+note = "WeSpeaker's code is Apache-2.0; the licence of the pretrained VoxCeleb weights must be checked on the model page before relying on it"
+
+[[model]]
+name = "BGE-M3 embeddings"
+id = "bge-m3 (Ollama) / BAAI/bge-m3"
+source = "https://huggingface.co/BAAI/bge-m3"
+licence = "MIT"
+used_in = "backend: search embeddings (EMBEDDING_MODEL=bge-m3)"
+
+[[model]]
+name = "Qwen2.5 7B Instruct"
+id = "qwen2.5:7b (Ollama) / Qwen/Qwen2.5-7B-Instruct"
+source = "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct"
+licence = "Apache-2.0"
+used_in = "backend: on-premises LLM (LLM_MODEL=qwen2.5:7b); its tokenizer for token budgets (make llm-tokenizer)"
+note = "Apache-2.0 applies to this size; other Qwen2.5 sizes (3B, 72B) use the Qwen licence: check before switching size"
+
+[[model]]
+name = "Indic-Transcribe core"
+id = "bodhan-ai/indic-transcribe-core"
+source = "https://huggingface.co/bodhan-ai/indic-transcribe-core"
+licence = "LicenseRef-Indic-Open-Model-License-1.0"
+used_in = "eval only: speech-to-text candidate (plan 4.13), not in the pipeline"
+verdict = "restricts"
+note = "Written approval from the licensor is needed before Smriti (or its transcription) is offered as a service to other companies. Self-hosting for Eko's own use is allowed; attribution required; derivatives share-alike (plan 4.17)"
+
+[[model]]
+name = "Indic-Transcribe flex"
+id = "bodhan-ai/indic-transcribe-flex"
+source = "https://huggingface.co/bodhan-ai/indic-transcribe-flex"
+licence = "LicenseRef-Indic-Open-Model-License-1.0"
+used_in = "eval only: speech-to-text candidate (plan 4.13), not in the pipeline"
+verdict = "restricts"
+note = "Written approval from the licensor is needed before Smriti (or its transcription) is offered as a service to other companies. Self-hosting for Eko's own use is allowed; attribution required; derivatives share-alike (plan 4.17)"
+
+[[model]]
+name = "IndicConformer multilingual 600M"
+id = "ai4bharat/indic-conformer-600m-multilingual"
+source = "https://huggingface.co/ai4bharat/indic-conformer-600m-multilingual"
+licence = "MIT"
+used_in = "eval only: speech-to-text candidate (plan 4.13)"
+note = "Gated on Hugging Face"
+
+[[model]]
+name = "Tara"
+id = "Trelis/tara"
+source = "https://huggingface.co/Trelis/tara"
+licence = "Apache-2.0"
+used_in = "eval only: speech-to-text candidate (plan 4.13)"
+note = "Whisper large-v3 fine-tune"
+
+[[model]]
+name = "Tiron"
+id = "Trelis/tiron"
+source = "https://huggingface.co/Trelis/tiron"
+licence = "Apache-2.0"
+used_in = "eval only: diarization candidate (plan 4.13)"
+
+# --- Cloud services (development only, CLAUDE.md rule 1) ----------------------------
+
+[[service]]
+name = "Claude Code CLI (Anthropic)"
+id = "claude -p (LLM_PROVIDER=claude_cli)"
+source = "https://www.anthropic.com/legal"
+terms = "Anthropic's commercial terms"
+used_in = "development only, for recordings in CLOUD_ALLOWED_RECORDINGS"
+note = "Not part of the product: pilot and production are on premises. Offering Smriti with it would need its own commercial agreement"
+
+[[service]]
+name = "Sarvam Saaras speech-to-text API"
+id = "saaras:v4 (ASR_PROVIDER=sarvam)"
+source = "https://www.sarvam.ai/terms-of-service"
+terms = "Sarvam's terms of service (paid API)"
+used_in = "development only, for recordings in CLOUD_ALLOWED_RECORDINGS"
+note = "Not part of the product: pilot and production are on premises. Offering Smriti with it would need its own commercial agreement"
+
+# --- Servers Smriti runs next to (not linked into it) -------------------------------
+
+[[runtime]]
+name = "PostgreSQL 16 with pgvector"
+id = "pgvector/pgvector:0.8.0-pg16"
+source = "https://github.com/pgvector/pgvector"
+licence = "PostgreSQL"
+used_in = "database (docker-compose, eko-deploy sidecar)"
+
+[[runtime]]
+name = "Ollama"
+id = "ollama"
+source = "https://github.com/ollama/ollama"
+licence = "MIT"
+used_in = "development LLM and embedding server"
+
+[[runtime]]
+name = "vLLM"
+id = "vllm"
+source = "https://github.com/vllm-project/vllm"
+licence = "Apache-2.0"
+used_in = "production LLM server (planned)"
+
+# --- Python packages installed only where the evaluation runs ----------------------
+# scripts/stt_candidates/requirements*.txt: never in the deployed image or uv.lock.
+
+[[eval_python]]
+name = "torch"
+licence = "BSD-3-Clause"
+
+[[eval_python]]
+name = "torchaudio"
+licence = "BSD-2-Clause"
+
+[[eval_python]]
+name = "transformers"
+licence = "Apache-2.0"
+
+[[eval_python]]
+name = "huggingface_hub"
+licence = "Apache-2.0"
+
+[[eval_python]]
+name = "sentencepiece"
+licence = "Apache-2.0"
+
+[[eval_python]]
+name = "soundfile"
+licence = "BSD-3-Clause"
+
+[[eval_python]]
+name = "librosa"
+licence = "ISC"
+
+[[eval_python]]
+name = "speechbrain"
+licence = "Apache-2.0"
+
+[[eval_python]]
+name = "tiron (TrelisResearch/tiron harness)"
+licence = "Apache-2.0"
+
+[[eval_python]]
+name = "onnx"
+licence = "Apache-2.0"
+
+[[eval_python]]
+name = "onnxruntime"
+licence = "MIT"
+
+# --- Corrections for locked Python packages -----------------------------------------
+# Packages whose metadata is missing here (platform-only, not installed) or understates
+# what the wheel ships.
+
+[python_override.colorama]
+licence = "BSD-3-Clause"
+note = "Windows only; not installed on Linux"
+
+[python_override.tzdata]
+licence = "Apache-2.0"
+note = "Windows only; not installed on Linux"
+
+[python_override.httpx2-jsfetch]
+licence = "unknown"
+verdict = "not-used"
+note = "Only for Python running in a browser (emscripten); never installed by Smriti"
+
+[python_override.av]
+licence = "BSD-3-Clause AND LGPL-2.1-or-later"
+note = "PyAV is BSD-3-Clause; its binary wheels bundle FFmpeg libraries (LGPL-2.1-or-later)"
