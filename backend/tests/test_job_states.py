@@ -7,6 +7,8 @@ ALLOWED = [
     (JobStatus.RUNNING, JobStatus.SUCCEEDED),
     (JobStatus.RUNNING, JobStatus.PENDING),
     (JobStatus.RUNNING, JobStatus.FAILED),
+    (JobStatus.PENDING, JobStatus.CANCELLED),
+    (JobStatus.RUNNING, JobStatus.CANCELLED),
 ]
 
 
