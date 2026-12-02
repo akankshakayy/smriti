@@ -155,7 +155,7 @@ def test_extracts_cited_verified_action_points(
         assert ("assignee", "not named in, and not a speaker of, the cited lines") in reasons
         assert ("deadline", "not said in the cited lines") in reasons
         assert [c["step"] for c in record.calls] == ["extract", "verify"]
-        assert record.prompt_version == "actions.extract@2;actions.verify@1"
+        assert record.prompt_version == "actions.extract@3;actions.verify@2"
         audit = db.scalars(
             select(AuditLog).where(AuditLog.resource_type == "action_extraction")
         ).one()
@@ -229,7 +229,7 @@ def test_the_v2_prompt_has_placeholders_not_a_copyable_example() -> None:
     from smriti_backend.actions.extraction import EXTRACT_PROMPT
     from smriti_backend.llm import get_prompt
 
-    assert EXTRACT_PROMPT == ("actions.extract", 2)
+    assert EXTRACT_PROMPT == ("actions.extract", 3)
     system = get_prompt(*EXTRACT_PROMPT).messages[0][1].template
     for placeholder in ("<TASK>", "<PERSON>", "<DEADLINE PHRASE>", "<S-REF>"):
         assert placeholder in system

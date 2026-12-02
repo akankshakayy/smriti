@@ -78,7 +78,7 @@ def test_verdicts_snapshot_and_pass_rate_are_stored(
         assert items["Send the deck"].verdict_reason == "the evaluator gave no verdict"
         assert all(i.evaluator_snapshot_id for i in items.values())
         summary = db.get(Summary, world["summary"])
-        assert summary.evaluated_at and summary.evaluator_prompt == "summary.evaluate@1"  # type: ignore[union-attr]
+        assert summary.evaluated_at and summary.evaluator_prompt == "summary.evaluate@2"  # type: ignore[union-attr]
         audit = db.scalars(
             select(AuditLog).where(AuditLog.resource_type == "summary_evaluation")
         ).one()
