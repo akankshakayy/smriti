@@ -70,6 +70,9 @@ class Engines:
 
 
 class FakeClient:
+    base_url = "http://127.0.0.1:9"  # the heartbeat process gets nothing there; no matter
+    token = "t"
+
     def __init__(self, stop_after_beats: int | None = None) -> None:
         self.sent: dict[str, Any] | None = None
         self.failed: str | None = None
@@ -159,3 +162,28 @@ def test_a_failure_is_reported_by_type_only() -> None:
     assert indic_worker.run_job(job(), client, engines) == "failed"  # type: ignore[arg-type]
     assert client.failed == "RuntimeError"
     assert all(not f.exists() for f in client.folders)
+
+
+def test_the_heartbeat_runs_apart_and_stops_when_the_app_says_so() -> None:
+    """beat_loop renews the lease and sets `stopped` once the app answers continue:
+    false (it runs in its own process, so busy models cannot starve it)."""
+    import os
+    import threading
+
+    import httpx
+
+    answers = iter([True, True, False])
+    seen: list[str] = []
+
+    def app(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        assert request.headers["Authorization"] == "Bearer tok"
+        return httpx.Response(200, json={"continue": next(answers)})
+
+    stopped, done = threading.Event(), threading.Event()
+    indic_worker.beat_loop(
+        "http://app", "tok", "j1", "l1", 0.01, stopped, done, os.getppid(),
+        transport=httpx.MockTransport(app),
+    )  # fmt: skip
+    assert stopped.is_set() and len(seen) == 3
+    assert seen[0] == "/api/worker/transcription/jobs/j1/heartbeat"
