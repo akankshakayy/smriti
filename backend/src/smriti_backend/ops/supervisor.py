@@ -69,8 +69,10 @@ def migrate() -> None:
 
 def bootstrap_admin() -> None:
     from smriti_backend.cli import bootstrap_admin as create
+    from smriti_backend.cli import bootstrap_admin_email
 
     create()
+    bootstrap_admin_email()
 
 
 def backfill_metrics() -> None:

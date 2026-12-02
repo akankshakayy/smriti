@@ -25,6 +25,7 @@ p0 = [
   "14.8",                                           # My Smriti personal home page
   "16.7",                                           # performance dashboard
   "17.7", "17.8",                                   # security headers, colleague accounts
+  "22",                                             # productization (offering Smriti outside Eko)
 ]
 
 [phases]
@@ -50,6 +51,7 @@ p0 = [
 "19" = { name = "Phase 19: Learn from people's corrections", outcome = "Smriti improves from people's corrections" }
 "20" = { name = "Phase 20: Include Eko's documents", outcome = "Answers also draw on Eko's documents" }
 "21" = { name = "Phase 21: Production readiness and compliance sign-off", outcome = "Ready for the business pilot, with compliance sign-off" }
+"22" = { name = "Phase 22: Prepare Smriti to be offered outside Eko", outcome = "Groundwork in place to offer Smriti to other organizations" }
 
 [tasks]
 # Phase 0
@@ -116,7 +118,7 @@ p0 = [
 "3.7" = { name = "Prove recordings are unchanged from capture to storage" }
 "3.8" = { name = "Secure (HTTPS) connection to Smriti on the server", notes = "reports/2026-11-24-eko-deploy.md" }
 "3.9" = { name = "Encrypt stored meeting data and recordings", needs = "disk and database encryption" }
-"3.10" = { name = "Sign in with Eko Google accounts (only @eko.co.in, with Google's two-step verification)", needs = "register the redirect URI on the Google sign-in client; keep two-step verification enforced", notes = "reports/2026-11-30-google-signin.md" }
+"3.10" = { name = "Sign in with Eko Google accounts (only @eko.co.in, with Google's two-step verification)", needs = "register the redirect URI on the Google sign-in client; keep two-step verification enforced", notes = "reports/2026-11-30-google-signin.md; reports/2026-11-30-admin-email-link.md" }
 
 # Phase 4
 "4.1" = { name = "Build a way to measure transcription accuracy and speed", notes = "Merged 03-Nov (feat/eval-asr)" }
@@ -304,3 +306,8 @@ p0 = [
 "21.8" = { name = "Evidence that RBI controls are met", needs = "RBI evidence review" }
 "21.9" = { name = "Runbooks and user guide" }
 "21.10" = { name = "Decide go or no-go for the business pilot", needs = "go / no-go decision" }
+"22" = { name = "Phase 22: Prepare Smriti to be offered outside Eko" }
+"22.1" = { name = "Keep each organization's data separate (every query limited to one organization)", notes = "reports/2026-11-30-productization.md", outcome = "Each organization's data kept apart, proven by tests" }
+"22.2" = { name = "Give each organization its own settings (sign-in domain, admins, glossary, name and logo, retention, cloud list)", notes = "reports/2026-11-30-productization.md", outcome = "Each organization sets its own sign-in, admins, branding and lists" }
+"22.3" = { name = "List every third-party library and model with its licence", notes = "THIRD_PARTY_NOTICES.md (on its branch); reports/2026-11-30-productization.md", outcome = "Licences listed, with the ones that restrict a paid service flagged" }
+"22.4" = { name = "Save the productization checklist and plan its \"act on now\" items", needs = "paste the productization document", outcome = "Productization checklist saved and its next steps planned" }

@@ -44,6 +44,7 @@ only" and "Sarvam (cloud) – dev only".
 | `ADMIN_BOOTSTRAP_PASSWORD` | you type it: `eko_deploy.py admin-password` (hidden prompt) |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | the Google OAuth client IT created (plan 3.10): your `.env` → `eko_deploy.py secrets` |
 | `INITIAL_ADMIN_EMAILS` | comma-separated e-mails made admin at their first Google sign-in: your `.env` → `eko_deploy.py secrets` |
+| `ADMIN_BOOTSTRAP_EMAIL` | the first admin's e-mail, so their Google sign-in links to that account: your `.env` → `eko_deploy.py secrets` |
 | `BREAK_GLASS_ADMIN_EMAIL` | (once password sign-in is turned off) the emergency admin's e-mail: your `.env` → `eko_deploy.py secrets`, then add it to `secrets` in `eko-deploy.toml` |
 
 The first admin (`ADMIN_BOOTSTRAP_USERNAME=akanksha`) is created on the first start
@@ -52,6 +53,13 @@ in, remove the password: `python scripts/eko_deploy.py run secret unset smriti A
 and keep `ADMIN_BOOTSTRAP_PASSWORD` out of `secrets` in `eko-deploy.toml` (a declared
 secret that is not set stops every deploy). For a brand-new install, add it to the
 list for the first deploy only.
+
+`ADMIN_BOOTSTRAP_EMAIL` gives that admin an e-mail at start-up, once, audited, so a
+Google sign-in with it links to the existing account instead of creating a new one.
+It never overwrites an e-mail and changes nothing when another account already has
+this one: the log then says `admin bootstrap e-mail: DUPLICATE: account '…'` with
+what that account holds (meetings, action points, voiceprint, preferences), never the
+address. Check with `python scripts/eko_deploy.py logs | grep "admin bootstrap"`.
 
 ## Google sign-in (plan 3.10)
 

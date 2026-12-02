@@ -96,6 +96,10 @@ class Settings(BaseSettings):
     # existing user is never changed. Remove both once the admin exists.
     admin_bootstrap_username: str | None = None
     admin_bootstrap_password: SecretStr | None = None
+    # Give that existing admin this e-mail (once, audited) so their first Google
+    # sign-in links to it. Never overwrites an e-mail; changes nothing when another
+    # account already has this one (the start-up log reports it instead).
+    admin_bootstrap_email: str | None = None
     # Backups (deployment): nightly Postgres dump + storage copy into BACKUP_DIR at
     # BACKUP_HOUR (LOCAL_TIMEZONE), kept BACKUP_KEEP_DAYS, each dump restore-tested
     # into a scratch database. Empty BACKUP_DIR: no backups (development).
@@ -431,6 +435,7 @@ class Settings(BaseSettings):
         "web_dist_dir",
         "backup_dir",
         "admin_bootstrap_username",
+        "admin_bootstrap_email",
         "sarvam_monthly_budget_hours",
         "sarvam_inr_per_audio_hour",
         "onprem_inr_per_compute_hour",
