@@ -125,7 +125,7 @@ def test_who_may_and_why_not(world: dict[str, Any], client: TestClient) -> None:
     assert post(client, world["carol"], world["fallback"]).status_code == 404  # no access
     assert post(client, world["alice"], uuid.uuid4()).status_code == 404
     r = post(client, world["alice"], world["other"])
-    assert r.status_code == 409 and r.json()["detail"] == "not in CLOUD_ALLOWED_RECORDINGS"
+    assert r.status_code == 409 and r.json()["detail"] == "not in the organization's cloud allow-list"
     # An admin may, without any access to the meeting's content.
     assert post(client, world["root"], world["fallback"]).status_code == 200
     use(client, environment="production", asr_providers=("faster_whisper",))
@@ -151,7 +151,7 @@ def test_bulk_and_the_fallback_list(
         "conversation_id": str(world["other"]),
         "queued": False,
         "job_id": None,
-        "reason": "not in CLOUD_ALLOWED_RECORDINGS",
+        "reason": "not in the organization's cloud allow-list",
     }
     with sessions() as db:
         assert len(db.scalars(select(Job).where(Job.stage == "transcribe")).all()) == 1
