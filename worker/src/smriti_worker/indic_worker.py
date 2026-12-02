@@ -94,9 +94,11 @@ class Client:
     def __init__(self, settings: Settings) -> None:
         if settings.indic_worker_token is None:
             raise SystemExit("INDIC_WORKER_TOKEN is not set")
+        self.base_url = settings.indic_worker_app_url.rstrip("/")
+        self.token = settings.indic_worker_token.get_secret_value()
         self._http = httpx.Client(
-            base_url=settings.indic_worker_app_url.rstrip("/"),
-            headers={"Authorization": f"Bearer {settings.indic_worker_token.get_secret_value()}"},
+            base_url=self.base_url,
+            headers={"Authorization": f"Bearer {self.token}"},
             timeout=httpx.Timeout(60.0, read=600.0),
         )
 
@@ -134,21 +136,68 @@ class Client:
         )
 
 
-class Heartbeat(threading.Thread):
-    def __init__(self, client: Client, job: Job, every: float) -> None:
-        super().__init__(daemon=True)
-        self.client, self.job, self.every = client, job, every
-        self.stopped = threading.Event()  # the app said stop
-        self._done = threading.Event()
-
-    def run(self) -> None:
-        while not self._done.wait(self.every):
+def beat_loop(
+    base_url: str,
+    token: str,
+    job_id: str,
+    lease: str,
+    every: float,
+    stopped: Any,  # noqa: ANN401 - a multiprocessing Event
+    done: Any,  # noqa: ANN401
+    parent_pid: int,
+    transport: httpx.BaseTransport | None = None,
+) -> None:
+    """Renew the job's lease every `every` seconds until `done`; set `stopped` when
+    the app says stop. Runs in its own process: the models (sherpa-onnx, torch) can
+    hold Python's lock for minutes, which starved a heartbeat thread (the app then
+    took the job back as if the worker had died)."""
+    with httpx.Client(
+        base_url=base_url,
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=30.0,
+        transport=transport,
+    ) as http:
+        while not done.wait(every):
+            if os.getppid() != parent_pid:
+                return  # the worker is gone
             try:
-                if not self.client.heartbeat(self.job):
-                    self.stopped.set()
+                r = http.post(f"{API}/jobs/{job_id}/heartbeat", json={"lease_token": lease})
+                r.raise_for_status()
+                if not r.json().get("continue"):
+                    stopped.set()
                     return
             except httpx.HTTPError as exc:
-                logger.warning("job %s: heartbeat failed (%s); will retry", self.job.id, exc)
+                logger.warning("job %s: heartbeat failed (%s); will retry", job_id, exc)
+
+
+class Heartbeat:
+    """The job's heartbeat in a separate process (see `beat_loop`)."""
+
+    def __init__(self, client: Client, job: Job, every: float) -> None:
+        import multiprocessing
+
+        self.job = job
+        context = multiprocessing.get_context("spawn")
+        self.stopped = context.Event()  # the app said stop
+        self._done = context.Event()
+        self._process = context.Process(
+            target=beat_loop,
+            args=(
+                client.base_url,
+                client.token,
+                job.id,
+                job.lease,
+                every,
+                self.stopped,
+                self._done,
+                os.getpid(),
+            ),  # fmt: skip
+            name=f"heartbeat-{job.id}",
+            daemon=True,
+        )
+
+    def start(self) -> None:
+        self._process.start()
 
     def check(self) -> None:
         if self.stopped.is_set():
@@ -156,6 +205,9 @@ class Heartbeat(threading.Thread):
 
     def end(self) -> None:
         self._done.set()
+        self._process.join(10)
+        if self._process.is_alive():
+            self._process.terminate()
 
 
 class Engines:
