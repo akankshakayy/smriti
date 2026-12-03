@@ -514,54 +514,134 @@
   }
 }
 
+.topbar,
+.bottombar,
+.drawer-close,
+.drawer-scrim {
+  display: none;
+}
+
+/* ---------- Phones and narrow windows (14.10) ---------- */
 @media (max-width: 900px) {
   .shell {
-    grid-template-columns: 1fr;
+    display: block;
     height: auto;
     overflow: visible;
-    gap: 18px;
-    padding: 16px;
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px 8px 16px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .topbar .brand-name {
+    font-size: 20px;
   }
   .main {
     height: auto;
     overflow: visible;
-    padding: 0 0 48px;
+    padding: 16px 16px calc(88px + env(safe-area-inset-bottom));
   }
-  /* Grid items default to their content's width: let the nav scroll inside its row. */
-  .shell > * {
-    min-width: 0;
-  }
+  /* The sidebar becomes a drawer. */
   .sidebar {
-    position: static;
-    height: auto;
-    overflow: visible;
-    border-right: 0;
-    border-radius: var(--radius-lg);
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 60;
+    width: min(320px, 86vw);
+    height: 100%;
+    border-radius: 0;
     box-shadow: var(--clay);
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    padding: 14px;
+    transform: translateX(-105%);
+    visibility: hidden;
+    transition:
+      transform 0.2s ease-out,
+      visibility 0.2s;
   }
-  .sidebar .brand-tag,
-  .sidebar .spacer {
-    display: none;
+  .sidebar.open {
+    transform: none;
+    visibility: visible;
   }
-  .nav {
-    grid-auto-flow: column;
-    order: 3;
-    width: 100%;
-    overflow-x: auto;
+  .drawer-close {
+    display: inline-grid;
+    align-self: flex-end;
+    margin-bottom: -12px;
+  }
+  .drawer-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 55;
+    background: rgba(20, 14, 50, 0.4);
   }
   .nav a {
-    padding: 10px 14px;
+    min-height: 48px;
   }
-  .user-chip {
-    margin-left: auto;
-    padding: 0;
+  .bottombar {
+    position: fixed;
+    inset: auto 0 0 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: var(--surface);
   }
-  .user-chip-meta {
-    display: none;
+  .bottombar a,
+  .bottombar button {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    align-content: center;
+    gap: 2px;
+    min-height: 56px;
+    padding: 4px 0;
+    border: 0;
+    border-radius: var(--radius-md);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--text-muted);
+    background: transparent;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .bottombar a.active {
+    color: var(--accent-text);
+    background: var(--violet-soft);
+  }
+  .bottombar-dot {
+    position: absolute;
+    top: 8px;
+    left: calc(50% + 8px);
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--coral);
+  }
+  /* Comfortable tap targets everywhere. */
+  .btn,
+  .chip,
+  .btn-sm,
+  select,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
+    min-height: 44px;
+  }
+  .btn-icon,
+  .btn-sm.btn-icon {
+    width: 44px;
+    min-width: 44px;
+  }
+  .page-title {
+    font-size: 28px;
+  }
+  .modal {
+    padding: 22px;
   }
 }
 
