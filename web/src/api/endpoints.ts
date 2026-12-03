@@ -11,6 +11,7 @@ import type {
   CompleteResult,
   Conversation,
   DirectoryUser,
+  SuggestedUser,
   ConversationStatus,
   MeetingType,
   Question,
@@ -306,6 +307,7 @@ export const revokeShare = (id: string, userId: string) =>
   request<void>(`/conversations/${id}/shares/${userId}`, { method: "DELETE" });
 
 export const searchUsers = (q: string) => request<DirectoryUser[]>("/users", { query: { q } });
+export const suggestedAttendees = () => request<SuggestedUser[]>("/users/suggested");
 
 export const adminListUsers = () => request<AdminUser[]>("/admin/users");
 

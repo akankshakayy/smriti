@@ -72,6 +72,12 @@ export interface DirectoryUser {
   display_name: string;
 }
 
+/** An attendee offered when a meeting starts (10.31). */
+export interface SuggestedUser extends DirectoryUser {
+  shared_meetings: number;
+  workspace: boolean;
+}
+
 export interface Conversation {
   id: string;
   title: string;

@@ -1,8 +1,8 @@
 import { Mic2, Plus, Users, X } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import * as api from "../api/endpoints";
-import type { Attendee, AttendeeInput, DirectoryUser } from "../api/types";
+import type { Attendee, AttendeeInput, DirectoryUser, SuggestedUser } from "../api/types";
 import { ErrorAlert } from "./ui";
 
 /** Pick Smriti users (from the directory) or type a guest's name. */
@@ -53,6 +53,32 @@ export function AttendeePicker({ onAdd, disabled }: { onAdd: (who: AttendeeInput
   );
 }  // prettier-ignore
 
+/** People I usually meet (10.31): one tap adds them. Those already added are hidden. */
+export function SuggestedAttendees({ exclude, onAdd, disabled }: {
+  exclude: Set<string>; onAdd: (who: AttendeeInput, label: string) => void; disabled?: boolean;
+}) {
+  const [people, setPeople] = useState<SuggestedUser[]>([]);
+  useEffect(() => {
+    api.suggestedAttendees().then((r) => setPeople(Array.isArray(r) ? r : [])).catch(() => setPeople([]));
+  }, []);
+  const shown = people.filter((p) => !exclude.has(p.id));
+  if (shown.length === 0) return null;
+  return (
+    <div className="row" style={{ gap: 6, flexWrap: "wrap" }} aria-label="Suggested attendees">
+      <span className="faint">Suggested:</span>
+      {shown.map((p) => (
+        <button key={p.id} type="button" className="btn btn-sm btn-ghost" disabled={disabled}
+                title={p.shared_meetings > 0
+                  ? `${p.shared_meetings} recent meeting${p.shared_meetings === 1 ? "" : "s"} together`
+                  : "In your workspace"}
+                onClick={() => onAdd({ user_id: p.id }, p.display_name || p.username)}>
+          <Plus size={13} /> {p.display_name || p.username}
+        </button>
+      ))}
+    </div>
+  );
+}  // prettier-ignore
+
 /** Who was in the meeting (plan 10.11). Only attendees can be suggested as speakers,
  *  and only those who enrolled their voice. */
 export function AttendeesPanel({ conversationId, attendees, canEdit, onChange }: {
@@ -89,7 +115,13 @@ export function AttendeesPanel({ conversationId, attendees, canEdit, onChange }:
           </li>
         ))}
       </ul>
-      {canEdit && <AttendeePicker onAdd={(who) => void run(() => api.addAttendees(conversationId, [who]))} />}
+      {canEdit && (
+        <>
+          <SuggestedAttendees exclude={new Set(attendees.flatMap((a) => (a.user_id ? [a.user_id] : [])))}
+                              onAdd={(who) => void run(() => api.addAttendees(conversationId, [who]))} />
+          <AttendeePicker onAdd={(who) => void run(() => api.addAttendees(conversationId, [who]))} />
+        </>
+      )}
     </section>
   );
 }  // prettier-ignore
