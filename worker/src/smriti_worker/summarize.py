@@ -586,9 +586,11 @@ def summarize_conversation(
                 },
             )
             if queue is not None:
-                # Next, in the same transaction: the evaluator (9.2), action points (10.3).
-                for stage in ("evaluate_summary", "extract_actions"):
-                    queue.enqueue(stage, {"conversation_id": str(conversation_id)}, session=session)
+                # Next, in the same transaction: the evaluator (9.2). Action points (10.3)
+                # were queued by `screen` next to the summary (10.25).
+                queue.enqueue(
+                    "evaluate_summary", {"conversation_id": str(conversation_id)}, session=session
+                )
     except BaseException:
         if storage.exists(output_key):
             storage.delete(output_key)

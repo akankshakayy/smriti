@@ -89,6 +89,7 @@ def _run() -> None:
         DirectTelemetry(sessions),
         paused_stages,
         daily,
+        settings.worker_slots,
     )
 
 

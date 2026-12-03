@@ -30,6 +30,7 @@ from smriti_backend.llm.client import ChatClient, ChatResult, LLMConfigError, Op
 from smriti_backend.llm.models import LLMSnapshot, SnapshotStatus
 from smriti_backend.llm.prompts import RenderedPrompt
 from smriti_backend.llm.reply_schemas import reply_schema
+from smriti_backend.llm.routes import client_for, parse_routes
 from smriti_backend.llm.switch import AISwitch, DatabaseAISwitch
 from smriti_backend.settings import Settings, get_settings
 
@@ -152,8 +153,11 @@ class LLMGateway:
         store: SnapshotStore,
         switch: AISwitch | None = None,
         guard: CloudGuard | None = None,
+        routes: Sequence[tuple[str, ChatClient]] = (),
     ) -> None:
         self._client = client
+        # Per-step clients (LLM_ROUTES, 10.25): (purpose prefix, client), longest first.
+        self._routes = sorted(routes, key=lambda r: -len(r[0]))
         self._store = store
         # The global AI kill switch, checked before every call (None: always on).
         self._switch = switch
@@ -172,6 +176,10 @@ class LLMGateway:
     def is_cloud(self) -> bool:
         return bool(getattr(self._client, "is_cloud", False))
 
+    def client_for(self, purpose: str) -> ChatClient:
+        """The client a purpose is routed to (LLM_ROUTES), else the default."""
+        return next((c for prefix, c in self._routes if purpose.startswith(prefix)), self._client)
+
     def complete_json(
         self,
         prompt: RenderedPrompt,
@@ -182,47 +190,50 @@ class LLMGateway:
     ) -> Completion:
         """The LLM's JSON reply to `prompt`; the call is recorded as a snapshot.
         AIDisabledError (nothing is sent) while AI is switched off."""
+        client = self.client_for(purpose)
+        provider = str(getattr(client, "provider", "unknown"))
+        is_cloud = bool(getattr(client, "is_cloud", False))
         if self._switch is not None:
             self._switch.check()
         meetings: set[uuid.UUID] = set()
-        if self.is_cloud:
+        if is_cloud:
             if self._guard is None:
                 raise CloudNotAllowedLLMError("a cloud LLM client needs the cloud guard")
             meetings = self._guard.meetings(conversation_id, context)
-            self._guard.check(self.provider, purpose, meetings)
+            self._guard.check(provider, purpose, meetings)
         snapshot = LLMSnapshot(
             id=uuid.uuid4(),
             purpose=purpose,
             conversation_id=conversation_id,
             template_name=prompt.template_name,
             template_version=prompt.template_version,
-            provider=self.provider,
-            model=self._client.model_name,
-            endpoint=self._client.endpoint,
-            params=dict(self._client.params),
+            provider=provider,
+            model=client.model_name,
+            endpoint=client.endpoint,
+            params=dict(client.params),
             messages=[dict(m) for m in prompt.messages],
             context=[item.to_dict() for item in context],
         )
         started = time.monotonic()
-        if getattr(self._client, "supports_json_schema", False):
+        if getattr(client, "supports_json_schema", False):
             snapshot.params = {
                 **snapshot.params,
                 "json_schema": reply_schema(prompt.template_name),
             }
         try:
-            if getattr(self._client, "supports_json_schema", False):
-                result: ChatResult = self._client.complete_json(  # type: ignore[call-arg]
+            if getattr(client, "supports_json_schema", False):
+                result: ChatResult = client.complete_json(  # type: ignore[call-arg]
                     prompt.messages, json_schema=reply_schema(prompt.template_name)
                 )
             else:
-                result = self._client.complete_json(prompt.messages)
+                result = client.complete_json(prompt.messages)
         except Exception as exc:
             snapshot.latency_ms = round((time.monotonic() - started) * 1000)
             snapshot.status = SnapshotStatus.ERROR
             snapshot.error = f"{type(exc).__name__}: {exc}"
             self._store.save(snapshot)
-            if self.is_cloud and self._guard is not None:
-                self._guard.audit_export(self.provider, purpose, meetings, snapshot.id)
+            if is_cloud and self._guard is not None:
+                self._guard.audit_export(provider, purpose, meetings, snapshot.id)
             # Callers that trace (agent steps) link the failure to its snapshot.
             exc.snapshot_id = snapshot.id  # type: ignore[attr-defined]
             raise
@@ -236,8 +247,8 @@ class LLMGateway:
         if result.model:
             snapshot.model = result.model[:200]
         self._store.save(snapshot)
-        if self.is_cloud and self._guard is not None:
-            self._guard.audit_export(self.provider, purpose, meetings, snapshot.id)
+        if is_cloud and self._guard is not None:
+            self._guard.audit_export(provider, purpose, meetings, snapshot.id)
         return Completion(result.text, snapshot.id, result.prompt_tokens, result.completion_tokens)
 
 
@@ -250,11 +261,16 @@ def build_gateway(settings: Settings, sessions: sessionmaker[Session]) -> LLMGat
         client = ClaudeCliChat(settings)
     else:
         client = OpenAICompatibleChat(settings)
+    routes = [
+        (r.prefix, client_for(settings, r.provider, r.model))
+        for r in parse_routes(settings.llm_routes)
+    ]
     return LLMGateway(
         client,
         PostgresSnapshotStore(sessions),
         DatabaseAISwitch(sessions),
         CloudGuard(settings, sessions),
+        routes,
     )
 
 

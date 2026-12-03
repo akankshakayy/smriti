@@ -38,8 +38,27 @@ def is_development(settings: Settings) -> bool:
     return settings.environment == "development"
 
 
+def route_providers(raw: str) -> list[str]:
+    """The providers LLM_ROUTES names ("<purpose>=<provider>[:<model>]", comma-separated;
+    `llm.routes.parse_routes` refuses malformed entries when the gateway is built)."""
+    out = []
+    for entry in raw.split(","):
+        _, sep, target = entry.partition("=")
+        if sep:
+            out.append(target.strip().partition(":")[0])
+    return out
+
+
+def llm_cloud_providers(settings: Settings) -> list[str]:
+    """Cloud LLM providers in use: LLM_PROVIDER and any LLM_ROUTES target (10.25)."""
+    used = [settings.llm_provider, *route_providers(settings.llm_routes)]
+    return [p for p in dict.fromkeys(used) if p in CLOUD_LLM_PROVIDERS]
+
+
 def llm_is_cloud(settings: Settings) -> bool:
-    return settings.llm_provider in CLOUD_LLM_PROVIDERS
+    """True if any LLM call may go to a cloud provider (then Q&A is scoped to the
+    allow-listed meetings, fail closed)."""
+    return bool(llm_cloud_providers(settings))
 
 
 def allowed_meetings(db: Session, settings: Settings) -> frozenset[uuid.UUID]:
@@ -64,7 +83,7 @@ def active_cloud_providers(settings: Settings) -> list[str]:
     """The cloud providers this install would use (development only), for the badge."""
     if not is_development(settings):
         return []
-    active = [settings.llm_provider] if llm_is_cloud(settings) else []
+    active = llm_cloud_providers(settings)
     active += [p for p in settings.asr_selectable if p in CLOUD_ASR_PROVIDERS]
     return active
 

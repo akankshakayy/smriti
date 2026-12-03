@@ -33,6 +33,7 @@ from smriti_backend.guardrails.models import InstructionFlag
 from smriti_backend.jobs.models import Job
 from smriti_backend.jobs.states import JobStatus
 from smriti_backend.llm.models import LLMSnapshot, SnapshotStatus
+from smriti_backend.metrics import summary_times
 from smriti_backend.metrics.models import EvalRun, TranscriptionRun
 from smriti_backend.pii.models import PiiSpan
 from smriti_backend.recordings.models import AudioTrack
@@ -511,3 +512,38 @@ def test_capture_is_recorded_for_chunked_recordings(
     with sessions() as db:
         track = db.scalars(select(AudioTrack).where(AudioTrack.conversation_id == cid)).one()
         assert track.capture == "recorder"
+
+
+def test_summary_times_show_where_the_time_goes_numbers_only(
+    client: TestClient, make_actor: MakeActor, sessions: sessionmaker[Session], rates: None
+) -> None:
+    """Plan 10.25: the newest summarized meetings, each step after the transcript and
+    each LLM purpose's calls and time; no text, and the log line has no meeting ids."""
+    owner, admin = make_actor("owner"), make_actor("admin", Role.ADMIN)
+    cid = create(client, owner)
+    seed(sessions, cid)
+    assert client.get("/admin/performance/summary-times", headers=owner.headers).status_code == 403
+
+    response = client.get(
+        "/admin/performance/summary-times", params={"limit": 10}, headers=admin.headers
+    )
+
+    assert response.status_code == 200, response.text
+    d = response.json()
+    assert leaks(d) == []
+    assert d["count"] == 1
+    m = d["meetings"][0]
+    assert m["conversation_id"] == str(cid)
+    assert m["stages"]["extract_actions"]["run_ms"] == 5000
+    assert m["stages"]["extract_actions"]["queue_wait_ms"] == 1000
+    assert m["llm"]["actions.extract"]["calls"] == 2
+    assert m["llm"]["actions.extract"]["latency_ms"] == 4000
+    assert m["llm"]["summarize.extract"]["providers"] == ["claude_cli"]
+    assert d["median"]["llm_ms"]["summary.evaluate"] == 2000
+    assert d["median"]["stages"]["extract_actions"]["run_ms"] == 5000
+    with sessions() as db:
+        assert db.scalars(select(AuditLog).where(AuditLog.resource_type == "summary_times")).one()
+
+    line = summary_times.log_line(d)
+    assert "conversation_id" not in json.dumps(line)
+    assert str(cid) not in json.dumps(line)
