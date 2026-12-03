@@ -174,8 +174,10 @@ def run_call(call: dict[str, Any], settings: Settings, client: RelayClient) -> s
     try:
         reply = ollama.complete_json(call["messages"])
     except Exception as exc:  # noqa: BLE001 - reported by type only
-        client.fail(call, type(exc).__name__)
-        return f"failed ({type(exc).__name__})"
+        # The underlying cause (ConnectError, ReadTimeout) says more than the wrapper.
+        kind = type(exc.__cause__ or exc).__name__
+        client.fail(call, kind)
+        return f"failed ({kind})"
     client.result(call, reply)
     return f"done in {time.monotonic() - started:.1f} s"
 

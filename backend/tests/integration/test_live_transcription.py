@@ -1,7 +1,7 @@
-"""Live transcription, app side (plan 10.23): the first chunk of a browser recording
-starts a live job for the Indic worker, which reads the chunks while the meeting runs;
-after `complete` it gets the finished track and its result is ingested as usual.
-Synthetic audio bytes only."""
+"""Live transcription, app side (plan 10.23): a chunk of a browser recording (the
+first, or the first after live transcription became possible) starts a live job for the
+Indic worker, which reads the chunks while the meeting runs; after `complete` it gets
+the finished track and its result is ingested as usual. Synthetic audio bytes only."""
 
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -26,7 +26,16 @@ WORKER = {"Authorization": f"Bearer {TOKEN}"}
 
 
 @pytest.fixture(autouse=True)
-def live_on(monkeypatch: pytest.MonkeyPatch, sessions: sessionmaker[Session]) -> None:
+def live_on(
+    monkeypatch: pytest.MonkeyPatch,
+    sessions: sessionmaker[Session],
+    storage_root: object,  # noqa: F811
+) -> None:
+    from smriti_backend.remote_asr import api as remote_api
+    from smriti_backend.storage import LocalFileStorage
+
+    # The worker API reads chunks from the same (temporary) storage as the uploads.
+    monkeypatch.setattr(remote_api, "get_storage", lambda: LocalFileStorage(storage_root))
     monkeypatch.setenv("LIVE_TRANSCRIPTION", "true")
     monkeypatch.setenv("ASR_PROVIDERS", "indic_worker,faster_whisper")
     get_settings.cache_clear()
@@ -87,7 +96,7 @@ def test_a_recording_is_transcribed_live_and_left_to_it_at_the_end(
         headers=alice.headers,
     )
     assert fin.status_code == 201, fin.text
-    assert complete(client, alice, cid).status_code == 202
+    assert complete(client, alice, cid).status_code == 200
     state = client.get(f"/worker/transcription/jobs/{claim['job_id']}/live", headers=lease).json()
     assert state["complete"] is True and [t["source"] for t in state["tracks"]] == ["mic"]
     with sessions() as db:
@@ -112,6 +121,13 @@ def test_no_live_job_without_a_worker_or_when_switched_off(
         db.execute(update(ServiceToken).values(last_seen_at=datetime.now(UTC)))
     put(client, alice, cid, 1, PIECES[1])
     assert live_jobs(sessions) == []
+    # Switched on (or the worker back) in the middle of the meeting: the next chunk
+    # starts it, and the worker reads from chunk 0.
+    monkeypatch.setenv("LIVE_TRANSCRIPTION", "true")
+    get_settings.cache_clear()
+    put(client, alice, cid, 2, PIECES[2])
+    (job,) = live_jobs(sessions)
+    assert job.payload["parts"] == [0]
 
 
 def test_a_waiting_live_job_of_an_open_recording_is_dropped_without_fallback(
@@ -134,3 +150,8 @@ def test_a_waiting_live_job_of_an_open_recording_is_dropped_without_fallback(
     assert job.status == JobStatus.CANCELLED
     with sessions() as db:
         assert db.scalars(select(Job).where(Job.stage == "transcribe")).all() == []
+    # Once per recording part: a later chunk does not start another one.
+    with sessions.begin() as db:
+        db.execute(update(ServiceToken).values(last_seen_at=datetime.now(UTC)))
+    put(client, alice, cid, 1, PIECES[1])
+    assert len(live_jobs(sessions)) == 1

@@ -160,6 +160,6 @@ class FailIn(BaseModel):
 def fail(request_id: uuid.UUID, body: FailIn, token: Token, db: DbSession) -> dict[str, str]:
     row = _held(db, request_id, body.lease_token)
     row.status, row.error, row.finished_at = "failed", body.error, datetime.now(UTC)
-    _audit(db, token, AuditAction.UPDATE, row, error=body.error)
+    _audit(db, token, AuditAction.EDIT, row, error=body.error)
     db.commit()
     return {"status": "failed"}

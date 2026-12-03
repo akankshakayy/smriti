@@ -243,9 +243,10 @@ async def put_chunk(
                 uploaded_by=user.id,
             )
         )  # fmt: skip
-        if index == 0:
-            # The recording has started: the Indic worker may transcribe it live (10.23).
-            start_live(db, queue, conversation, part, settings)
+        # The recording is going on: the Indic worker may transcribe it live (10.23),
+        # from its first chunk on, also when live transcription was switched on (or the
+        # worker came back) in the middle of a meeting; once per recording part.
+        start_live(db, queue, conversation, part, settings)
         db.commit()
     except IntegrityError:
         db.rollback()

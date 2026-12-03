@@ -44,6 +44,14 @@ def active_live_job(db: Session, conversation_id: uuid.UUID, part: int) -> Job |
     return next((j for j in jobs if j.payload.get("live") and job_parts(j.payload) == [part]), None)
 
 
+def had_live_job(db: Session, conversation_id: uuid.UUID, part: int) -> bool:
+    """A live job was ever queued for this recording part (any outcome)."""
+    jobs = db.scalars(
+        select(Job).where(Job.conversation_id == conversation_id, Job.stage == REMOTE_STAGE)
+    ).all()
+    return any(j.payload.get("live") and job_parts(j.payload) == [part] for j in jobs)
+
+
 def _earlier_running(db: Session, conversation_id: uuid.UUID) -> bool:
     return (
         db.scalar(
@@ -67,8 +75,10 @@ def start_live(
     chain = list(settings.asr_chain)
     if not settings.live_transcription or not chain or chain[0] != PROVIDER:
         return None
-    if active_live_job(db, conversation.id, part) is not None:
-        return None
+    if conversation.recording_completed_at is not None:
+        return None  # finished: the normal transcription takes it
+    if had_live_job(db, conversation.id, part):
+        return None  # once per part, whatever became of it
     if conversation.organization_id != operator(db).id:
         return None  # Indic-Transcribe: Eko's own use only
     if not worker_alive(db, conversation.organization_id, settings):

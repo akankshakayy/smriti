@@ -56,7 +56,7 @@ def test_a_call_goes_through_the_relay_and_leaves_nothing_behind(
     relay: dict[str, str],
 ) -> None:
     owner = make_actor("owner")
-    cid = meeting(sessions, owner.user_id)
+    cid = meeting(sessions, owner.id)
     assert client.post("/worker/llm/claim", headers=relay).status_code == 204  # alive now
     chat = RelayChat(settings(), sessions, model="qwen2.5:7b")
     chat.conversation_id, chat.purpose = cid, "summarize.extract"
@@ -176,7 +176,7 @@ def test_a_call_held_by_a_dead_relay_is_taken_back_and_deleted_with_its_meeting(
     relay: dict[str, str],
 ) -> None:
     owner = make_actor("owner")
-    cid = meeting(sessions, owner.user_id)
+    cid = meeting(sessions, owner.id)
     with sessions.begin() as db:
         db.add(
             LLMRelayRequest(
