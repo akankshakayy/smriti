@@ -499,7 +499,8 @@ def run_job(job: Job, client: Client, engines: Engines) -> str:
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def main(once: bool = False) -> int:
+def main(once: bool = False, evaluate: bool = False) -> int:
+    """Claim and run jobs; with `evaluate`, only enhancement-trial jobs (10.21)."""
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
@@ -511,13 +512,18 @@ def main(once: bool = False) -> int:
     logger.info("Indic worker ready; asking %s for work", settings.indic_worker_app_url)
     while True:
         try:
-            job = client.claim()
+            job = client.claim(EVAL_STAGE if evaluate else None)
         except httpx.HTTPError as exc:
             logger.warning("claim failed (%s); retrying", exc)
             job = None
         if job is not None:
             logger.info("job %s: claimed (%d track(s))", job.id, len(job.data["tracks"]))
-            run_job(job, client, engines)
+            if evaluate:
+                logger.info(
+                    "evaluation job %s: %s", job.id, evaluate_enhancement(job, client, engines)
+                )
+            else:
+                run_job(job, client, engines)
         elif once:
             return 0
         if once and job is not None:
