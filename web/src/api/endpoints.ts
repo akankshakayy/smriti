@@ -281,6 +281,13 @@ export const cancelPipeline = (id: string) =>
     { method: "POST" },
   );
 
+/** Open a new part of a finished recording (owner only, plan 10.22). */
+export const continueRecording = (id: string) =>
+  request<{ conversation_id: string; recording_parts: number; part: number }>(
+    `/conversations/${id}/recording/continue`,
+    { method: "POST" },
+  );
+
 export const completeRecording = (id: string) =>
   request<CompleteResult>(`/conversations/${id}/recording/complete`, { method: "POST" });
 

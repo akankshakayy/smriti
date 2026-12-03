@@ -39,6 +39,7 @@ from smriti_backend.recordings.router import (
     TrackOut,
     _delete_quietly,
     _lock_open_recording,
+    open_part,
 )
 from smriti_backend.storage import Storage
 
@@ -97,10 +98,13 @@ def _check_source(conversation: Conversation, source: TrackSource) -> None:
 
 
 def _track_exists(db: DbSession, conversation: Conversation, source: TrackSource) -> bool:
+    """The open (or last) recording part already has this source's track."""
     return (
         db.scalars(
             select(AudioTrack.id).where(
-                AudioTrack.conversation_id == conversation.id, AudioTrack.source == source
+                AudioTrack.conversation_id == conversation.id,
+                AudioTrack.source == source,
+                AudioTrack.part == open_part(conversation),
             )
         ).first()
         is not None
@@ -111,7 +115,11 @@ def _chunks(db: DbSession, conversation: Conversation, source: TrackSource) -> l
     return list(
         db.scalars(
             select(TrackChunk)
-            .where(TrackChunk.conversation_id == conversation.id, TrackChunk.source == source)
+            .where(
+                TrackChunk.conversation_id == conversation.id,
+                TrackChunk.source == source,
+                TrackChunk.part == open_part(conversation),
+            )
             .order_by(TrackChunk.index)
         )
     )
@@ -203,6 +211,7 @@ async def put_chunk(
         select(TrackChunk).where(
             TrackChunk.conversation_id == conversation.id,
             TrackChunk.source == source,
+            TrackChunk.part == open_part(conversation),
             TrackChunk.index == index,
         )
     ).first()
@@ -217,13 +226,17 @@ async def put_chunk(
     received = sum(c.size_bytes for c in _chunks(db, conversation, source))
     if received + len(data) > settings.max_upload_bytes:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail="recording too large")
+    part = open_part(conversation)
     folder = f"conversations/{conversation.id}/audio/chunks/{source.value}"
+    if part:
+        folder += f"/part-{part}"
     key = f"{folder}/{index:06d}-{uuid.uuid4()}.part"
     storage.save(key, data)
     try:
         db.add(
             TrackChunk(
-                conversation_id=conversation.id, source=source, index=index, storage_key=key,
+                conversation_id=conversation.id, source=source, part=part, index=index,
+                storage_key=key,
                 content_type=content_type.lower(), size_bytes=len(data), sha256=digest,
                 uploaded_by=user.id,
             )
@@ -335,7 +348,7 @@ def finalize_chunks(
             id=track_id, conversation_id=conversation.id, source=source, storage_key=key,
             content_type=content_type, size_bytes=reader.size, sha256=reader.sha256.hexdigest(),
             original_filename=body.filename or f"recording-{source.value}{extension}",
-            uploaded_by=user.id, capture=body.client,
+            uploaded_by=user.id, capture=body.client, part=open_part(conversation),
         )  # fmt: skip
         db.add(track)
         keys = [c.storage_key for c in chunks]
@@ -354,6 +367,7 @@ def finalize_chunks(
                 "sha256": track.sha256,
                 "chunks": body.chunk_count,
                 "via": "chunked upload",
+                "part": track.part,
             },
             request=request,
         )

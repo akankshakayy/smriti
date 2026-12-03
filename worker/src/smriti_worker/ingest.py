@@ -20,7 +20,13 @@ from smriti_backend.remote_asr.service import PROVIDER
 from smriti_backend.settings import Settings
 from smriti_backend.storage import Storage
 from smriti_worker.asr import AsrResult, AsrSegment
-from smriti_worker.transcribe import TranscriptionInputError, load_tracks, write_raw_version
+from smriti_worker.transcribe import (
+    TranscriptionInputError,
+    load_work,
+    part_offsets,
+    shift,
+    write_raw_version,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,25 +64,29 @@ def ingest_transcription(
     storage: Storage,
     queue: JobQueue,
     settings: Settings,
+    parts: list[int] | None = None,
+    base_id: uuid.UUID | None = None,
 ) -> uuid.UUID | None:
     if not storage.exists(result_key):
         logger.info("conversation %s: remote result already ingested", conversation_id)
         return None
     with storage.open(result_key) as f:
         data = json.loads(f.read())
-    tracks = load_tracks(sessions, conversation_id, replaces)
-    if tracks is None:
+    work = load_work(sessions, conversation_id, replaces, parts=parts or [0], base_id=base_id)
+    if work is None:
         logger.info("conversation %s: raw transcript already done", conversation_id)
         storage.delete(result_key)
         return None
-    by_id = {str(t.id): t for t in tracks}
+    # A later part's times are its own: shifted onto the meeting's timeline (10.22).
+    offsets = part_offsets(sessions, storage, conversation_id, work.audio_parts)
+    by_id = {str(t.id): t for t in work.tracks}
     results = []
     track_ms = []
     for t in data["tracks"]:
         track = by_id.get(str(t["track_id"]))
         if track is None:
             raise TranscriptionInputError(f"result names a track not in {conversation_id}")
-        results.append((track, _result(t)))
+        results.append((track, shift(_result(t), offsets[track.part])))
         track_ms.append(int(t.get("recognition_ms") or 0))
     metrics = data.get("metrics") or {}
     total_seconds = float(metrics.get("total_seconds") or 0.0)
@@ -99,7 +109,11 @@ def ingest_transcription(
             "remote_job_id": data.get("job_id"),
             "diarization_model": data.get("diarization_model"),
             "embedding_model": data.get("embedding_model"),
-            "turns": {t["source"]: t.get("turns") or [] for t in data["tracks"]},
+            # Its own speaker turns, for a single recording part (a recording with
+            # several parts is diarized again from the joined audio).
+            "turns": {t["source"]: t.get("turns") or [] for t in data["tracks"]}
+            if work.audio_parts == 1
+            else {},
             "speakers": {t["source"]: t.get("speakers") or [] for t in data["tracks"]},
             "speaker_scores": data.get("speaker_scores"),
             "metrics": metrics,
@@ -109,6 +123,8 @@ def ingest_transcription(
             for name, kind in RUN_COLUMNS.items()
             if metrics.get(name) is not None
         },
+        audio_parts=work.audio_parts,
+        base_id=work.base_id,
     )
     storage.delete(result_key)
     return transcript_id

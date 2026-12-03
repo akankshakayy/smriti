@@ -116,14 +116,20 @@ def queue_remote(
     replaces: uuid.UUID | None,
     fallbacks: list[str],
     settings: Settings,
+    parts: list[int] | None = None,
+    base: uuid.UUID | None = None,
 ) -> uuid.UUID:
-    """The remote job for the Indic worker (in the caller's transaction)."""
+    """The remote job for the Indic worker (in the caller's transaction). `parts`: the
+    recording parts to transcribe (plan 10.22; default the first), `base`: the raw
+    version whose lines are kept for the parts before."""
     return queue.enqueue(
         REMOTE_STAGE,
         {
             "conversation_id": str(conversation_id),
             "replaces": str(replaces) if replaces else None,
             "fallbacks": fallbacks,
+            "parts": parts or [0],
+            "base": str(base) if base else None,
         },
         max_attempts=settings.indic_worker_max_attempts,
         session=db,
@@ -238,3 +244,8 @@ def strip_embeddings(tracks: list[dict[str, Any]]) -> list[dict[str, Any]]:
         ]
         out.append(t)
     return out
+
+
+def job_parts(payload: dict) -> list[int]:
+    """The recording parts a remote job transcribes (jobs from before 10.22: the first)."""
+    return [int(p) for p in payload.get("parts") or [0]]

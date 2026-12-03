@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from smriti_backend.conversations.levels import SegmentLevel
 from smriti_backend.conversations.models import TranscriptSegment
 from smriti_backend.conversations.versions import current_transcript_ids
-from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.recordings.parts import current_audio
 from smriti_backend.storage import Storage
 from smriti_worker.asr import decode_stream
 from smriti_worker.loudness import SAMPLE_RATE, level_dbfs
@@ -41,12 +41,7 @@ def measure_levels(
             )
         )
         todo = [(s.id, s.source, s.start_ms, s.end_ms) for s in segments if s.id not in done]
-        tracks = {
-            t.source: t.storage_key
-            for t in db.scalars(
-                select(AudioTrack).where(AudioTrack.conversation_id == conversation_id)
-            )
-        }
+        tracks = {s: a.storage_key for s, a in current_audio(db, conversation_id).items()}
     if not todo:
         return 0
     rows = []

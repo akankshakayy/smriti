@@ -10,17 +10,20 @@ import { ErrorAlert } from "./ui";
 
 interface Props {
   conversation: Conversation;
+  /** The tracks of the part being added (the first recording: part 0). */
   tracks: Track[];
   onChange: () => Promise<void>;
+  /** Audio added to a finished meeting (plan 10.22): one track is enough. */
+  adding?: boolean;
 }
 
 /** Add the meeting's audio tracks, then close the recording to start transcription. */
-export function UploadPanel({ conversation, tracks, onChange }: Props) {
+export function UploadPanel({ conversation, tracks, onChange, adding = false }: Props) {
   const [error, setError] = useState<string>();
   const [completing, setCompleting] = useState(false);
   const needed = requiredSources(conversation.meeting_type);
   const have = new Set(tracks.map((t) => t.source));
-  const ready = needed.every((s) => have.has(s));
+  const ready = adding ? have.size > 0 : needed.every((s) => have.has(s));
 
   async function complete() {
     setCompleting(true);
@@ -38,12 +41,13 @@ export function UploadPanel({ conversation, tracks, onChange }: Props) {
   return (
     <section className="clay card rise">
       <h2 className="card-title">
-        <CloudUpload size={20} /> Add the meeting audio
+        <CloudUpload size={20} /> {adding ? "Upload more audio" : "Add the meeting audio"}
       </h2>
       <p className="muted" style={{ margin: "-6px 0 18px", fontWeight: 650 }}>
         {conversation.meeting_type === "online"
           ? "Online meetings have two tracks: your microphone and the system audio (everyone else)."
           : "In-room meetings have one microphone track."}{" "}
+        {adding && "It is added after what was already recorded; one track is enough. "}
         Uploaded audio is stored as the original and never altered.
       </p>
       <div className="stack">
@@ -63,7 +67,7 @@ export function UploadPanel({ conversation, tracks, onChange }: Props) {
         })}
         <ErrorAlert error={error} />
         <button className="btn btn-primary" disabled={!ready || completing} onClick={complete} style={{ minHeight: 50 }}>
-          <Wand2 size={18} /> {completing ? "Starting…" : "Finish and transcribe"}
+          <Wand2 size={18} /> {completing ? "Starting…" : adding ? "Add it to the meeting" : "Finish and transcribe"}
         </button>
       </div>
     </section>

@@ -380,12 +380,14 @@ def meeting_metrics(
         audio_tracks = [
             {
                 "source": tr.source.value,
+                # Recording part (10.22); the newest run's durations are its own parts'.
+                "part": tr.part,
                 "capture": tr.capture,
                 "content_type": tr.content_type,
                 "size_bytes": tr.size_bytes,
                 "duration_ms": dur.get(tr.source.value),
             }
-            for tr in sorted(conv_tracks, key=lambda t: t.source.value)
+            for tr in sorted(conv_tracks, key=lambda t: (t.part, t.source.value))
         ]
         audio_ms = latest_run.audio_ms if latest_run else None
 

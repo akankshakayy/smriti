@@ -2,6 +2,11 @@
 
 The desktop app creates the conversation, uploads each track once, then calls
 `complete`, which closes the recording and queues the `transcribe` job.
+
+A recording that was interrupted can be continued (plan 10.22): the owner calls
+`continue`, which opens a new part; its audio is recorded or uploaded like the first
+part's, and `complete` queues the transcription of the new part only. Nothing added:
+`complete` closes the meeting again as it was.
 """
 
 import hashlib
@@ -17,7 +22,11 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from smriti_backend.access.dependencies import EditableConversation, ViewableConversation
+from smriti_backend.access.dependencies import (
+    EditableConversation,
+    OwnedConversation,
+    ViewableConversation,
+)
 from smriti_backend.access.models import AccessLevel
 from smriti_backend.access.query import restrict_to_accessible
 from smriti_backend.api.deps import AppJobQueue, AppSettings, AppStorage, DbSession
@@ -27,6 +36,7 @@ from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import Conversation
 from smriti_backend.recordings.models import AudioTrack, TrackSource, required_sources
+from smriti_backend.recordings.parts import current_audio
 from smriti_backend.storage import Storage
 
 logger = logging.getLogger(__name__)
@@ -64,12 +74,28 @@ class TrackOut(BaseModel):
     original_filename: str | None
     uploaded_by: uuid.UUID | None
     created_at: datetime
+    # 0 for the first recording, 1, 2, ... for audio added later (plan 10.22).
+    part: int = 0
 
 
 class CompleteOut(BaseModel):
     conversation_id: uuid.UUID
     recording_completed_at: datetime
-    job_id: uuid.UUID
+    # None: a continued recording closed with nothing added.
+    job_id: uuid.UUID | None
+    recording_parts: int = 1
+
+
+class ContinueOut(BaseModel):
+    conversation_id: uuid.UUID
+    recording_parts: int
+    # The part now open for recording or upload.
+    part: int
+
+
+def open_part(conversation: Conversation) -> int:
+    """The part being recorded (or, once complete, the last one)."""
+    return (conversation.recording_parts or 1) - 1
 
 
 class _HashingReader:
@@ -96,10 +122,12 @@ def _lock_open_recording(db: DbSession, conversation: Conversation) -> None:
 
 
 def _find_track(
-    db: DbSession, user: User, conversation_id: uuid.UUID, source: TrackSource
+    db: DbSession, user: User, conversation_id: uuid.UUID, source: TrackSource, part: int = 0
 ) -> AudioTrack | None:
     stmt = select(AudioTrack).where(
-        AudioTrack.conversation_id == conversation_id, AudioTrack.source == source
+        AudioTrack.conversation_id == conversation_id,
+        AudioTrack.source == source,
+        AudioTrack.part == part,
     )
     return db.scalars(restrict_to_accessible(stmt, user, AudioTrack.conversation_id)).first()
 
@@ -142,7 +170,8 @@ def upload_track(
         )
     if file.size is not None and file.size > settings.max_upload_bytes:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail="upload too large")
-    if _find_track(db, user, conversation.id, source) is not None:
+    part = open_part(conversation)
+    if _find_track(db, user, conversation.id, source, part) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=f"{source.value} track already exists")
 
     # A fresh id per attempt, so a failed attempt's file can never block a retry.
@@ -166,6 +195,7 @@ def upload_track(
             original_filename=file.filename,
             uploaded_by=user.id,
             capture="upload",
+            part=part,
         )
         db.add(track)
         record(
@@ -179,6 +209,7 @@ def upload_track(
                 "source": source.value,
                 "size_bytes": reader.size,
                 "sha256": track.sha256,
+                "part": part,
             },
             request=request,
         )
@@ -201,7 +232,7 @@ def list_tracks(
     stmt = (
         select(AudioTrack)
         .where(AudioTrack.conversation_id == conversation.id)
-        .order_by(AudioTrack.source)
+        .order_by(AudioTrack.part, AudioTrack.source)
     )
     tracks = db.scalars(restrict_to_accessible(stmt, user, AudioTrack.conversation_id)).all()
     record(
@@ -231,7 +262,10 @@ def download_track(
     storage: AppStorage,
     request: Request,
 ) -> StreamingResponse:
-    track = _find_track(db, user, conversation.id, source)
+    # The whole meeting: a recording continued later plays as one timeline (10.22).
+    if _find_track(db, user, conversation.id, source) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="track not found")
+    track = current_audio(db, conversation.id).get(source)
     if track is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="track not found")
     fileobj = storage.open(track.storage_key)
@@ -241,7 +275,11 @@ def download_track(
         action=AuditAction.READ,
         resource_type="audio_track",
         resource_id=track.id,
-        details={"conversation_id": str(conversation.id), "source": source.value},
+        details={
+            "conversation_id": str(conversation.id),
+            "source": source.value,
+            "parts": track.parts,
+        },
         request=request,
     )
     db.commit()
@@ -249,6 +287,41 @@ def download_track(
         _stream(fileobj),
         media_type=track.content_type,
         headers={"Content-Length": str(track.size_bytes)},
+    )
+
+
+@router.post("/conversations/{conversation_id}/recording/continue", response_model=ContinueOut)
+def continue_recording(
+    conversation: OwnedConversation,
+    user: CurrentUser,
+    db: DbSession,
+    request: Request,
+) -> ContinueOut:
+    """Open a new part of a finished recording (plan 10.22; the owner only): record
+    more (web or desktop recorder) or upload more audio, then `complete`. The
+    recording notice must be confirmed again before recording (rule 6)."""
+    db.refresh(conversation, with_for_update=True)
+    if conversation.recording_completed_at is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="the recording is still open")
+    conversation.recording_parts = (conversation.recording_parts or 1) + 1
+    conversation.recording_completed_at = None
+    conversation.recording_consent_at = None
+    conversation.recording_consent_by = None
+    conversation.recording_notice_version = None
+    record(
+        db,
+        actor_id=user.id,
+        action=AuditAction.EDIT,
+        resource_type="conversation",
+        resource_id=conversation.id,
+        details={"recording_continued": True, "part": open_part(conversation)},
+        request=request,
+    )
+    db.commit()
+    return ContinueOut(
+        conversation_id=conversation.id,
+        recording_parts=conversation.recording_parts,
+        part=open_part(conversation),
     )
 
 
@@ -260,11 +333,37 @@ def complete_recording(
     queue: AppJobQueue,
     request: Request,
 ) -> CompleteOut:
-    """Close the recording to further uploads and queue it for transcription."""
+    """Close the recording to further uploads and queue it for transcription. For a
+    continued recording, only the new part is transcribed; with nothing added, the
+    meeting is closed again as it was (no job)."""
     _lock_open_recording(db, conversation)
-    stmt = select(AudioTrack.source).where(AudioTrack.conversation_id == conversation.id)
+    part = open_part(conversation)
+    stmt = select(AudioTrack.source).where(
+        AudioTrack.conversation_id == conversation.id, AudioTrack.part == part
+    )
     stmt = restrict_to_accessible(stmt, user, AudioTrack.conversation_id, AccessLevel.EDITOR)
-    missing = required_sources(conversation.meeting_type) - set(db.scalars(stmt))
+    have = set(db.scalars(stmt))
+    if part > 0 and not have:
+        conversation.recording_parts = part
+        conversation.recording_completed_at = datetime.now(UTC)
+        record(
+            db,
+            actor_id=user.id,
+            action=AuditAction.EDIT,
+            resource_type="conversation",
+            resource_id=conversation.id,
+            details={"recording_completed": True, "nothing_added": True},
+            request=request,
+        )
+        db.commit()
+        return CompleteOut(
+            conversation_id=conversation.id,
+            recording_completed_at=conversation.recording_completed_at,
+            job_id=None,
+            recording_parts=conversation.recording_parts,
+        )
+    # A later part may have one source only (the other is silence there).
+    missing = required_sources(conversation.meeting_type) - have if part == 0 else set()
     if missing:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -280,7 +379,7 @@ def complete_recording(
         action=AuditAction.EDIT,
         resource_type="conversation",
         resource_id=conversation.id,
-        details={"recording_completed": True, "job_id": str(job_id)},
+        details={"recording_completed": True, "job_id": str(job_id), "part": part},
         request=request,
     )
     db.commit()
@@ -288,4 +387,5 @@ def complete_recording(
         conversation_id=conversation.id,
         recording_completed_at=conversation.recording_completed_at,
         job_id=job_id,
+        recording_parts=conversation.recording_parts,
     )

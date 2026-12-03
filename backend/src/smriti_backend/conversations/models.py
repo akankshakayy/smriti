@@ -63,6 +63,9 @@ class Conversation(OrgScoped, Base):
     # How many people spoke, as the owner or an editor says (plan 10.20): a target
     # for diarization, not a cap. None: the number of attendees is the hint.
     expected_speakers: Mapped[int | None] = mapped_column()
+    # How many parts the recording has (plan 10.22): 1 until the owner continues it or
+    # adds audio; while the recording is open, the last part is the one being added.
+    recording_parts: Mapped[int] = mapped_column(default=1, server_default="1")
 
 
 class Transcript(OrgScoped, Base):
@@ -103,6 +106,8 @@ class Transcript(OrgScoped, Base):
     # Re-identify speakers (10.20): the exact number of speakers asked for; None for
     # the normal diarization.
     speakers_requested: Mapped[int | None] = mapped_column()
+    # Raw versions (plan 10.22): how many recording parts (0..n-1) the text covers.
+    audio_parts: Mapped[int] = mapped_column(default=1, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

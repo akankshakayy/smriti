@@ -44,7 +44,7 @@ from smriti_backend.conversations.models import (
     TranscriptSegment,
 )
 from smriti_backend.conversations.versions import current_transcript_ids
-from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.recordings.parts import current_audio
 from smriti_backend.settings import Settings
 from smriti_backend.speaker_id import crypto
 from smriti_backend.speaker_id.enrollment_admin import notify_enrollment, record_event
@@ -93,12 +93,8 @@ class SpeakerAudio:
 
     def __init__(self, db: Session, storage: Storage, conversation_id: uuid.UUID) -> None:
         self._storage = storage
-        self.tracks = {
-            t.source: t.storage_key
-            for t in db.scalars(
-                select(AudioTrack).where(AudioTrack.conversation_id == conversation_id)
-            )
-        }
+        # The joined timeline of a recording continued later (10.22).
+        self.tracks = {s: a.storage_key for s, a in current_audio(db, conversation_id).items()}
         self._pcm: dict[TrackSource, np.ndarray] = {}
 
     def pcm(self, source: TrackSource) -> "np.ndarray | None":

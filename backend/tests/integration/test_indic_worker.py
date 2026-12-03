@@ -759,3 +759,97 @@ def test_the_enhancement_trial_takes_numbers_only_and_never_ingests(
         assert db.get(Job, uuid.UUID(job["job_id"])).status == JobStatus.SUCCEEDED  # type: ignore[union-attr]
         assert db.scalars(select(Job).where(Job.stage == "ingest_transcription")).all() == []
         assert db.scalars(select(Transcript).where(Transcript.conversation_id == cid)).all() == []
+
+
+# --- audio added later (10.22) --------------------------------------------------------
+
+
+def _wav(ms: int) -> bytes:
+    import io
+    import wave
+
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16_000)
+        w.writeframes(b"\x10\x00" * 16 * ms)
+    return out.getvalue()
+
+
+def test_audio_added_later_goes_to_the_worker_alone_and_is_shifted(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    queue: PostgresJobQueue,
+) -> None:
+    from smriti_worker.asr import AsrResult, AsrSegment
+    from smriti_worker.transcribe import load_work, transcribe_conversation
+
+    cid = world["eko_meeting"]
+    first, later = _wav(10_000), _wav(4_000)
+    with sessions.begin() as db:
+        track = db.scalars(select(AudioTrack).where(AudioTrack.conversation_id == cid)).one()
+        storage.save(track.storage_key, first, overwrite=True)
+
+    class Earlier:
+        model_name = "fake:test"
+
+        def transcribe(self, audio: object) -> AsrResult:
+            return AsrResult(
+                "hi", None, 10_000, [AsrSegment(0, 9_000, "पहला हिस्सा", "hi", None, None)]
+            )
+
+    transcribe_conversation(cid, sessions, storage, Earlier(), queue)  # type: ignore[arg-type]
+    with sessions.begin() as db:
+        key = f"conversations/{cid}/audio/mic-part1.wav"
+        storage.save(key, later)
+        db.add(
+            AudioTrack(
+                conversation_id=cid,
+                source=TrackSource.MIC,
+                part=1,
+                storage_key=key,
+                content_type="audio/wav",
+                size_bytes=len(later),
+                sha256="1" * 64,
+            )
+        )
+        db.get(Conversation, cid).recording_parts = 2  # type: ignore[union-attr]
+
+    work = load_work(sessions, cid, None)
+    assert work is not None and [t.part for t in work.tracks] == [1] and work.base_id is not None
+    client.post("/worker/transcription/claim", headers=bearer(TOKEN))  # the worker is alive
+    settings = chain_settings()
+    plan = delegate(
+        sessions, queue, settings, cid, list(settings.asr_chain), None, parts=[1], base=work.base_id
+    )
+    assert plan.delegated
+    job = client.post("/worker/transcription/claim", headers=bearer(TOKEN)).json()
+    # Only the new part is sent to the worker.
+    assert [t["track_id"] for t in job["tracks"]] == [str(work.tracks[0].id)]
+    body = result_body(job, str(work.tracks[0].id))
+    body["tracks"][0]["segments"] = [
+        {"start_ms": 500, "end_ms": 3_000, "text": "दूसरा", "speaker": 0}
+    ]
+    sent = client.post(f"/worker/transcription/jobs/{job['job_id']}/result", json=body,
+                       headers=bearer(TOKEN))  # fmt: skip
+    assert sent.status_code == 202, sent.text
+    with sessions() as db:
+        payload = db.scalars(select(Job.payload).where(Job.stage == "ingest_transcription")).one()
+    assert payload["parts"] == [1] and payload["base"] == str(work.base_id)
+
+    raw_id = ingest_transcription(
+        cid, payload["result_key"], None, sessions, storage, queue, get_settings(),
+        parts=payload["parts"], base_id=work.base_id,
+    )  # fmt: skip
+    assert raw_id is not None
+    with sessions() as db:
+        raw = db.get(Transcript, raw_id)
+        assert raw is not None and raw.audio_parts == 2
+        got = [(s.start_ms, s.end_ms, s.text) for s in db.scalars(
+            select(TranscriptSegment).where(TranscriptSegment.transcript_id == raw_id)
+            .order_by(TranscriptSegment.start_ms))]  # fmt: skip
+    # The earlier line kept; the new one moved after the first part's 10 s.
+    assert got == [(0, 9_000, "पहला हिस्सा"), (10_500, 13_000, "दूसरा")]

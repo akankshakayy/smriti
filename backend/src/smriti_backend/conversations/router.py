@@ -59,6 +59,9 @@ class ConversationOut(BaseModel):
     # When the recorder confirmed participants were told (web/desktop recorder).
     recording_consent_at: datetime | None = None
     recording_notice_version: str | None = None
+    # Parts of the recording (plan 10.22): more than 1 once it was continued or audio
+    # was added; while it is open, the last part is the one being recorded.
+    recording_parts: int = 1
     has_transcript: bool = False
     # A diarized version exists: segments carry anonymous speaker labels.
     has_speakers: bool = False

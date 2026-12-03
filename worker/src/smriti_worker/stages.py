@@ -42,7 +42,13 @@ from smriti_worker.speakers import identify_speakers as run_identify
 from smriti_worker.speakers import learn_voice as run_learn
 from smriti_worker.summarize import SummaryInputError, summarize_conversation
 from smriti_worker.summary_context import ContextPromptBuilder
-from smriti_worker.transcribe import TranscriptionInputError, transcribe_conversation
+from smriti_worker.transcribe import (
+    TranscriptionInputError,
+    earlier_transcription_running,
+    load_work,
+    transcribe_conversation,
+    wait_for_earlier,
+)
 from smriti_worker.voiceprint import VoiceprintExtractor
 
 logger = logging.getLogger(__name__)
@@ -89,14 +95,32 @@ def transcribe(payload: dict[str, Any]) -> None:
     conversation_id = _conversation_id(payload)
     replaces = _optional_id(payload, "replaces")
     prior = list(payload.get("prior_attempts") or [])
+    sessions = get_sessionmaker()
+    try:
+        work = load_work(sessions, conversation_id, replaces)
+    except TranscriptionInputError as exc:
+        raise PermanentError(str(exc)) from exc
+    if work is None:
+        return
+    if (
+        replaces is None
+        and work.audio_parts > 1
+        and earlier_transcription_running(sessions, conversation_id)
+    ):
+        # Audio added while the earlier audio is still with the Indic worker (10.22):
+        # wait for it, so only the new part is transcribed.
+        wait_for_earlier(get_job_queue(), sessions, payload)
+        return
     # indic_worker first: hand the meeting to the Indic worker if it is alive (10.17).
     plan = delegate(
-        get_sessionmaker(),
+        sessions,
         get_job_queue(),
         settings,
         conversation_id,
         list(names or settings.asr_chain),
         replaces,
+        parts=sorted({t.part for t in work.tracks}),
+        base=work.base_id,
     )
     if plan.delegated:
         return
@@ -274,6 +298,8 @@ def ingest_transcription(payload: dict[str, Any]) -> None:
             get_storage(),
             get_job_queue(),
             get_settings(),
+            parts=[int(p) for p in payload.get("parts") or [0]],
+            base_id=_optional_id(payload, "base"),
         )
     except TranscriptionInputError as exc:
         raise PermanentError(str(exc)) from exc

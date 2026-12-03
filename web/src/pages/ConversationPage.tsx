@@ -31,6 +31,7 @@ import { Transcript } from "../components/Transcript";
 import { Freshness } from "../components/Freshness";
 import { MeetingActionPoints } from "../components/MeetingActionPoints";
 import { MeetingMetricsView } from "../components/MeetingMetrics";
+import { ContinueRecording } from "../components/ContinueRecording";
 import { MeetingRecorder } from "../components/MeetingRecorder";
 import { UploadPanel } from "../components/UploadPanel";
 import { Empty, ErrorAlert, Loading, StatusPill } from "../components/ui";
@@ -257,6 +258,16 @@ export function ConversationPage() {
             </div>
           )}
 
+          {status !== "awaiting_audio" && (
+            <ContinueRecording
+              conversation={c}
+              tracks={trackList}
+              isOwner={isOwner}
+              canEdit={canEdit}
+              onChange={reloadAll}
+            />
+          )}
+
           {status === "awaiting_audio" &&
             (canEdit ? (
               <>
@@ -360,7 +371,8 @@ export function ConversationPage() {
                 <AudioLines size={19} /> Audio
               </h2>
               <div className="stack" style={{ gap: 12 }}>
-                {trackList.map((track) => (
+                {/* One player per track: a recording continued later plays as one timeline. */}
+                {trackList.filter((t) => (t.part ?? 0) === 0).map((track) => (
                   <TrackPlayer
                     key={track.id}
                     track={track}
