@@ -248,3 +248,46 @@ def test_the_app_shows_the_dev_only_badge(client: TestClient, make_actor: MakeAc
     )
     body = client.get("/settings/ui", headers=alice.headers).json()
     assert body["cloud_providers"] == ["claude_cli"]
+
+
+def test_meetings_from_the_approved_time_on_are_allowed_for_the_operator_only(
+    two_meetings: dict[str, Any], sessions: sessionmaker[Session]
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from smriti_backend.auth.service import create_local_user
+    from smriti_backend.conversations.models import Conversation, MeetingType
+    from smriti_backend.orgs.models import Organization
+
+    allowed, other = two_meetings["allowed"], two_meetings["other"]
+    since = datetime.now(UTC) - timedelta(hours=1)
+    with sessions.begin() as db:
+        db.get(Conversation, other).created_at = since - timedelta(days=1)  # type: ignore[union-attr]
+        db.get(Conversation, allowed).created_at = since + timedelta(minutes=5)  # type: ignore[union-attr]
+        acme = Organization(slug="acme", name="Acme")
+        db.add(acme)
+        db.flush()
+        mallory = create_local_user(db, username="mallory", password="x" * 12,
+                                    organization_id=acme.id)  # fmt: skip
+        theirs = Conversation(title="Acme", owner_id=mallory.id, meeting_type=MeetingType.IN_ROOM)
+        db.add(theirs)
+        db.flush()
+        theirs_id = theirs.id
+    gateway, client = gateway_for(
+        sessions, settings_with(environment="development", cloud_allowed_from=since)
+    )
+    call(gateway, conversation_id=allowed)  # created after: allowed
+    with pytest.raises(CloudNotAllowedLLMError):
+        call(gateway, conversation_id=other)  # created before: refused
+    with pytest.raises(CloudNotAllowedLLMError):
+        call(gateway, conversation_id=theirs_id)  # another organization: refused
+    assert len(client.calls) == 1
+    pilot, _ = gateway_for(sessions, settings_with(environment="pilot", cloud_allowed_from=since))
+    with pytest.raises(CloudNotAllowedLLMError, match="ENVIRONMENT=development"):
+        call(pilot, conversation_id=allowed)
+
+
+def test_the_approved_time_needs_an_offset() -> None:
+    with pytest.raises(ValueError, match="UTC offset"):
+        Settings(cloud_allowed_from="2026-12-02T00:00:00")  # type: ignore[arg-type]
+    assert Settings(cloud_allowed_from="").cloud_allowed_from is None  # type: ignore[arg-type]
