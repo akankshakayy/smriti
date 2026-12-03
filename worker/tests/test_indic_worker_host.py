@@ -114,7 +114,7 @@ def test_cuts_turns_transcribes_with_speakers_and_cleans_up() -> None:
     assert indic_worker.run_job(job(), client, engines) == "done"  # type: ignore[arg-type]
     body = client.sent
     assert body is not None
-    cuts = engines.asr.cuts
+    cuts = sorted(engines.asr.cuts)  # transcribed WORKER_PARALLEL at once: any order
     assert all(end - start <= 29_500 for start, end in cuts)  # padding included
     assert cuts[0][0] == 0  # padding never before the start
     segments = body["tracks"][0]["segments"]
