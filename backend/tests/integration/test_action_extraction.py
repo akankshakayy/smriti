@@ -190,7 +190,7 @@ def test_a_reply_with_the_wrong_shape_is_an_error_worth_retrying(
         assert db.scalars(select(ActionExtraction)).all() == []
 
 
-def test_summarize_queues_extraction_next(
+def test_summarize_queues_only_the_evaluator(
     world: dict, sessions: sessionmaker[Session], tmp_path: object
 ) -> None:
     from smriti_backend.jobs import Job, PostgresJobQueue
@@ -207,10 +207,8 @@ def test_summarize_queues_extraction_next(
         12_000, "English", None, queue,
     )  # fmt: skip
     with sessions() as db:
-        assert sorted(j.stage for j in db.scalars(select(Job))) == [
-            "evaluate_summary",
-            "extract_actions",
-        ]
+        # Extraction was queued by `screen`, next to the summary (10.25).
+        assert [j.stage for j in db.scalars(select(Job))] == ["evaluate_summary"]
 
 
 def test_an_empty_reply_means_no_action_points(

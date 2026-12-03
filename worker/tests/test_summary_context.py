@@ -89,7 +89,7 @@ def test_the_engine_is_off_by_default_and_the_stage_then_builds_no_context(
 
     stages.summarize({"conversation_id": str(uuid.uuid4())})
 
-    assert seen["args"][-2] is None  # builder (the last argument is the job queue)
+    assert seen["args"][6] is None  # builder (then the job queue and SUMMARY_PARALLEL)
 
 
 @pytest.mark.integration

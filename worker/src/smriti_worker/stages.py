@@ -208,6 +208,7 @@ def summarize(payload: dict[str, Any]) -> None:
             language,
             builder,
             get_job_queue(),
+            settings.summary_parallel,
         )
     except (SummaryInputError, LLMConfigError, PromptError) as exc:
         # An unknown model is a setup problem: fix LLM_* and run

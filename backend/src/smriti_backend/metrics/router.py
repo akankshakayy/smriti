@@ -4,6 +4,7 @@ content, so no break-glass is involved; every read is audited.
     GET  /conversations/{id}/metrics        the meeting's owner (the Metrics tab)
     GET  /admin/performance?from=&to=       admins: the dashboard (local dates)
     GET  /admin/performance/meetings/{id}   admins: one meeting's numbers
+    GET  /admin/performance/summary-times   admins: where summary time goes (10.25)
     GET  /admin/eval-runs?suite=            admins: eval results over time
     POST /admin/eval-runs                   admins: import a `make eval` result file
 """
@@ -26,6 +27,7 @@ from smriti_backend.metrics.dashboard import dashboard
 from smriti_backend.metrics.evals import SUITES, import_result, run_out
 from smriti_backend.metrics.meeting import Rates, meeting_metrics
 from smriti_backend.metrics.models import EvalRun
+from smriti_backend.metrics.summary_times import DEFAULT_LIMIT, MAX_LIMIT, summary_times
 from smriti_backend.orgs.scope import OperatorAdmin, is_operator_admin
 
 router = APIRouter(tags=["metrics"])
@@ -90,6 +92,20 @@ def performance(
         operator=is_operator_admin(db, admin),
     )
     _audit(db, admin.id, request, "performance_dashboard", start=out["from"], to=out["to"])
+    return out
+
+
+@router.get("/admin/performance/summary-times")
+def performance_summary_times(
+    admin: AdminUser,
+    db: DbSession,
+    settings: AppSettings,
+    request: Request,
+    limit: Annotated[int, Query(ge=1, le=MAX_LIMIT)] = DEFAULT_LIMIT,
+) -> dict[str, Any]:
+    """The newest summarized meetings of the admin's organization, step by step."""
+    out = summary_times(db, Rates.of(settings), limit, admin.organization_id)
+    _audit(db, admin.id, request, "summary_times", limit=limit)
     return out
 
 

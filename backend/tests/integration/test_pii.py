@@ -65,7 +65,7 @@ def test_the_screen_stage_stores_spans_and_queues_summarize_and_index(
         screening = db.scalars(select(PiiScreening)).one()
         assert screening.span_count == 2 and screening.conversation_id == world["cid"]
         stages = sorted(j.stage for j in db.scalars(select(Job)))
-        assert stages == ["index", "summarize"]
+        assert stages == ["extract_actions", "index", "summarize"]
         # The raw transcript is untouched.
         raw = db.scalars(select(TranscriptSegment.text).order_by(TranscriptSegment.start_ms)).all()
         assert raw == [t for _, t in LINES]

@@ -123,6 +123,25 @@ def backfill_metrics() -> None:
         logger.info("backfill-metrics: transcription numbers stored for %d version(s)", filled)
     except Exception:
         logger.exception("backfill-metrics failed; the dashboard lacks older numbers")
+    log_summary_times()
+
+
+def log_summary_times() -> None:
+    """Where summary time goes for the newest meetings (10.25), numbers only and no
+    meeting ids, so it can be read with `eko_deploy.py logs`. Never stops the app."""
+    try:
+        import json
+
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.metrics.meeting import Rates
+        from smriti_backend.metrics.summary_times import log_line, summary_times
+        from smriti_backend.settings import get_settings
+
+        with get_sessionmaker()() as db:
+            report = summary_times(db, Rates.of(get_settings()))
+        logger.info("SUMMARY TIMES %s", json.dumps(log_line(report), separators=(",", ":")))
+    except Exception:
+        logger.exception("summary times failed")
 
 
 class HealthMonitor(threading.Thread):

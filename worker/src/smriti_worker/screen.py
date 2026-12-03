@@ -65,7 +65,10 @@ def screen_conversation(
                 "instruction_flags": flags,
             },
         )
-        queue.enqueue("summarize", {"conversation_id": str(conversation_id)}, session=session)
+        # Summary and action points at the same time (10.25): extraction reads the
+        # screened lines, not the summary, so it need not wait for it.
+        for stage in ("summarize", "extract_actions"):
+            queue.enqueue(stage, {"conversation_id": str(conversation_id)}, session=session)
         request_reindex(session, queue, conversation_id)
     logger.info(
         "conversation %s: screened %s, %d PII span(s)", conversation_id, transcript_id, count

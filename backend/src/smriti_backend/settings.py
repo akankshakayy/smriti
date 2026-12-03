@@ -337,6 +337,11 @@ class Settings(BaseSettings):
     llm_claude_timeout_seconds: float = Field(default=300.0, gt=0)
     llm_claude_max_turns: int = Field(default=4, ge=2)
     llm_claude_auth: Literal["login", "env"] = "login"
+    # Per-step LLM (plan 10.25): "<purpose prefix>=<provider>[:<model>]", comma-separated,
+    # e.g. "summary.evaluate=claude_cli:haiku,actions.verify=claude_cli:haiku" for a
+    # faster model on the verification steps. The longest matching prefix wins; other
+    # purposes use LLM_PROVIDER. Rule 1 applies to every route (llm.routes).
+    llm_routes: str = ""
     # Embeddings for search: an OpenAI-compatible /embeddings endpoint on premises (the
     # server's Ollama through `make llm-tunnel`). Empty base URL: the LLM's.
     embedding_base_url: str | None = None
@@ -361,6 +366,8 @@ class Settings(BaseSettings):
     # Transcript text sent to the LLM per call; longer meetings are summarized in
     # parts, then merged. Keep it well inside the model's context window.
     summary_chunk_chars: int = Field(default=12000, ge=1000)
+    # Parts of a long meeting summarized at once (plan 10.25).
+    summary_parallel: int = Field(default=3, ge=1, le=8)
     # The LLM's tokenizer (Hugging Face tokenizer.json, `make llm-tokenizer`): exact token
     # counts for context budgets. Missing: a conservative estimate.
     llm_tokenizer_path: Path | None = Path("data/models/tokenizers/qwen2.5/tokenizer.json")
@@ -396,6 +403,9 @@ class Settings(BaseSettings):
     qa_language: str = "English"
 
     worker_poll_interval_seconds: float = Field(default=3.0, gt=0)
+    # Jobs run at once (10.25), e.g. a meeting's summary next to its action points.
+    # Heavy stages (transcription, diarization, voice) still run one at a time.
+    worker_slots: int = Field(default=1, ge=1, le=8)
     job_max_attempts: int = Field(default=3, ge=1)
     # Delay before retry n is job_retry_backoff_seconds * 2**(n-1).
     job_retry_backoff_seconds: float = Field(default=10.0, ge=0)
@@ -490,6 +500,11 @@ class Settings(BaseSettings):
         if self.llm_provider == "claude_cli" and self.environment != "development":
             raise ValueError(
                 "LLM_PROVIDER=claude_cli is a cloud provider: allowed only with "
+                "ENVIRONMENT=development (CLAUDE.md rule 1)"
+            )
+        if "=claude_cli" in self.llm_routes.replace(" ", "") and self.environment != "development":
+            raise ValueError(
+                "LLM_ROUTES names claude_cli, a cloud provider: allowed only with "
                 "ENVIRONMENT=development (CLAUDE.md rule 1)"
             )
         if "sarvam" in self.asr_chain and self.environment != "development":

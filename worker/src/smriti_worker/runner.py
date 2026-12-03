@@ -69,6 +69,44 @@ class RunnerConfig:
         return dict(self.stage_max_seconds).get(stage, self.max_runtime_seconds)
 
 
+# Stages that load audio models or whole recordings (much memory and CPU): at most one
+# at a time whatever WORKER_SLOTS is, so extra slots only run the light (mostly LLM)
+# stages next to them (10.25).
+HEAVY_STAGES = frozenset(
+    {
+        "transcribe",
+        "ingest_transcription",
+        "diarize",
+        "identify_speakers",
+        "enroll_voice",
+        "learn_voice",
+        "measure_levels",
+    }
+)
+
+
+class SlotGate:
+    """Claims for several slots: a heavy stage is skipped while another slot runs one."""
+
+    def __init__(self, heavy: Collection[str] = HEAVY_STAGES) -> None:
+        self._heavy = frozenset(heavy)
+        self._lock = threading.Lock()
+        self._heavy_running = 0
+
+    def claim(self, queue: JobQueue, skip_stages: Collection[str]) -> ClaimedJob | None:
+        with self._lock:
+            skip = frozenset(skip_stages) | (self._heavy if self._heavy_running else frozenset())
+            job = queue.claim_next(skip)
+            if job is not None and job.stage in self._heavy:
+                self._heavy_running += 1
+            return job
+
+    def release(self, job: ClaimedJob) -> None:
+        if job.stage in self._heavy:
+            with self._lock:
+                self._heavy_running -= 1
+
+
 @dataclass(frozen=True)
 class Outcome:
     # ok | permanent | error | timeout | crashed | lost
@@ -273,14 +311,31 @@ def run_once(
     config: RunnerConfig | None = None,
     telemetry: TelemetrySink | None = None,
     skip_stages: Collection[str] = (),
+    gate: SlotGate | None = None,
 ) -> bool:
     """Run at most one job, not of `skip_stages`. Returns False if there was nothing
     to do. With `telemetry`, each finished job is recorded as a
-    pipeline_stage_finished event (outcome: succeeded, retry, failed or lost)."""
+    pipeline_stage_finished event (outcome: succeeded, retry, failed or lost). With
+    `gate` (several slots), heavy stages run one at a time."""
     config = config or RunnerConfig()
-    job = queue.claim_next(skip_stages)
+    job = gate.claim(queue, skip_stages) if gate else queue.claim_next(skip_stages)
     if job is None:
         return False
+    try:
+        _run_claimed(job, queue, handlers, config, telemetry)
+    finally:
+        if gate is not None:
+            gate.release(job)
+    return True
+
+
+def _run_claimed(
+    job: ClaimedJob,
+    queue: JobQueue,
+    handlers: dict[str, Handler],
+    config: RunnerConfig,
+    telemetry: TelemetrySink | None,
+) -> None:
     started = time.monotonic()
 
     log = f"job {job.id} stage={job.stage} attempt={job.attempts}/{job.max_attempts}"
@@ -290,7 +345,7 @@ def run_once(
         error = f"no handler for stage {job.stage!r}"
         queue.mark_failed(job, error, retryable=False)
         _record(telemetry, job, "failed", started, error)
-        return True
+        return
 
     logger.info("%s: started", log)
     run: Callable[..., Outcome] = _run_isolated if config.isolate else _run_inline
@@ -345,7 +400,6 @@ def run_once(
                 started,
                 outcome.detail or outcome.kind,
             )
-    return True
 
 
 def run_forever(
@@ -357,6 +411,7 @@ def run_forever(
     telemetry: TelemetrySink | None = None,
     paused_stages: Callable[[], Collection[str]] = lambda: (),
     tick: Callable[[], None] = lambda: None,
+    slots: int = 1,
 ) -> None:
     # Jobs left running by a worker that died are taken back by claim_next once
     # their lease runs out; nothing to do at startup.
@@ -371,14 +426,32 @@ def run_forever(
         dict(config.stage_max_seconds) or "none",
         "one process per job" if config.isolate else "jobs run in the worker",
     )
-    while not stop.is_set():
-        try:
-            tick()  # e.g. queue the daily overdue check
-            # E.g. the AI stages while an admin has switched AI off: left waiting.
-            did_work = run_once(queue, handlers, config, telemetry, paused_stages())
-        except OperationalError as exc:
-            logger.error("database unavailable, retrying in %ss: %s", poll_interval, exc.orig)
-            did_work = False
-        if not did_work:
-            stop.wait(poll_interval)
+    if slots > 1:
+        logger.info("%d slots; heavy stages one at a time: %s", slots, sorted(HEAVY_STAGES))
+    gate = SlotGate() if slots > 1 else None
+
+    def loop(first: bool) -> None:
+        while not stop.is_set():
+            try:
+                if first:
+                    tick()  # e.g. queue the daily overdue check
+                # E.g. the AI stages while an admin has switched AI off: left waiting.
+                did_work = run_once(queue, handlers, config, telemetry, paused_stages(), gate)
+            except OperationalError as exc:
+                logger.error("database unavailable, retrying in %ss: %s", poll_interval, exc.orig)
+                did_work = False
+            if not did_work:
+                stop.wait(poll_interval)
+
+    # More slots (WORKER_SLOTS, 10.25): e.g. the summary and the action points of a
+    # meeting at the same time; heavy stages still one at a time (SlotGate).
+    others = [
+        threading.Thread(target=loop, args=(False,), name=f"slot-{n}", daemon=True)
+        for n in range(1, slots)
+    ]
+    for thread in others:
+        thread.start()
+    loop(True)
+    for thread in others:
+        thread.join()
     logger.info("worker stopped")

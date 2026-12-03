@@ -216,3 +216,45 @@ def test_paused_stages_are_left_waiting() -> None:
     assert seen == [] and len(queue.jobs) == 1  # still waiting, not failed
     assert run_once(queue, handlers_for("summarize", seen.append), INLINE) is True
     assert len(seen) == 1
+
+
+def test_slots_run_light_jobs_together_and_heavy_ones_alone() -> None:
+    """WORKER_SLOTS (10.25): a meeting's summary and action points run at the same
+    time; a second heavy stage waits while one runs."""
+    from smriti_worker.runner import SlotGate
+
+    stop = threading.Event()
+    queue = FakeQueue([job("transcribe"), job("diarize"), job("summarize"), job("extract_actions")])
+    lock = threading.Lock()
+    running: set[str] = set()
+    together: list[frozenset[str]] = []
+    done: list[str] = []
+
+    def work(stage: str) -> Handler:
+        def handler(payload: dict[str, Any]) -> None:
+            with lock:
+                running.add(stage)
+                together.append(frozenset(running))
+            time.sleep(0.15)
+            with lock:
+                running.discard(stage)
+                done.append(stage)
+                if len(done) == 4:
+                    stop.set()
+
+        return handler
+
+    handlers = {s: work(s) for s in ("transcribe", "diarize", "summarize", "extract_actions")}
+    run_forever(queue, handlers, poll_interval=0.01, stop=stop, config=INLINE, slots=3)
+
+    assert sorted(done) == ["diarize", "extract_actions", "summarize", "transcribe"]
+    heavy = {"transcribe", "diarize"}
+    assert all(len(seen & heavy) <= 1 for seen in together)
+    assert any({"summarize", "extract_actions"} <= seen for seen in together)
+
+    gate = SlotGate()
+    q = FakeQueue([job("transcribe"), job("diarize")])
+    first = gate.claim(q, ())
+    assert first is not None and gate.claim(q, ()) is None  # diarize waits
+    gate.release(first)
+    assert gate.claim(q, ()) is not None

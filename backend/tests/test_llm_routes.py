@@ -1,0 +1,91 @@
+"""Per-step LLM routes (plan 10.25): a purpose can go to another provider or model
+(e.g. a faster verifier) through the same gateway, recorded and guarded the same way."""
+
+import uuid
+
+import pytest
+
+from smriti_backend import cloud
+from smriti_backend.llm import get_prompt
+from smriti_backend.llm.client import LLMConfigError, OpenAICompatibleChat
+from smriti_backend.llm.gateway import CloudNotAllowedLLMError, LLMGateway
+from smriti_backend.llm.routes import Route, client_for, parse_routes
+from smriti_backend.llm.testing import MemorySnapshotStore, ScriptedChatClient
+from smriti_backend.settings import Settings
+
+PROMPT = get_prompt("summary.merge", 2).render(max_points="3", language="English", points="[P1] a")
+
+
+def test_routes_are_parsed_longest_prefix_first() -> None:
+    routes = parse_routes(
+        " actions=ollama , actions.verify=claude_cli:haiku,summary.evaluate=vllm:m:7b"
+    )
+    assert routes == [
+        Route("summary.evaluate", "vllm", "m:7b"),
+        Route("actions.verify", "claude_cli", "haiku"),
+        Route("actions", "ollama", None),
+    ]
+    assert parse_routes("") == []
+    for bad in ("actions.verify", "actions.verify=openai:gpt", "=ollama"):
+        with pytest.raises(LLMConfigError):
+            parse_routes(bad)
+
+
+def test_a_route_gets_its_own_client_and_model() -> None:
+    settings = Settings(llm_model="big", llm_provider="ollama", environment="development")
+    fast = client_for(settings, "ollama", "small")
+    assert isinstance(fast, OpenAICompatibleChat)
+    assert (fast.provider, fast.model_name) == ("ollama", "small")
+    claude = client_for(settings, "claude_cli", "haiku")
+    assert (claude.provider, claude.model_name, claude.is_cloud) == ("claude_cli", "haiku", True)
+
+
+class Fast(ScriptedChatClient):
+    provider = "ollama"
+    model_name = "fast-model"
+
+
+class CloudClient(ScriptedChatClient):
+    provider = "claude_cli"
+    is_cloud = True
+
+
+def test_the_gateway_sends_each_purpose_to_its_route_and_records_it() -> None:
+    default, fast = ScriptedChatClient(["{}"]), Fast(["{}", "{}"])
+    store = MemorySnapshotStore()
+    gateway = LLMGateway(
+        default, store, routes=[("actions.verify", fast), ("summary.evaluate", fast)]
+    )
+
+    gateway.complete_json(PROMPT, purpose="summarize.extract")
+    gateway.complete_json(PROMPT, purpose="actions.verify")
+    gateway.complete_json(PROMPT, purpose="summary.evaluate")
+
+    assert (len(default.calls), len(fast.calls)) == (1, 2)
+    assert [(s.purpose, s.provider, s.model) for s in store.snapshots] == [
+        ("summarize.extract", "fake", "fake-llm:test"),
+        ("actions.verify", "ollama", "fast-model"),
+        ("summary.evaluate", "ollama", "fast-model"),
+    ]
+
+
+def test_a_cloud_route_without_the_guard_sends_nothing() -> None:
+    """Rule 1 holds per route: an on-prem default does not let a cloud route through."""
+    route = CloudClient(["{}"])
+    gateway = LLMGateway(ScriptedChatClient(["{}"]), MemorySnapshotStore(), routes=[("qa", route)])
+    with pytest.raises(CloudNotAllowedLLMError):
+        gateway.complete_json(PROMPT, purpose="qa.answer", conversation_id=uuid.uuid4())
+    assert route.calls == []
+
+
+def test_a_cloud_route_counts_as_cloud_llm_use() -> None:
+    settings = Settings(
+        llm_provider="ollama",
+        llm_routes="actions.verify=claude_cli:haiku",
+        environment="development",
+    )
+    assert cloud.llm_is_cloud(settings)
+    assert cloud.active_cloud_providers(settings)[0] == "claude_cli"
+    assert not cloud.llm_is_cloud(Settings(llm_provider="ollama", llm_routes="qa=vllm"))
+    with pytest.raises(ValueError, match="LLM_ROUTES"):
+        Settings(llm_routes="qa=claude_cli", environment="production")
