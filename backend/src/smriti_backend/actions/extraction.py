@@ -494,7 +494,9 @@ def extract_actions(
         db.add(
             ActionExtraction(
                 conversation_id=conversation_id, transcript_id=meeting.transcript_id,
-                prompt_version=PROMPT_VERSION, model=gateway.model_name,
+                prompt_version=PROMPT_VERSION,
+                model=(gateway.model_for("actions.extract", conversation_id)
+                       if hasattr(gateway, "model_for") else gateway.model_name),
                 calls=log.calls, dropped=log.dropped, created_count=len(stored),
             )
         )  # fmt: skip

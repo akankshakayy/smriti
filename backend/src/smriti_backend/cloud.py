@@ -74,7 +74,8 @@ def allowed_meetings(db: Session, settings: Settings) -> frozenset[uuid.UUID]:
 def llm_cloud_scope(settings: Settings, db: Session) -> frozenset[uuid.UUID] | None:
     """None when the LLM runs on premises (no restriction). Otherwise the meetings
     the cloud LLM may see: the allow-lists in development, none anywhere else."""
-    if not llm_is_cloud(settings):
+    if not llm_is_cloud(settings) or settings.llm_onprem_provider:
+        # On premises, or an on-prem LLM takes what the cloud may not see (10.24).
         return None
     return allowed_meetings(db, settings)
 

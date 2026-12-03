@@ -89,6 +89,19 @@ def bootstrap_service_token() -> None:
             logger.info("indic worker token: %s", bootstrap_token(db, token))
     except Exception:
         logger.exception("indic worker token: bootstrap failed")
+    try:
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.remote_asr.models import SCOPE_LLM
+        from smriti_backend.remote_asr.service import bootstrap_token
+
+        relay = get_settings().llm_relay_token
+        with get_sessionmaker().begin() as db:
+            outcome = bootstrap_token(
+                db, relay.get_secret_value() if relay else None, "llm-relay", SCOPE_LLM
+            )
+            logger.info("llm relay token: %s", outcome)
+    except Exception:
+        logger.exception("llm relay token: bootstrap failed")
 
 
 def run_one_shot(delay: float) -> None:

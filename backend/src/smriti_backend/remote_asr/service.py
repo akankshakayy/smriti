@@ -51,7 +51,9 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def bootstrap_token(db: Session, token: str | None) -> str:
+def bootstrap_token(
+    db: Session, token: str | None, name: str = TOKEN_NAME, scope: str = SCOPE_TRANSCRIPTION
+) -> str:
     """Make sure the INDIC_WORKER_TOKEN secret is a service token of the operator
     organization (once, audited). A token someone revoked stays revoked: a new secret
     is needed. Returns what happened (for the log; never the token)."""
@@ -63,8 +65,8 @@ def bootstrap_token(db: Session, token: str | None) -> str:
         return "revoked" if existing.revoked_at else "present"
     org = operator(db)
     row = ServiceToken(
-        name=TOKEN_NAME,
-        scope=SCOPE_TRANSCRIPTION,
+        name=name,
+        scope=scope,
         token_sha256=digest,
         organization_id=org.id,
     )
@@ -76,7 +78,7 @@ def bootstrap_token(db: Session, token: str | None) -> str:
         action=AuditAction.CREATE,
         resource_type="service_token",
         resource_id=row.id,
-        details={"name": TOKEN_NAME, "scope": SCOPE_TRANSCRIPTION, "source": "secret"},
+        details={"name": name, "scope": scope, "source": "secret"},
     )
     return "created"
 

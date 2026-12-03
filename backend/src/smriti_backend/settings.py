@@ -335,7 +335,7 @@ class Settings(BaseSettings):
     # Which LLM the gateway uses. ollama / vllm: the OpenAI-compatible endpoint above
     # (on premises). claude_cli: the locally installed Claude Code in headless mode,
     # a cloud model, development only and only for CLOUD_ALLOWED_RECORDINGS.
-    llm_provider: Literal["ollama", "vllm", "claude_cli"] = "ollama"
+    llm_provider: Literal["ollama", "vllm", "claude_cli", "ollama_relay"] = "ollama"
     # claude_cli: the command, the model (an alias such as "sonnet" or a full name),
     # seconds per call, agentic turns per call (structured output takes 2), and
     # whose credentials: "login" = your Claude Code login (ANTHROPIC_API_KEY and
@@ -350,6 +350,21 @@ class Settings(BaseSettings):
     # faster model on the verification steps. The longest matching prefix wins; other
     # purposes use LLM_PROVIDER. Rule 1 applies to every route (llm.routes).
     llm_routes: str = ""
+    # On-prem LLM for meetings a cloud LLM may not see (plan 10.24). With a cloud
+    # LLM_PROVIDER, a call whose meetings are not all allowed goes here instead of being
+    # refused: "ollama_relay" = the relay on the host (the containers cannot reach
+    # Ollama), "ollama" / "vllm" = LLM_BASE_URL. Empty: refused as before.
+    llm_onprem_provider: Literal["", "ollama", "vllm", "ollama_relay"] = ""
+    # The relay (llm.relay): the model it runs on the host's Ollama, how long a call
+    # may wait for it, and when it counts as down (no claim for this long).
+    llm_relay_model: str = "qwen2.5:7b"
+    llm_relay_timeout_seconds: float = Field(default=1800.0, gt=0)
+    llm_relay_alive_seconds: int = Field(default=120, ge=10)
+    # The relay's service token (scope llm): the app registers it at start-up; the host
+    # process sends it. The host also needs the app's URL.
+    llm_relay_token: SecretStr | None = None
+    llm_relay_app_url: str = ""
+    llm_relay_poll_seconds: float = Field(default=2.0, gt=0)
     # Embeddings for search: an OpenAI-compatible /embeddings endpoint on premises (the
     # server's Ollama through `make llm-tunnel`). Empty base URL: the LLM's.
     embedding_base_url: str | None = None

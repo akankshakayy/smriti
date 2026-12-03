@@ -276,6 +276,16 @@ def follow_up(payload: dict[str, Any]) -> None:
         raise PermanentError(str(exc)) from exc
 
 
+def llm_compare(payload: dict[str, Any]) -> None:
+    """Claude against the on-prem LLM on one meeting (10.24): numbers only."""
+    from smriti_worker.llm_compare import compare_meeting
+
+    try:
+        compare_meeting(_conversation_id(payload), get_sessionmaker(), get_settings())
+    except (ValueError, LLMConfigError, PromptError) as exc:
+        raise PermanentError(str(exc)) from exc
+
+
 def mark_overdue(payload: dict[str, Any]) -> None:
     """The daily overdue check: stores derived statuses (binding deadlines only)."""
     with get_sessionmaker().begin() as db:
@@ -399,6 +409,7 @@ def learn_voice(payload: dict[str, Any]) -> None:
 
 HANDLERS: dict[str, Handler] = {
     "ping": ping,
+    "llm_compare": llm_compare,
     "transcribe": transcribe,
     "diarize": diarize,
     "screen": screen,

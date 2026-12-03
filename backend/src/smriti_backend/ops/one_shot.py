@@ -135,7 +135,8 @@ def ops_run_stages(sessions: sessionmaker[Session], queue: JobQueue, settings: S
     stages = [
         s
         for s in data.get("stages") or []
-        if (s in STAGES and s != "transcribe") or s in ("measure_levels", "enhancement_eval")
+        if (s in STAGES and s != "transcribe")
+        or s in ("measure_levels", "enhancement_eval", "llm_compare")
     ]
     cid = uuid.UUID(str(data["conversation_id"]))
     digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
@@ -162,7 +163,8 @@ def ops_run_stages(sessions: sessionmaker[Session], queue: JobQueue, settings: S
             elif stage == "enhancement_eval":
                 payload = {"conversation_id": str(cid)}
                 queued.append(str(queue.enqueue("transcribe_indic_eval", payload, session=db)))
-            elif last is None and stage == "measure_levels":
+            elif stage == "llm_compare" or (last is None and stage == "measure_levels"):
+                # llm_compare: Claude vs the on-prem LLM (10.24), numbers only.
                 payload = {"conversation_id": str(cid)}
                 queued.append(str(queue.enqueue(stage, payload, session=db)))
         record(

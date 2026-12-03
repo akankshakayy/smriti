@@ -89,3 +89,59 @@ def test_a_cloud_route_counts_as_cloud_llm_use() -> None:
     assert not cloud.llm_is_cloud(Settings(llm_provider="ollama", llm_routes="qa=vllm"))
     with pytest.raises(ValueError, match="LLM_ROUTES"):
         Settings(llm_routes="qa=claude_cli", environment="production")
+
+
+class Guard:
+    """Allows only the meetings it was given (no database)."""
+
+    def __init__(self, allowed: set[uuid.UUID]) -> None:
+        self.allowed = allowed
+        self.checked: list[str] = []
+
+    def meetings(self, conversation_id: uuid.UUID | None, context: object) -> set[uuid.UUID]:
+        return {conversation_id} if conversation_id else set()
+
+    def allows(self, meetings: set[uuid.UUID]) -> bool:
+        return meetings <= self.allowed
+
+    def check(self, provider: str, purpose: str, meetings: set[uuid.UUID]) -> None:
+        self.checked.append(purpose)
+        if not self.allows(meetings):
+            raise CloudNotAllowedLLMError("not allowed")
+
+    def audit_export(self, *args: object) -> None: ...
+
+
+class Relay(ScriptedChatClient):
+    provider = "ollama_relay"
+    model_name = "qwen2.5:7b"
+    conversation_id: uuid.UUID | None = None
+    purpose = ""
+
+
+def test_meetings_off_the_allow_list_go_to_the_onprem_llm() -> None:
+    """10.24: Claude for allowed meetings, the on-prem relay for the rest, never refused."""
+    allowed, other = uuid.uuid4(), uuid.uuid4()
+    claude, relay, store = CloudClient(["{}"]), Relay(["{}"]), MemorySnapshotStore()
+    guard = Guard({allowed})
+    gateway = LLMGateway(claude, store, guard=guard, onprem=relay)  # type: ignore[arg-type]
+
+    gateway.complete_json(PROMPT, purpose="summarize.extract", conversation_id=allowed)
+    gateway.complete_json(PROMPT, purpose="summarize.extract", conversation_id=other)
+
+    assert (len(claude.calls), len(relay.calls)) == (1, 1)
+    assert [s.provider for s in store.snapshots] == ["claude_cli", "ollama_relay"]
+    assert (relay.conversation_id, relay.purpose) == (other, "summarize.extract")
+    assert gateway.model_for("summarize.extract", other) == "qwen2.5:7b"
+    assert gateway.model_for("summarize.extract", allowed) == claude.model_name
+    # Without an on-prem LLM the refusal stands (rule 1, fail closed).
+    strict = LLMGateway(CloudClient(["{}"]), MemorySnapshotStore(), guard=Guard(set()))  # type: ignore[arg-type]
+    with pytest.raises(CloudNotAllowedLLMError):
+        strict.complete_json(PROMPT, purpose="qa.answer", conversation_id=other)
+
+
+def test_with_an_onprem_llm_qa_is_not_limited_to_allowed_meetings() -> None:
+    s = Settings(llm_provider="claude_cli", llm_onprem_provider="ollama_relay",
+                 environment="development")  # fmt: skip
+    assert cloud.llm_cloud_scope(s, None) is None  # type: ignore[arg-type]
+    assert parse_routes("qa=ollama_relay") == [Route("qa", "ollama_relay", None)]
