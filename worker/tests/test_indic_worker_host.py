@@ -5,6 +5,7 @@ online mic, "Me"), a stop from the app abandons the job within one cut, and the
 audio is deleted whatever happens."""
 
 import io
+import types
 import wave
 from pathlib import Path
 from typing import Any
@@ -187,3 +188,39 @@ def test_the_heartbeat_runs_apart_and_stops_when_the_app_says_so() -> None:
     )  # fmt: skip
     assert stopped.is_set() and len(seen) == 3
     assert seen[0] == "/api/worker/transcription/jobs/j1/heartbeat"
+
+
+def test_evaluate_mode_claims_only_trial_jobs_and_runs_the_trial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`indic-worker --evaluate-enhancement` (10.21) used to crash: main() had no
+    `evaluate` argument. It asks for trial jobs only and runs the trial on them."""
+    from smriti_worker import indic_worker
+
+    claimed: list[str | None] = []
+    ran: list[str] = []
+
+    class FakeClient:
+        def __init__(self, settings: object) -> None: ...
+
+        def claim(self, stage: str | None = None) -> object:
+            claimed.append(stage)
+            return types.SimpleNamespace(id="j1", data={"tracks": []})
+
+    class FakeEngines:
+        asr = types.SimpleNamespace(model_name="m")
+
+        def __init__(self, settings: object) -> None: ...
+
+        def load(self) -> None: ...
+
+    monkeypatch.setattr(indic_worker, "Client", FakeClient)
+    monkeypatch.setattr(indic_worker, "Engines", FakeEngines)
+    monkeypatch.setattr(
+        indic_worker, "evaluate_enhancement", lambda j, c, e: ran.append(j.id) or "done"
+    )
+    monkeypatch.setattr(indic_worker, "run_job", lambda *a: pytest.fail("not a trial job"))
+
+    assert indic_worker.main(once=True, evaluate=True) == 0
+    assert claimed == [indic_worker.EVAL_STAGE]
+    assert ran == ["j1"]
