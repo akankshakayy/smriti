@@ -198,6 +198,12 @@ export interface SystemStatus {
     sarvam_budget_hours: number | null;
     sarvam_budget_percent: number | null;
     fallback_meetings: number;
+    recent?: {
+      days: number;
+      meetings: number;
+      providers: Record<string, number>;
+      fallback_reasons: Record<string, number>;
+    };
   };
   sign_in?: {
     google: boolean;

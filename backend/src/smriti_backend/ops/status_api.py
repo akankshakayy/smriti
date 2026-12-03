@@ -28,6 +28,7 @@ from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.health import default_checks
 from smriti_backend.jobs.models import Job
 from smriti_backend.jobs.states import JobStatus
+from smriti_backend.ops.asr_mix import asr_mix
 from smriti_backend.ops.backup import last_backup
 from smriti_backend.orgs.scope import OperatorAdmin
 
@@ -119,6 +120,8 @@ def status(
         "sarvam_budget_hours": meter.budget_hours,
         "sarvam_budget_percent": meter.percent,
         "fallback_meetings": fallbacks or 0,
+        # Which recognizer the last 14 days' meetings got (10.28).
+        "recent": asr_mix(db),
     }
 
     emergency = db.execute(
@@ -162,7 +165,7 @@ def status(
         release=os.environ.get("EKO_RELEASE"),
         providers={
             "llm": settings.llm_provider,
-            "asr": settings.asr_provider,
+            "asr": ",".join(settings.asr_chain),
             "embeddings": settings.embedding_provider,
         },
         cloud_providers=active_cloud_providers(settings),

@@ -21,6 +21,7 @@ const STATUS = {
   asr: {
     chain: ["sarvam", "faster_whisper"], sarvam_today_hours: 0.5, sarvam_month_hours: 8.4,
     sarvam_budget_hours: 10, sarvam_budget_percent: 84, fallback_meetings: 1,
+    recent: { days: 14, meetings: 5, providers: { indic_worker: 4, faster_whisper: 1 }, fallback_reasons: { worker_down: 1 } },
   },
 };  // prettier-ignore
 
@@ -42,6 +43,9 @@ describe("AdminStatusPage", () => {
     expect(screen.getByText(/LLM: claude_cli · Speech: sarvam · Search embeddings: none/)).toBeInTheDocument();
     expect(screen.getByText(/2 recording\(s\) allowed/)).toBeInTheDocument();
     expect(screen.getByText("Order: sarvam → faster_whisper")).toBeInTheDocument();
+    expect(
+      screen.getByText("Last 14 days: 5 meetings · indic_worker 4 · faster_whisper 1 (fallback: worker_down 1)"),
+    ).toBeInTheDocument();
     expect(screen.getByText(/this month: 8.40 h of 10 h/)).toBeInTheDocument();
     expect(screen.getByText("84% of the monthly budget")).toBeInTheDocument();
     expect(await screen.findByText(/Sarvam had no credits left/)).toBeInTheDocument();
