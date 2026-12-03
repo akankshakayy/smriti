@@ -2,7 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { Segment, Summary } from "../api/types";
-import { SummaryPanel } from "./SummaryPanel";
+import { countOf, SummaryPanel } from "./SummaryPanel";
 
 const segment = (id: string, start: number, text: string): Segment => ({
   id, conversation_id: "c1", transcript_id: "t1", source_segment_id: null, source: "mic",
@@ -23,25 +23,32 @@ const SUMMARY: Summary = {
 };
 
 describe("SummaryPanel", () => {
-  it("shows every section with citations that jump to the transcript", async () => {
+  it("shows one kind per tab with citations that jump to the transcript", async () => {
     const onCite = vi.fn();
-    render(<SummaryPanel summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={onCite} />);
+    const { rerender } = render(<SummaryPanel kind="point" summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={onCite} />);
 
     expect(screen.getByText("The team planned the launch.")).toBeInTheDocument();
-    expect(screen.getByText("Launch in March.")).toBeInTheDocument();
-    expect(screen.getByText(/AI-generated · qwen2.5:7b-instruct/)).toBeInTheDocument();
+    expect(screen.queryByText("Launch in March.")).toBeNull();
+    expect(screen.getByText(/AI-generated \(qwen2.5:7b-instruct\)/)).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: /Show the line at/ })).toHaveLength(2);
 
+    rerender(<SummaryPanel kind="commitment" summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={onCite} />);
     await userEvent.click(within(screen.getByText("Send the deck.").closest("li")!).getByRole("button", { name: "Show the line at 1:05" }));
     expect(onCite).toHaveBeenCalledWith("s2");
-    expect(screen.getAllByRole("button", { name: /Show the line at/ })).toHaveLength(4);
+  });
+
+  it("counts each kind for the tab labels", () => {
+    expect(countOf(SUMMARY, "decision")).toBe(1);
+    expect(countOf(null, "decision")).toBe(0);
   });
 
   it("says unknown instead of guessing owners and deadlines", () => {
-    render(<SummaryPanel summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
+    const { rerender } = render(<SummaryPanel kind="commitment" summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
 
     const known = within(screen.getByText("Send the deck.").closest("li")!);
     expect(known.getByText("Priya")).toBeInTheDocument();
     expect(known.getByText("Friday")).toBeInTheDocument();
+    rerender(<SummaryPanel kind="action_item" summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
     const unknown = within(screen.getByText("Book a venue.").closest("li")!);
     expect(unknown.getAllByText("unknown")).toHaveLength(2);
     // Its cited line isn't in the transcript shown: no dead link.
@@ -50,15 +57,14 @@ describe("SummaryPanel", () => {
 
   it("shows empty sections and the waiting state honestly", () => {
     const { rerender } = render(
-      <SummaryPanel summary={{ ...SUMMARY, items: [SUMMARY.items[0]] }} segments={SEGMENTS} pending={false} onCite={vi.fn()} />,
+      <SummaryPanel kind="decision" summary={{ ...SUMMARY, items: [SUMMARY.items[0]] }} segments={SEGMENTS} pending={false} onCite={vi.fn()} />,
     );
-    expect(screen.getByText("No decisions recorded.")).toBeInTheDocument();
-    expect(screen.getByText("No action items recorded.")).toBeInTheDocument();
+    expect(screen.getByText("No decisions were recorded in this meeting.")).toBeInTheDocument();
 
-    rerender(<SummaryPanel summary={null} segments={SEGMENTS} pending onCite={vi.fn()} />);
+    rerender(<SummaryPanel kind="point" summary={null} segments={SEGMENTS} pending onCite={vi.fn()} />);
     expect(screen.getByText(/Writing the summary/)).toBeInTheDocument();
 
-    rerender(<SummaryPanel summary={{ ...SUMMARY, items: [] }} segments={[]} pending={false} onCite={vi.fn()} />);
+    rerender(<SummaryPanel kind="point" summary={{ ...SUMMARY, items: [] }} segments={[]} pending={false} onCite={vi.fn()} />);
     expect(screen.getByText("Nothing to summarize")).toBeInTheDocument();
   });
 
@@ -70,22 +76,23 @@ describe("SummaryPanel", () => {
         { ...SUMMARY.items[1], verdict: "partial", verdict_reason: "it was only proposed" },
       ],
     };
-    render(<SummaryPanel summary={checked} segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
+    const { rerender } = render(<SummaryPanel kind="decision" summary={checked} segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
     const decision = screen.getByText("Launch in March.").closest("li")!;
     expect(within(decision).getByText("check this")).toHaveAttribute("title", "it was only proposed");
+    rerender(<SummaryPanel kind="point" summary={checked} segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
     expect(within(screen.getByText("The team planned the launch.").closest("li")!).queryByText("check this")).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent("1 point hidden for lack of support");
   });
 
   it("says when a summary is not checked yet", () => {
-    render(<SummaryPanel summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
+    render(<SummaryPanel kind="point" summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
     expect(screen.getByText("Not yet checked against the transcript.")).toBeInTheDocument();
   });
 
   it("lets editors correct an item's wording in place and marks it corrected", async () => {
     const onEditItem = vi.fn(() => Promise.resolve());
     const { rerender } = render(
-      <SummaryPanel summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={vi.fn()} onEditItem={onEditItem} />,
+      <SummaryPanel kind="decision" summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={vi.fn()} onEditItem={onEditItem} />,
     );
     await userEvent.click(screen.getByRole("button", { name: "Edit summary item “Launch in March.”" }));
     const box = screen.getByLabelText("summary item “Launch in March.”");
@@ -94,7 +101,7 @@ describe("SummaryPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: /Save/ }));
     expect(onEditItem).toHaveBeenCalledWith(expect.objectContaining({ id: "i2" }), "Launch in April.");
 
-    rerender(<SummaryPanel summary={{ ...SUMMARY, items: [{ ...SUMMARY.items[1], text: "Launch in April.", edited: true }] }}
+    rerender(<SummaryPanel kind="decision" summary={{ ...SUMMARY, items: [{ ...SUMMARY.items[1], text: "Launch in April.", edited: true }] }}
                            segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
     expect(screen.getByText("corrected")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Edit/ })).toBeNull(); // no edit rights passed

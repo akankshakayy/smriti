@@ -133,6 +133,7 @@ describe("ConversationPage with a failed stage", () => {
 
     const alert = await screen.findByRole("alert", { name: "Summary failed" });
     expect(alert).toHaveTextContent(ERROR);
+    await user.click(screen.getByRole("tab", { name: /^Summary/ }));
     expect(screen.getByText("No summary: writing it failed. The error is shown above.")).toBeInTheDocument();
     expect(screen.queryByText(/Writing the summary/)).not.toBeInTheDocument();
     expect(screen.getByText("Failed")).toBeInTheDocument();

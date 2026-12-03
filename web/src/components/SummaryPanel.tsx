@@ -12,13 +12,19 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { Segment, SourceLine, Summary, SummaryItem, SummaryItemKind } from "../api/types";
+import type { Segment, SourceLine, Summary, SummaryItem } from "../api/types";
 import { formatTimestamp } from "../lib/format";
 import { InlineEdit } from "./InlineEdit";
 import { SourcesButton } from "./SourcesButton";
 import { Empty } from "./ui";
 
+/** One tab of the meeting page (plan 14.9): the summary's points, or its decisions,
+ *  commitments or action items. */
+export type SummaryTab = "point" | "decision" | "commitment" | "action_item";
+
 interface Props {
+  /** Which items this view shows. */
+  kind: SummaryTab;
   summary: Summary | null | undefined;
   /** The transcript lines currently shown, to label and jump to cited lines. */
   segments: Segment[];
@@ -34,94 +40,65 @@ interface Props {
   onEditItem?: (item: SummaryItem, text: string) => Promise<void>;
 }
 
-const SECTIONS: { kind: SummaryItemKind; title: string; icon: ReactNode; none: string }[] = [
-  { kind: "decision", title: "Decisions", icon: <CheckCircle2 size={17} />, none: "No decisions recorded." },
-  { kind: "commitment", title: "Commitments", icon: <Handshake size={17} />, none: "No commitments recorded." },
-  { kind: "action_item", title: "Action items", icon: <ListTodo size={17} />, none: "No action items recorded." },
+export const SUMMARY_TABS: { kind: SummaryTab; title: string; icon: ReactNode; none: string }[] = [
+  { kind: "point", title: "Summary", icon: <Sparkles size={17} />, none: "No summary points." },
+  { kind: "decision", title: "Decisions", icon: <CheckCircle2 size={17} />, none: "No decisions were recorded in this meeting." },
+  { kind: "commitment", title: "Commitments", icon: <Handshake size={17} />, none: "No commitments were recorded in this meeting." },
+  { kind: "action_item", title: "Action items", icon: <ListTodo size={17} />, none: "No action items were recorded in this meeting." },
 ];
+
+/** How many items of a kind the summary shows (0 before it exists). */
+export const countOf = (summary: Summary | null | undefined, kind: SummaryTab) =>
+  summary?.items.filter((i) => i.kind === kind).length ?? 0;
 
 /** What the meeting covered, decided and promised. Every item links to the transcript
  *  lines it rests on; an owner or deadline the transcript doesn't state shows as "unknown". */
 export function SummaryPanel({
-  summary, segments, pending, failed = false, onCite, onJump, conversationId, onEditItem,
+  kind, summary, segments, pending, failed = false, onCite, onJump, conversationId, onEditItem,
 }: Props) {
+  const tab = SUMMARY_TABS.find((t) => t.kind === kind)!;
   if (!summary) {
     return (
-      <section className="clay card rise">
-        <h2 className="card-title">
-          <Sparkles size={20} /> Summary
-        </h2>
+      <div className="tab-empty muted">
         {failed ? (
-          <p className="faint" style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>
-            No summary: writing it failed. The error is shown above.
-          </p>
+          "No summary: writing it failed. The error is shown above."
         ) : pending ? (
-          <p className="faint" style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>
-            <Loader2 size={13} className="spin" style={{ verticalAlign: "-2px" }} /> Writing the summary, decisions and
+          <>
+            <Loader2 size={14} className="spin" style={{ verticalAlign: "-2px" }} /> Writing the summary, decisions and
             action items. They appear here when that's done.
-          </p>
+          </>
         ) : (
-          <p className="faint" style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>
-            The summary is written once speakers have been found.
-          </p>
+          "The summary is written once speakers have been found."
         )}
-      </section>
+      </div>
     );
   }
 
   const byId = new Map(segments.map((s) => [s.id, s]));
-  const of = (kind: SummaryItemKind) => summary.items.filter((i) => i.kind === kind);
-  const points = of("point");
+  const items = summary.items.filter((i) => i.kind === kind);
 
   return (
-    <section className="clay card rise" aria-label="Summary">
-      <h2 className="card-title">
-        <Sparkles size={20} /> Summary
-        <span className="spacer" />
-        <span className="faint" style={{ fontSize: 12, fontWeight: 750 }} title={`Prompt ${summary.prompt_version}`}>
-          AI-generated · {summary.model}
-        </span>
-      </h2>
+    <section aria-label={tab.title}>
       {summary.items.length === 0 ? (
         <Empty icon={<Sparkles size={30} />} title="Nothing to summarize">
           No speech was found in this recording.
         </Empty>
+      ) : items.length > 0 ? (
+        <ul className="summary-list">
+          {items.map((item) => (
+            <ItemRow key={item.id} item={item} byId={byId} onCite={onCite} onJump={onJump} conversationId={conversationId} onEdit={onEditItem} />
+          ))}
+        </ul>
       ) : (
-        <>
-          {points.length > 0 ? (
-            <ul className="summary-list">
-              {points.map((item) => (
-                <ItemRow key={item.id} item={item} byId={byId} onCite={onCite} onJump={onJump} conversationId={conversationId} onEdit={onEditItem} />
-              ))}
-            </ul>
-          ) : (
-            <p className="faint summary-none">No summary points.</p>
-          )}
+        <p className="tab-empty muted">{tab.none}</p>
+      )}
+      {summary.items.length > 0 && (
+        <div className="tab-foot faint">
           <EvaluationNote summary={summary} />
-          {SECTIONS.map(({ kind, title, icon, none }) => {
-            const items = of(kind);
-            return (
-              <div key={kind} className="summary-section">
-                <h3 className="summary-heading">
-                  {icon} {title}
-                  {items.length > 0 && <span className="pill">{items.length}</span>}
-                </h3>
-                {items.length > 0 ? (
-                  <ul className="summary-list">
-                    {items.map((item) => (
-                      <ItemRow key={item.id} item={item} byId={byId} onCite={onCite} onJump={onJump} conversationId={conversationId} onEdit={onEditItem} />
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="faint summary-none">{none}</p>
-                )}
-              </div>
-            );
-          })}
-          <p className="faint" style={{ margin: "14px 0 0", fontSize: 12, fontWeight: 700 }}>
-            Check each point against the lines it cites: the model can misread a transcript.
-          </p>
-        </>
+          <span title={`Prompt ${summary.prompt_version}`}>
+            AI-generated ({summary.model}). Check each point against the lines it cites: the model can misread a transcript.
+          </span>
+        </div>
       )}
     </section>
   );
@@ -195,16 +172,14 @@ function ItemRow({
 function EvaluationNote({ summary }: { summary: Summary }) {
   if (!summary.evaluated_at) {
     return (
-      <p className="faint" style={{ margin: "10px 0 0", fontSize: 12, fontWeight: 700 }}>
-        Not yet checked against the transcript.
-      </p>
+      <span>Not yet checked against the transcript.</span>
     );
   }
   const hidden = summary.hidden_count ?? 0;
   return (
-    <p className="faint" style={{ margin: "10px 0 0", fontSize: 12, fontWeight: 700 }} role="status">
+    <span role="status">
       <ShieldCheck size={12} style={{ verticalAlign: "-2px" }} /> Checked against the lines each point cites
       {hidden > 0 ? ` · ${hidden} point${hidden === 1 ? "" : "s"} hidden for lack of support` : ""}.
-    </p>
+    </span>
   );
 }

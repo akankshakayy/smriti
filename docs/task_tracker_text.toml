@@ -28,6 +28,7 @@ p0 = [
   "14.4", "18.4",                                   # accepting Smriti-set deadlines (action points)
   "14.7",                                           # light/dark mode
   "14.8",                                           # My Smriti personal home page
+  "14.9", "14.10", "14.11", "14.12", "14.13", "14.14", "14.15",  # app polish: tabs, mobile, settings
   "16.7",                                           # performance dashboard
   "17.7", "17.8",                                   # security headers, colleague accounts
   "22",                                             # productization (offering Smriti outside Eko)
@@ -268,6 +269,13 @@ p0 = [
 "14.6" = { name = "Inbox to approve or reject actions the assistant wants to take", notes = "reports/2026-11-23-inbox.md" }
 "14.7" = { name = "Light and dark mode, remembered per person", outcome = "App is comfortable to use in light or dark mode", notes = "Merged 23-Nov (feat/theme-toggle)" }
 "14.8" = { name = "\"My Smriti\" home page: my tasks, blockers, things to confirm, meetings and preferences", outcome = "Each person sees what is theirs to do in one place", notes = "reports/2026-11-27-my-smriti.md" }
+"14.9" = { outcome = "Employees use a clean, mobile-friendly app", name = "Show the transcript first, with tabs for summary, decisions, commitments and action points", notes = "reports/2026-12-07-app-polish.md" }
+"14.10" = { outcome = "Employees use a clean, mobile-friendly app", name = "Make every page work on phones", notes = "reports/2026-12-07-app-polish.md" }
+"14.11" = { outcome = "Employees use a clean, mobile-friendly app", name = "Calm, flat look with a fixed sidebar", notes = "reports/2026-12-07-app-polish.md" }
+"14.12" = { outcome = "Employees use a clean, mobile-friendly app", name = "Show live counts on the sidebar", notes = "reports/2026-12-07-app-polish.md" }
+"14.13" = { outcome = "Employees use a clean, mobile-friendly app", name = "Add a proper Settings area", notes = "reports/2026-12-07-app-polish.md" }
+"14.14" = { outcome = "Employees use a clean, mobile-friendly app", name = "Add search, tour, toasts and other standard app features", notes = "reports/2026-12-07-app-polish.md" }
+"14.15" = { outcome = "Employees use a clean, mobile-friendly app", name = "Check every page on desktop and phone, light and dark", notes = "reports/2026-12-07-app-polish.md" }
 
 # Phase 15
 "15.1" = { name = "Decide which AI model the admin assistant uses", needs = "decide which model may see admin data" }
