@@ -25,6 +25,7 @@ import { DeleteMeetingPanel } from "../components/DeleteMeetingPanel";
 import { SharePanel } from "../components/SharePanel";
 import { AttendeesPanel } from "../components/AttendeesPanel";
 import { SpeakerEditor } from "../components/SpeakerEditor";
+import { EditSpeakersButton, SPEAKERS_CARD_ID } from "../components/EditSpeakersButton";
 import { SummaryPanel } from "../components/SummaryPanel";
 import { TrackPlayer } from "../components/TrackPlayer";
 import { Transcript } from "../components/Transcript";
@@ -312,7 +313,7 @@ export function ConversationPage() {
           )}
 
           {speakers?.has_transcript && (
-            <section className="clay card rise" aria-label="Speakers">
+            <section className="clay card rise" aria-label="Speakers" id={SPEAKERS_CARD_ID} tabIndex={-1}>
               <h2 className="card-title">
                 <Users size={20} /> Speakers
               </h2>
@@ -327,6 +328,7 @@ export function ConversationPage() {
               <h2 className="card-title">
                 <FileText size={20} /> Transcript
                 <span className="spacer" />
+                <EditSpeakersButton canEdit={canEdit} hasSpeakers={!!speakers?.has_transcript && speakers.speakers.length > 0} />
                 <span className="faint" style={{ fontSize: 13, fontWeight: 750 }}>
                   {segments.data?.length ?? 0} segments · click a line to play it
                 </span>

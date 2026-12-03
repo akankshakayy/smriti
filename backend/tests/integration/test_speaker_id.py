@@ -882,3 +882,68 @@ def test_split_makes_the_ticked_lines_a_new_speaker(
             and edit.details["split"] == 1
             and edit.details["to"] == new[0]["label"]
         )
+
+
+# --- corrections teach Smriti (plan 10.26) ---------------------------------------------
+
+
+def test_naming_a_speaker_in_the_editor_settles_the_suggestion_and_teaches_the_voice(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    make_actor: MakeActor,
+) -> None:
+    """A correction made by naming a speaker directly (not via Accept / Reject) counts:
+    the suggestion it overrides is wrong, the person named learns from it if enrolled,
+    and the dashboard's suggestion accuracy moves."""
+    cid, owner, ravi = world["cid"], world["owner"], world["ravi"]
+    assert identify(sessions, storage, cid) == 1  # Speaker 1 sounds like Asha
+    admin = make_actor("root", Role.ADMIN)
+
+    named = client.post(
+        f"/conversations/{cid}/speakers/Speaker 1/name",
+        json={"user_id": str(ravi.id)},
+        headers=owner.headers,
+    )
+
+    assert named.status_code == 200, named.text
+    assert speaker(named.json(), "Speaker 1")["state"] == "confirmed"
+    with sessions() as db:
+        s = db.scalars(select(SpeakerSuggestion)).one()
+        assert (s.status, s.outcome) == (SuggestionStatus.SUPERSEDED, SuggestionOutcome.WRONG)
+        learn = db.scalars(select(Job).where(Job.stage == "learn_voice")).one()
+        assert learn.payload == {
+            "conversation_id": str(cid),
+            "speaker_label": "Speaker 1",
+            "user_id": str(ravi.id),
+        }
+    quality = client.get("/admin/performance", headers=admin.headers).json()["speaker_suggestions"]
+    assert (quality["judged"], quality["correct"], quality["wrong"]) == (1, 0, 1)
+    assert quality["accuracy"] == 0.0
+    # Ravi's voiceprint learns from this meeting's speaker (once).
+    assert worker_speakers.learn_voice(
+        cid, "Speaker 1", ravi.id, sessions, storage, get_settings(), ToneExtractor()
+    )  # type: ignore[arg-type]
+    with sessions() as db:
+        assert db.get(VoiceProfile, ravi.id).samples == 2  # type: ignore[union-attr]
+
+
+def test_naming_the_suggested_person_counts_as_correct(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    cid, owner, asha = world["cid"], world["owner"], world["asha"]
+    identify(sessions, storage, cid)
+
+    client.post(
+        f"/conversations/{cid}/speakers/Speaker 1/name",
+        json={"user_id": str(asha.id)},
+        headers=owner.headers,
+    )
+
+    with sessions() as db:
+        s = db.scalars(select(SpeakerSuggestion)).one()
+        assert (s.status, s.outcome) == (SuggestionStatus.ACCEPTED, SuggestionOutcome.CORRECT)
