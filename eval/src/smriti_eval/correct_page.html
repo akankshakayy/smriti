@@ -23,6 +23,7 @@ table.list td,table.list th{border-bottom:1px solid var(--line);padding:6px 8px;
 .badge.cloud{color:var(--cloud)} .badge.onprem{color:var(--onprem)}
 .players{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
 .players audio{width:min(520px,100%)}
+.disagree{margin:12px 0}.passage{border:1px solid #ccc;border-radius:8px;padding:8px;margin:6px 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-top:12px}
 .col{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px;max-height:70vh;overflow:auto}
 .col h3{margin:0 0 6px;font-size:14px}
@@ -152,6 +153,34 @@ async function sample(id) {
       $("div", { class: "muted", text: `${d.model}. ${d.notes}` }), rows);
   });
 
+  // --- where Indic-Transcribe and Sarvam disagree most (plan 10.27)
+  const VERDICT_LABEL = { indic: "Indic right", sarvam: "Sarvam right", both_wrong: "both wrong", both_right: "both right" };
+  const dis = data.disagreements;
+  const disBox = !dis ? null : $("div", { class: "disagree" },
+    $("h3", {}, "Where Indic-Transcribe and Sarvam disagree most ",
+      $("span", { class: "muted", text: `– ${dis.label}. Listen and mark which one is right.` })),
+    dis.passages.map(p => {
+      const mark = $("span", { class: "muted", text: p.verdict ? `${VERDICT_LABEL[p.verdict]} (${p.judged_by})` : "not marked yet" });
+      const choose = async (v) => {
+        if (!who.value.trim()) { status("type your name first (top of the page)", "warn"); who.focus(); return; }
+        const res = await fetch(`/api/samples/${encodeURIComponent(id)}/disagreements/${encodeURIComponent(p.id)}`,
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ verdict: v, by: who.value.trim() }) });
+        const out = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        if (!res.ok) { status(out.error || `HTTP ${res.status}`, "warn"); return; }
+        Object.assign(p, out.passage);
+        mark.textContent = `${VERDICT_LABEL[p.verdict]} (${p.judged_by})`;
+      };
+      return $("div", { class: "passage" },
+        $("div", {},
+          $("button", { title: "play this passage", onclick: () => play(p.start_ms, p.end_ms) }, "▶"), " ",
+          $("b", { text: `${tracks.length > 1 ? p.track + " " : ""}${fmt(p.start_ms)}–${fmt(p.end_ms)}` }),
+          $("span", { class: "muted", text: ` · ${Math.round(p.disagreement * 100)}% different · ` }), mark),
+        $("div", {}, $("span", { class: "badge onprem", text: "Indic" }), " ", p.indic || "(nothing)"),
+        $("div", {}, $("span", { class: "badge cloud", text: "Sarvam" }), " ", p.sarvam || "(nothing)"),
+        $("div", { class: "bar" }, Object.entries(VERDICT_LABEL).map(([v, label]) =>
+          $("button", { onclick: () => void choose(v) }, label))));
+    }));
+
   // --- editor
   let lines = [];
   const saved = store.get(draftKey);
@@ -239,6 +268,7 @@ async function sample(id) {
       $("label", {}, "language ", language), ...tagBoxes,
       $("span", { class: "muted", text: `(detected: SNR ${det.snr_db ?? "?"} dB, overlap ${det.overlap_s ?? "?"} s)` }),
       $("label", {}, "speakers ", nSpeakers), notes),
+    ...(disBox ? [disBox] : []),
     $("div", { class: "grid" }, draftCols,
       $("div", { class: "col editor" },
         $("h3", {}, "Reference (you type it) ", $("span", { class: "muted", text: "– drafts are for comparison only; nothing is copied from them" })),

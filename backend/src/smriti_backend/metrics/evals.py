@@ -23,6 +23,7 @@ SUITES: dict[str, str] = {
     "actions": "Action points",
     "answers": "Q&A",
     "asr-turns": "Transcription per speaker turn",
+    "sarvam-reference": "Agreement with Sarvam (not accuracy)",
 }
 # Where each suite keeps its per-sample rows.
 SAMPLE_KEYS = ("samples", "questions", "meetings", "follow_ups", "tracks")

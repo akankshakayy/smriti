@@ -1,4 +1,4 @@
-.PHONY: up down migrate dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check notices notices-check
+.PHONY: up down migrate dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-sarvam eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check notices notices-check
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -83,6 +83,12 @@ test-integration: .env
 #   make eval EVAL_ARGS="--asr-provider faster_whisper --asr-provider sarvam"
 eval: .env
 	uv run python -m smriti_eval all $(EVAL_ARGS)
+
+# Every system scored against Sarvam's drafts of the golden calls ("agreement with
+# Sarvam, not accuracy"), and the passages where Indic-Transcribe and Sarvam disagree
+# most, listed on the correction page (plan 10.27).
+eval-sarvam: .env
+	uv run python -m smriti_eval sarvam-reference $(EVAL_ARGS)
 
 # Draft a golden sample from a stored recording, to correct by hand:
 #   make eval-draft CONVERSATION=<id> SAMPLE=<name>

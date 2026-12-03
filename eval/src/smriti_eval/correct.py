@@ -13,6 +13,11 @@ the same parsers the scorer uses) and appends an entry to meta.json
 only "Save and mark verified" makes it count in scores (verified_by,
 verified_at). Editing a verified sample and saving without verifying again puts
 it back to to_correct.
+
+Disagreements (plan 10.27): the passages where Indic-Transcribe and Sarvam disagree
+most (`python -m smriti_eval sarvam-reference`) are listed with their times; each
+can be played and marked: Indic right, Sarvam right, both wrong or both right (who
+and when are kept in the sample's disagreements.json).
 """
 
 import getpass
@@ -40,6 +45,7 @@ from smriti_eval.golden import (
     parse_turns,
 )
 from smriti_eval.golden_import import write_meta
+from smriti_eval.sarvam_reference import DISAGREEMENTS_FILE, judge
 
 PAGE = Path(__file__).with_name("correct_page.html")
 # How to write a reference; shown in a panel on every page.
@@ -124,9 +130,15 @@ def sample_detail(root: Path, sample_id: str) -> dict[str, Any]:
         "meta": meta,
         "drafts": drafts,
         "reference": _reference_lines(sample_dir, sources),
+        "disagreements": _disagreements(sample_dir),
         "languages": LANGUAGES,
         "tag_choices": TAGS,
     }
+
+
+def _disagreements(sample_dir: Path) -> dict[str, Any] | None:
+    path = sample_dir / DISAGREEMENTS_FILE
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
 def _clean_text(value: object) -> str:
@@ -301,8 +313,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._local_only():
             return
         path = unquote(urlparse(self.path).path)
+        verdict = re.match(r"^/api/samples/([A-Za-z0-9_-]+)/disagreements/([A-Za-z0-9_-]+)$", path)
         match = re.match(r"^/api/samples/([A-Za-z0-9_-]+)/reference$", path)
-        if not match:
+        if not (match or verdict):
             self.send_error(HTTPStatus.NOT_FOUND)
             return
         if (self.headers.get("Content-Type") or "").split(";")[0] != "application/json":
@@ -312,6 +325,10 @@ class Handler(BaseHTTPRequestHandler):
         if length > MAX_BODY:
             self.send_error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
             return
+        if verdict:
+            self._judge(verdict.group(1), verdict.group(2), length)
+            return
+        assert match is not None
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
             meta = save_reference(
@@ -321,6 +338,25 @@ class Handler(BaseHTTPRequestHandler):
         except FileNotFoundError:
             self.send_error(HTTPStatus.NOT_FOUND)
         except (CorrectionError, json.JSONDecodeError, AttributeError) as exc:
+            self._json({"error": str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY)
+
+    def _judge(self, sample_id: str, passage_id: str, length: int) -> None:
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+            by = _clean_text(body.get("by"))
+            if not by:
+                raise CorrectionError("type your name first")
+            passage = judge(
+                _sample_dir(self.root, sample_id),
+                passage_id,
+                str(body.get("verdict")),
+                f"{by} ({self.machine_user})",
+                datetime.now(UTC),
+            )
+            self._json({"passage": passage})
+        except (FileNotFoundError, KeyError):
+            self.send_error(HTTPStatus.NOT_FOUND)
+        except (CorrectionError, ValueError, AttributeError) as exc:
             self._json({"error": str(exc)}, HTTPStatus.UNPROCESSABLE_ENTITY)
 
 
