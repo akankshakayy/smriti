@@ -12,6 +12,10 @@ gets 401 (audited as denied); another organization's job answers 404.
   was cancelled or is no longer this worker's
 - POST /worker/transcription/jobs/{id}/result
 - POST /worker/transcription/jobs/{id}/fail
+- GET  /worker/transcription/jobs/{id}/live      a live job (10.23): chunks received
+  per source, whether the recording is complete, and then its tracks
+- GET  /worker/transcription/jobs/{id}/live/{source}/chunks?start=&end=   those chunks
+  joined (chunk 0 holds the container header)
 """
 
 import json
@@ -20,7 +24,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field
@@ -31,7 +35,7 @@ from smriti_backend.audit.logger import record, record_now
 from smriti_backend.audit.models import AuditAction, AuditOutcome
 from smriti_backend.conversations.models import Conversation
 from smriti_backend.jobs import ClaimedJob, Job, JobStatus
-from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.recordings.models import AudioTrack, TrackChunk, TrackSource
 from smriti_backend.remote_asr.models import SCOPE_TRANSCRIPTION, ServiceToken
 from smriti_backend.remote_asr.service import (
     EVAL_STAGE,
@@ -141,6 +145,8 @@ class ClaimOut(BaseModel):
     heartbeat_seconds: float
     # How many people spoke (10.20): a target for diarization, not a cap.
     num_speakers_hint: int | None = None
+    # Transcribed while it is recorded (10.23): no tracks yet; see /live.
+    live: bool = False
 
 
 @router.post("/claim", response_model=ClaimOut, responses={204: {"description": "no work"}})
@@ -189,6 +195,7 @@ def claim(
         max_speaker_seconds=settings.speaker_match_max_seconds,
         heartbeat_seconds=settings.job_heartbeat_seconds,
         num_speakers_hint=speaker_hint(db, conversation) if conversation else None,
+        live=bool(claimed.payload.get("live")),
     )
 
 
@@ -216,6 +223,103 @@ def track_audio(
         with get_storage().open(key) as f:
             while chunk := f.read(CHUNK):
                 yield chunk
+
+    return StreamingResponse(stream(), media_type="application/octet-stream")
+
+
+class LiveSourceOut(BaseModel):
+    chunks: int  # chunks 0..chunks-1 are there
+    content_type: str | None
+
+
+class LiveOut(BaseModel):
+    sources: dict[str, LiveSourceOut]
+    complete: bool
+    tracks: list[TrackOut]
+
+
+def _live_part(job: Job) -> int:
+    if not job.payload.get("live"):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="not a live job")
+    return job_parts(job.payload)[0]
+
+
+@router.get("/jobs/{job_id}/live", response_model=LiveOut)
+def live_state(
+    job_id: uuid.UUID, token: Token, db: DbSession, x_lease_token: Annotated[str, Header()]
+) -> LiveOut:
+    job = _held_job(db, token, job_id, x_lease_token)
+    part = _live_part(job)
+    cid = uuid.UUID(job.payload["conversation_id"])
+    conversation = db.get(Conversation, cid)
+    chunks = db.scalars(
+        select(TrackChunk)
+        .where(TrackChunk.conversation_id == cid, TrackChunk.part == part)
+        .order_by(TrackChunk.source, TrackChunk.index)
+    ).all()
+    sources: dict[str, LiveSourceOut] = {}
+    for c in chunks:
+        s = sources.setdefault(c.source.value, LiveSourceOut(chunks=0, content_type=c.content_type))
+        if c.index == s.chunks:  # only an unbroken run from 0
+            s.chunks += 1
+    complete = conversation is not None and (
+        conversation.recording_parts - 1 > part or conversation.recording_completed_at is not None
+    )
+    tracks = (
+        db.scalars(
+            select(AudioTrack)
+            .where(AudioTrack.conversation_id == cid, AudioTrack.part == part)
+            .order_by(AudioTrack.source)
+        ).all()
+        if complete
+        else []
+    )
+    db.commit()
+    return LiveOut(
+        sources=sources,
+        complete=complete,
+        tracks=[
+            TrackOut(track_id=t.id, source=t.source.value, sha256=t.sha256, size_bytes=t.size_bytes)
+            for t in tracks
+        ],  # fmt: skip
+    )
+
+
+@router.get("/jobs/{job_id}/live/{source}/chunks")
+def live_chunks(
+    job_id: uuid.UUID,
+    source: TrackSource,
+    token: Token,
+    db: DbSession,
+    x_lease_token: Annotated[str, Header()],
+    start: Annotated[int, Query(ge=0)] = 0,
+    end: Annotated[int, Query(ge=1)] = 1,
+) -> StreamingResponse:
+    job = _held_job(db, token, job_id, x_lease_token)
+    part = _live_part(job)
+    rows = db.scalars(
+        select(TrackChunk)
+        .where(
+            TrackChunk.conversation_id == uuid.UUID(job.payload["conversation_id"]),
+            TrackChunk.source == source,
+            TrackChunk.part == part,
+            TrackChunk.index >= start,
+            TrackChunk.index < end,
+        )
+        .order_by(TrackChunk.index)
+    ).all()
+    if [c.index for c in rows] != list(range(start, end)):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="chunks not found")
+    _audit(db, token, AuditAction.READ, "track_chunks", job.conversation_id, job_id=str(job.id),
+           source=source.value, start=start, end=end)  # fmt: skip
+    keys = [c.storage_key for c in rows]
+    db.commit()
+
+    def stream() -> Any:  # noqa: ANN401
+        for key in keys:
+            with get_storage().open(key) as f:
+                while chunk := f.read(CHUNK):
+                    yield chunk
 
     return StreamingResponse(stream(), media_type="application/octet-stream")
 

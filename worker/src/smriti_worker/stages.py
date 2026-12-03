@@ -24,6 +24,7 @@ from smriti_backend.llm.embeddings import get_embedding_gateway
 from smriti_backend.notifications.admins import notify_admins
 from smriti_backend.qa.agent import QAAgent
 from smriti_backend.qa.service import run_question
+from smriti_backend.remote_asr.live import active_live_job
 from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id.crypto import VoiceprintsDisabled
 from smriti_backend.storage import get_storage
@@ -102,6 +103,14 @@ def transcribe(payload: dict[str, Any]) -> None:
         raise PermanentError(str(exc)) from exc
     if work is None:
         return
+    parts = sorted({t.part for t in work.tracks})
+    if replaces is None and names is None:
+        with sessions() as db:
+            live = [p for p in parts if active_live_job(db, conversation_id, p) is not None]
+        if live and live == parts:
+            # Transcribed live while it was recorded (10.23): its result is on the way.
+            logger.info("conversation %s: left to the live transcription", conversation_id)
+            return
     if (
         replaces is None
         and work.audio_parts > 1
@@ -119,7 +128,7 @@ def transcribe(payload: dict[str, Any]) -> None:
         conversation_id,
         list(names or settings.asr_chain),
         replaces,
-        parts=sorted({t.part for t in work.tracks}),
+        parts=parts,
         base=work.base_id,
     )
     if plan.delegated:

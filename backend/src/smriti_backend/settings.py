@@ -158,6 +158,17 @@ class Settings(BaseSettings):
     # speaker turn (same speaker merged across gaps up to MERGE_GAP, padded, at most
     # MAX_CUT seconds including the padding).
     indic_worker_app_url: str = "http://127.0.0.1:8000"
+    # Cuts the Indic worker transcribes at once (10.23), for uploads and live meetings.
+    worker_parallel: int = Field(default=2, ge=1, le=8)
+    # Live transcription (10.23): while a meeting is recorded in the browser, the Indic
+    # worker transcribes each track every LIVE_WINDOW_SECONDS of new audio, up to the
+    # last pause at least LIVE_MARGIN_SECONDS before the newest audio; at the end the
+    # live pieces are clustered into speakers (cosine similarity >= the threshold).
+    live_transcription: bool = False
+    live_window_seconds: float = Field(default=60.0, ge=10)
+    live_margin_seconds: float = Field(default=3.0, ge=0)
+    live_poll_seconds: float = Field(default=5.0, gt=0)
+    live_cluster_threshold: float = Field(default=0.5, ge=-1, le=1)
     indic_worker_poll_seconds: float = Field(default=10.0, gt=0)
     indic_worker_pad_ms: int = Field(default=200, ge=0, le=2000)
     indic_worker_merge_gap_ms: int = Field(default=1000, ge=0)

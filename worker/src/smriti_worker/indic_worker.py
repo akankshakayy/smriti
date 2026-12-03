@@ -120,6 +120,26 @@ class Client:
                 for chunk in r.iter_bytes(1 << 20):
                     f.write(chunk)
 
+    def live_state(self, job: Job) -> dict[str, Any]:
+        """A live job (10.23): chunks received per source, whether the recording is
+        complete, and its finished tracks."""
+        r = self._http.get(f"{API}/jobs/{job.id}/live", headers={"X-Lease-Token": job.lease})
+        r.raise_for_status()
+        return dict(r.json())
+
+    def live_chunks(self, job: Job, source: str, start: int, end: int, to: Path) -> None:
+        """Chunks start..end-1 of a source, appended to `to` (chunk 0 holds the header)."""
+        with self._http.stream(
+            "GET",
+            f"{API}/jobs/{job.id}/live/{source}/chunks",
+            params={"start": start, "end": end},
+            headers={"X-Lease-Token": job.lease},
+        ) as r:
+            r.raise_for_status()
+            with to.open("ab") as f:
+                for chunk in r.iter_bytes(1 << 20):
+                    f.write(chunk)
+
     def heartbeat(self, job: Job) -> bool:
         r = self._http.post(f"{API}/jobs/{job.id}/heartbeat", json={"lease_token": job.lease})
         r.raise_for_status()
@@ -297,30 +317,20 @@ def process(job: Job, client: Client, engines: Engines, beat: Heartbeat, folder:
             if c.end_ms - c.start_ms >= MIN_CUT_MS
         ]
         cuts_total += len(cuts)
-        segments = []
         started = time.monotonic()
-        per_ms = SAMPLE_RATE // 1000
-        for cut in cuts:
-            beat.check()  # a cancelled job stops here, within one cut
-            piece = pcm[cut.start_ms * per_ms : cut.end_ms * per_ms]
-            if s.indic_worker_loudness_target_dbfs is not None:
-                # A faint speaker's turn is brought up before it is heard (10.21).
-                louder = normalize(
-                    piece, s.indic_worker_loudness_target_dbfs, s.indic_worker_max_gain_db
-                )
-                boosted += louder is not piece
-                piece = louder
-            for seg in engines.asr._decode_piece(piece, cut.start_ms * per_ms, 0):
-                segments.append(
-                    {
-                        "start_ms": seg.start_ms,
-                        "end_ms": seg.end_ms,
-                        "text": seg.text,
-                        "speaker": cut.speaker,
-                        "window_token_limit_reached": seg.window_token_limit_reached,
-                        "replacement_chars_removed": seg.replacement_chars_removed,
-                    }
-                )
+        # WORKER_PARALLEL cuts at once (10.23); a cancelled job stops within one cut.
+        # Each cut is brought to a common loudness before it is heard (10.21).
+        from smriti_worker.indic_live import transcribe_pieces
+
+        pieces, _, louder = transcribe_pieces(
+            engines, pcm, cuts, offset_ms=0, embed=False, check=beat.check
+        )
+        boosted += louder
+        segments = [
+            {**seg, "speaker": cut.speaker}
+            for cut, piece in zip(cuts, pieces, strict=True)
+            for seg in piece.segments
+        ]
         recognition = time.monotonic() - started
         timings["recognition_seconds"] += recognition
         speakers = []
@@ -468,7 +478,12 @@ def run_job(job: Job, client: Client, engines: Engines) -> str:
     folder = Path(tempfile.mkdtemp(prefix="smriti-indic-"))
     started = time.monotonic()
     try:
-        body = process(job, client, engines, beat, folder)
+        if job.data.get("live"):
+            from smriti_worker.indic_live import run_live
+
+            body = run_live(job, client, engines, beat, folder)
+        else:
+            body = process(job, client, engines, beat, folder)
         body["metrics"]["total_seconds"] = round(time.monotonic() - started, 2)
         body["metrics"]["peak_memory_mb"] = memory.stop()
         if body["metrics"]["audio_seconds"]:

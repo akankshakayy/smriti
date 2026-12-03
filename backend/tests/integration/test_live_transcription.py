@@ -1,0 +1,136 @@
+"""Live transcription, app side (plan 10.23): the first chunk of a browser recording
+starts a live job for the Indic worker, which reads the chunks while the meeting runs;
+after `complete` it gets the finished track and its result is ingested as usual.
+Synthetic audio bytes only."""
+
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session, sessionmaker
+
+from smriti_backend.jobs import Job, JobStatus
+from smriti_backend.remote_asr.live import active_live_job
+from smriti_backend.remote_asr.models import ServiceToken
+from smriti_backend.remote_asr.service import bootstrap_token, hand_over_stale
+from smriti_backend.settings import get_settings
+
+from .test_chunked_upload import PIECES, consent, put, storage_root, world  # noqa: F401
+from .test_recordings import complete
+
+pytestmark = pytest.mark.integration
+TOKEN = "swt_live_" + "l" * 40
+WORKER = {"Authorization": f"Bearer {TOKEN}"}
+
+
+@pytest.fixture(autouse=True)
+def live_on(monkeypatch: pytest.MonkeyPatch, sessions: sessionmaker[Session]) -> None:
+    monkeypatch.setenv("LIVE_TRANSCRIPTION", "true")
+    monkeypatch.setenv("ASR_PROVIDERS", "indic_worker,faster_whisper")
+    get_settings.cache_clear()
+    with sessions.begin() as db:
+        bootstrap_token(db, TOKEN)
+        db.execute(update(ServiceToken).values(last_seen_at=datetime.now(UTC)))
+
+
+def live_jobs(sessions: sessionmaker[Session]) -> list[Job]:
+    with sessions() as db:
+        return [
+            j
+            for j in db.scalars(select(Job).where(Job.stage == "transcribe_indic"))
+            if j.payload.get("live")
+        ]
+
+
+def test_a_recording_is_transcribed_live_and_left_to_it_at_the_end(
+    client: TestClient,
+    world: dict,  # noqa: F811
+    sessions: sessionmaker[Session],
+) -> None:
+    alice, cid = world["alice"], world["cid"]
+    consent(client, alice, cid)
+    assert put(client, alice, cid, 0, PIECES[0]).status_code == 200
+    assert put(client, alice, cid, 1, PIECES[1]).status_code == 200
+    (job,) = live_jobs(sessions)
+    assert job.payload["parts"] == [0] and job.payload["fallbacks"] == ["faster_whisper"]
+
+    claim = client.post("/worker/transcription/claim", headers=WORKER).json()
+    assert (claim["live"], claim["tracks"]) == (True, [])
+    lease = {**WORKER, "X-Lease-Token": claim["lease_token"]}
+    state = client.get(f"/worker/transcription/jobs/{claim['job_id']}/live", headers=lease).json()
+    assert state["complete"] is False and state["sources"]["mic"]["chunks"] == 2
+    got = client.get(
+        f"/worker/transcription/jobs/{claim['job_id']}/live/mic/chunks",
+        params={"start": 0, "end": 2},
+        headers=lease,
+    )
+    assert got.content == PIECES[0] + PIECES[1]
+    assert (
+        client.get(
+            f"/worker/transcription/jobs/{claim['job_id']}/live/mic/chunks",
+            params={"start": 1, "end": 3},
+            headers=lease,
+        ).status_code
+        == 404
+    )  # chunk 2 is not there yet
+    assert (
+        client.get(f"/worker/transcription/jobs/{claim['job_id']}/live", headers=WORKER).status_code
+        == 422
+    )  # no lease, no audio
+
+    put(client, alice, cid, 2, PIECES[2])
+    fin = client.post(
+        f"/conversations/{cid}/tracks/mic/chunks/finalize",
+        json={"chunk_count": 3},
+        headers=alice.headers,
+    )
+    assert fin.status_code == 201, fin.text
+    assert complete(client, alice, cid).status_code == 202
+    state = client.get(f"/worker/transcription/jobs/{claim['job_id']}/live", headers=lease).json()
+    assert state["complete"] is True and [t["source"] for t in state["tracks"]] == ["mic"]
+    with sessions() as db:
+        assert active_live_job(db, uuid.UUID(cid), 0) is not None  # `transcribe` leaves it
+
+
+def test_no_live_job_without_a_worker_or_when_switched_off(
+    client: TestClient,
+    world: dict,  # noqa: F811
+    sessions: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    alice, cid = world["alice"], world["cid"]
+    consent(client, alice, cid)
+    with sessions.begin() as db:
+        db.execute(update(ServiceToken).values(last_seen_at=datetime.now(UTC) - timedelta(hours=1)))
+    put(client, alice, cid, 0, PIECES[0])
+    assert live_jobs(sessions) == []
+    monkeypatch.setenv("LIVE_TRANSCRIPTION", "false")
+    get_settings.cache_clear()
+    with sessions.begin() as db:
+        db.execute(update(ServiceToken).values(last_seen_at=datetime.now(UTC)))
+    put(client, alice, cid, 1, PIECES[1])
+    assert live_jobs(sessions) == []
+
+
+def test_a_waiting_live_job_of_an_open_recording_is_dropped_without_fallback(
+    client: TestClient,
+    world: dict,  # noqa: F811
+    sessions: sessionmaker[Session],
+) -> None:
+    alice, cid = world["alice"], world["cid"]
+    consent(client, alice, cid)
+    put(client, alice, cid, 0, PIECES[0])
+    with sessions.begin() as db:
+        db.execute(update(Job).values(created_at=datetime.now(UTC) - timedelta(hours=1)))
+        db.execute(update(ServiceToken).values(last_seen_at=datetime.now(UTC) - timedelta(hours=1)))
+    from smriti_backend.jobs import PostgresJobQueue
+
+    queue = PostgresJobQueue(sessions, default_max_attempts=3, retry_backoff_seconds=0)
+    with sessions.begin() as db:
+        assert hand_over_stale(db, queue, get_settings()) == 0
+    (job,) = live_jobs(sessions)
+    assert job.status == JobStatus.CANCELLED
+    with sessions() as db:
+        assert db.scalars(select(Job).where(Job.stage == "transcribe")).all() == []
