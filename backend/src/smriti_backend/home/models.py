@@ -4,7 +4,8 @@ import uuid
 from datetime import datetime, time
 from enum import StrEnum
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Time, func
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Time, func, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base
@@ -71,6 +72,12 @@ class UserPreferences(OrgScoped, Base):
     )
     action_board_view: Mapped[str] = mapped_column(
         String(20), default=ActionBoardView.MINE.value, server_default="mine"
+    )
+    # IANA time zone for showing times (plan 14.13); None: LOCAL_TIMEZONE.
+    time_zone: Mapped[str | None] = mapped_column(String(64))
+    # Notification kinds this person turned off (notifications.kinds.MUTABLE only).
+    muted_notifications: Mapped[list[str]] = mapped_column(
+        JSONB, default=list, server_default=text("'[]'::jsonb")
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

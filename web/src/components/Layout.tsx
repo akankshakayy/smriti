@@ -1,4 +1,4 @@
-import { Activity, AudioLines, Building2, Gauge, Home, Inbox, Mic2, LayoutGrid, ListChecks, LogOut, Menu, MessageCircleQuestion, Search, ShieldCheck, X } from "lucide-react";
+import { Home, Inbox, LayoutGrid, ListChecks, LogOut, Menu, MessageCircleQuestion, Search, Settings, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
@@ -6,7 +6,8 @@ import * as api from "../api/endpoints";
 import { useAsync, useInterval } from "../lib/useAsync";
 
 import { useAuth, useUser } from "../auth/AuthContext";
-import { initials } from "../lib/format";
+import { initials, setDisplayTimeZone } from "../lib/format";
+import { useShortcuts } from "../lib/useShortcuts";
 import { CloudBadge } from "./CloudBadge";
 import { ThemeToggle } from "./ThemeToggle";
 import { Logo } from "./ui";
@@ -53,7 +54,22 @@ export function Layout() {
     };
   }, [branding.data?.has_logo]);
   const brandName = branding.data?.brand_name ?? "Smriti";
-  const operator = branding.data?.is_operator ?? false;
+  // My photo (14.13), refreshed when it changes in Settings.
+  const [photo, setPhoto] = useState<string>();
+  useEffect(() => {
+    if (!user.has_photo) {
+      setPhoto(undefined);
+      return;
+    }
+    let url: string | undefined;
+    api.myPhotoUrl().then((u) => { url = u; setPhoto(u); }, () => undefined);
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [user.has_photo]);
+  // Times in my time zone (14.13).
+  useEffect(() => {
+    api.getMyPreferences().then((p) => setDisplayTimeZone(p.time_zone ?? p.default_time_zone), () => undefined);
+  }, []);
+  useShortcuts();
   // Phones (14.10): the sidebar is a drawer opened from the top bar; it closes on
   // navigation and with Escape.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -132,34 +148,9 @@ export function Layout() {
             <Inbox size={19} /> Inbox
             <span className="nav-counts">{inbox > 0 && <Count n={inbox} tone="violet" label="in your inbox" />}</span>
           </NavLink>
-          <NavLink to="/voice">
-            <Mic2 size={19} /> My voice
+          <NavLink to="/settings">
+            <Settings size={19} /> Settings
           </NavLink>
-          {user.role === "admin" && (
-            <NavLink to="/admin/users">
-              <ShieldCheck size={19} /> Users
-            </NavLink>
-          )}
-          {user.role === "admin" && (
-            <NavLink to="/admin/voice-enrollment">
-              <AudioLines size={19} /> Voice enrollment
-            </NavLink>
-          )}
-          {user.role === "admin" && (
-            <NavLink to="/admin/organization">
-              <Building2 size={19} /> Organization
-            </NavLink>
-          )}
-          {user.role === "admin" && operator && (
-            <NavLink to="/admin/status">
-              <Activity size={19} /> Status
-            </NavLink>
-          )}
-          {user.role === "admin" && (
-            <NavLink to="/admin/performance">
-              <Gauge size={19} /> Performance
-            </NavLink>
-          )}
         </nav>
 
         <div className="spacer" />
@@ -167,7 +158,9 @@ export function Layout() {
         <ThemeToggle />
 
         <div className="user-chip clay-sunken">
-          <div className="avatar">{initials(user.display_name || user.username)}</div>
+          <Link to="/settings" className="avatar" aria-label="Your profile and settings">
+            {photo ? <img src={photo} alt="" width={40} height={40} /> : initials(user.display_name || user.username)}
+          </Link>
           <div className="user-chip-meta" style={{ minWidth: 0, flex: 1 }}>
             <div className="user-chip-name">{user.display_name || user.username}</div>
             <div className="faint" style={{ fontSize: 12, fontWeight: 750 }}>

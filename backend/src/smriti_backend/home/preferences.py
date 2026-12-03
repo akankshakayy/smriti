@@ -41,6 +41,9 @@ def preferences_of(row: UserPreferences | None) -> dict[str, Any]:
         "home_page": row.home_page if row else HomePage.MY_SMRITI,
         "action_board_view": row.action_board_view if row else ActionBoardView.MINE,
         "default_summary_language": get_settings().summary_language,
+        "time_zone": row.time_zone if row else None,
+        "default_time_zone": get_settings().local_timezone,
+        "muted_notifications": list(row.muted_notifications or []) if row else [],
     }
 
 

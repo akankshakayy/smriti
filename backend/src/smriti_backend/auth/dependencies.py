@@ -5,6 +5,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from smriti_backend.api.deps import AppSettings, DbSession
 from smriti_backend.auth.models import Role, User
+from smriti_backend.auth.service import session_is_live
 from smriti_backend.auth.tokens import InvalidTokenError, decode_access_token
 
 _bearer = HTTPBearer(auto_error=False)
@@ -35,6 +36,9 @@ def get_current_user(
     user = db.get(User, claims.user_id)
     if user is None or not user.is_active:
         raise _unauthorized("invalid or expired token")
+    # A session signed out (one device, or everywhere) ends at once (plan 14.13).
+    if claims.session_id is not None and not session_is_live(db, claims.session_id):
+        raise _unauthorized("signed out")
     return user
 
 

@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse
 from httpx import HTTPError
-from pydantic import BaseModel, ConfigDict
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from smriti_backend.api.deps import AppSettings, DbSession, SessionFactory
 from smriti_backend.audit.logger import record, record_now
@@ -83,6 +83,13 @@ class UserOut(BaseModel):
     is_active: bool
     auth_provider: str
     ui_theme: UiTheme = UiTheme.SYSTEM
+    # A profile photo is set (GET /me/photo), plan 14.13; read from users.avatar_key.
+    has_photo: bool = Field(default=False, validation_alias=AliasChoices("has_photo", "avatar_key"))
+
+    @field_validator("has_photo", mode="before")
+    @classmethod
+    def _photo(cls, value: object) -> bool:
+        return bool(value)
 
 
 class ProvidersOut(BaseModel):
@@ -143,7 +150,7 @@ def login(
             detail="Password sign-in is turned off. Use Sign in with Google.",
         )
 
-    pair = issue_tokens(db, user, settings)
+    pair = issue_tokens(db, user, settings, user_agent=request.headers.get("user-agent"))
     record(
         db,
         actor_id=user.id,
@@ -307,13 +314,15 @@ class HandoffRequest(BaseModel):
 
 
 @router.post("/google/complete", response_model=TokenResponse)
-def google_complete(body: HandoffRequest, db: DbSession, settings: AppSettings) -> TokenResponse:
+def google_complete(
+    body: HandoffRequest, db: DbSession, settings: AppSettings, request: Request
+) -> TokenResponse:
     """The web app trades the one-time hand-off code for Smriti's tokens."""
     user = google.redeem_handoff(db, body.handoff)
     if user is None:
         db.commit()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="sign-in expired; try again")
-    pair = issue_tokens(db, user, settings)
+    pair = issue_tokens(db, user, settings, user_agent=request.headers.get("user-agent"))
     db.commit()
     return TokenResponse.from_pair(pair)
 

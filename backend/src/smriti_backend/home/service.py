@@ -45,6 +45,7 @@ from smriti_backend.conversations.models import Conversation, MeetingType, Speak
 from smriti_backend.conversations.router import _has_summary
 from smriti_backend.governance.models import ApprovalRequest, RequestStatus
 from smriti_backend.guardrails.output import scrub_text
+from smriti_backend.notifications.kinds import shown
 from smriti_backend.notifications.models import Notification
 from smriti_backend.pipeline.status import PipelineState, pipeline_states
 
@@ -584,11 +585,18 @@ def commitments(outs: list[ActionPointOut]) -> list[ActionPointOut]:
 
 
 def unread_notifications(db: Session, user: User) -> int:
-    return db.scalar(
-        select(func.count())
-        .select_from(Notification)
-        .where(Notification.user_id == user.id, Notification.read_at.is_(None))
-    ) or 0
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(Notification)
+            .where(
+                Notification.user_id == user.id,
+                Notification.read_at.is_(None),
+                shown(db, user.id),  # muted kinds are not counted (14.13)
+            )
+        )
+        or 0
+    )
 
 
 def counts(day: MyDay, confirm: ToConfirm, unread: int) -> Counts:
@@ -618,7 +626,9 @@ def build_home(db: Session, user: User, today: date | None = None) -> HomeOut:
 def build_counts(db: Session, user: User, today: date | None = None) -> Counts:
     outs = my_action_points(db, user)
     return counts(
-        my_day(outs, user, today or local_today()), to_confirm(db, user), unread_notifications(db, user)
+        my_day(outs, user, today or local_today()),
+        to_confirm(db, user),
+        unread_notifications(db, user),
     )
 
 

@@ -20,6 +20,7 @@ import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 import { SearchPage } from "./pages/SearchPage";
 import { SetPasswordPage } from "./pages/SetPasswordPage";
+import { SettingsPage } from "./pages/SettingsPage";
 import { VoicePage } from "./pages/VoicePage";
 
 function Gate({ children }: { children: ReactNode }) {
@@ -64,6 +65,8 @@ function SignedInApp() {
           <Route path="actions" element={<ActionBoardPage />} />
           <Route path="inbox" element={<InboxPage />} />
           <Route path="voice" element={<VoicePage />} />
+          <Route path="settings" element={<SettingsPage />} />
+          <Route path="settings/:section" element={<SettingsPage />} />
           <Route
             path="admin/status"
             element={

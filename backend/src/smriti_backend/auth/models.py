@@ -41,6 +41,9 @@ class User(OrgScoped, Base):
     auth_provider: Mapped[str] = mapped_column(String(32), default="local")
     external_subject: Mapped[str | None] = mapped_column(String(255))
     password_hash: Mapped[str | None] = mapped_column(String(255))
+    # Profile photo in Storage (plan 14.13); PNG, JPEG or WebP.
+    avatar_key: Mapped[str | None] = mapped_column(String(300))
+    avatar_content_type: Mapped[str | None] = mapped_column(String(32))
     # Light / dark / follow the OS, saved per user (the web app's header toggle).
     ui_theme: Mapped[str] = mapped_column(
         String(8), default=UiTheme.SYSTEM.value, server_default="system"
@@ -65,6 +68,12 @@ class RefreshToken(OrgScoped, Base):
     session_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # One id per sign-in, carried over on rotation and named in its access tokens
+    # (`sid`), so signing a session out ends it at once (plan 14.13). NULL: older rows.
+    session_id: Mapped[uuid.UUID | None] = mapped_column(index=True)
+    session_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The browser's User-Agent at sign-in, shown as the device.
+    user_agent: Mapped[str | None] = mapped_column(String(300))
 
 
 class UserIdentity(OrgScoped, Base):

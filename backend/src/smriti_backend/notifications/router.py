@@ -12,6 +12,7 @@ from smriti_backend.api.deps import DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
+from smriti_backend.notifications.kinds import shown
 from smriti_backend.notifications.models import Notification
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
@@ -34,7 +35,7 @@ def my_notifications(
 ) -> list[Notification]:
     stmt = (
         select(Notification)
-        .where(Notification.user_id == user.id)
+        .where(Notification.user_id == user.id, shown(db, user.id))
         .order_by(Notification.created_at.desc())
         .limit(200)
     )

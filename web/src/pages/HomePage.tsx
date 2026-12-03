@@ -6,10 +6,9 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import * as api from "../api/endpoints";
-import type { ActionPoint, Blocker, MyHome, MyMeeting, MyPreferences, Notice, PointRef } from "../api/types";
+import type { ActionPoint, Blocker, MyHome, MyMeeting, Notice, PointRef } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { ActionCard, STATUS_LABEL, STATUS_TONE, deadlineLabel } from "../components/ActionCard";
-import { ThemeToggle } from "../components/ThemeToggle";
 import { ErrorAlert, Loading } from "../components/ui";
 import { formatDate, formatDateTime } from "../lib/format";
 import { markRedirected, refreshCounts, shouldRedirectOnLanding } from "../lib/landing";
@@ -82,7 +81,12 @@ export function HomePage() {
           <MyMeetings meetings={data.meetings} onRecord={() => setRecording(true)} />
           <AskMyWork />
           <Commitments points={data.commitments} />
-          <Preferences prefs={prefs.data} error={prefs.error} onSaved={() => void prefs.reload()} />
+          <Section id="prefs" title="My preferences" icon={<Settings2 size={19} />}>
+            <p className="muted" style={{ margin: 0 }}>
+              Language of summaries, time zone, notifications, voice and more are in{" "}
+              <Link to="/settings">Settings</Link>.
+            </p>
+          </Section>
         </div>
       )}
       {recording && <NewMeetingModal onClose={() => setRecording(false)} />}
@@ -375,84 +379,6 @@ function AskMyWork() {
         <button className="btn btn-primary" disabled={busy || text.trim().length < 3}><Send size={15} /> Ask</button>
       </form>
       <ErrorAlert error={error} />
-    </Section>
-  );
-}  // prettier-ignore
-
-function Preferences({ prefs, error, onSaved }: { prefs: MyPreferences | undefined; error: Error | undefined; onSaved: () => void }) {
-  const [saveError, setSaveError] = useState<string>();
-  const [saved, setSaved] = useState(false);
-
-  async function save(change: Parameters<typeof api.saveMyPreferences>[0]) {
-    setSaveError(undefined);
-    setSaved(false);
-    try {
-      await api.saveMyPreferences(change);
-      setSaved(true);
-      onSaved();
-    } catch (err) {
-      setSaveError((err as Error).message);
-    }
-  }
-
-  return (
-    <Section id="prefs" title="My preferences" icon={<Settings2 size={19} />}>
-      <ErrorAlert error={error} />
-      <ErrorAlert error={saveError} />
-      {!prefs ? <Loading label="Loading preferences" /> : (
-        <div className="my-prefs-grid">
-          <label className="field">
-            <span className="field-label">Summary language</span>
-            <select className="select" aria-label="Summary language" value={prefs.summary_language ?? ""}
-                    onChange={(e) => save({ summary_language: (e.target.value || null) as MyPreferences["summary_language"] })}>
-              <option value="">Organization default ({prefs.default_summary_language})</option>
-              <option value="English">English</option>
-              <option value="Hindi">Hindi</option>
-            </select>
-            <span className="faint my-hint">New summaries of meetings you record. Existing ones stay as they are.</span>
-          </label>
-          <label className="field">
-            <span className="field-label">Notification channel</span>
-            <select className="select" aria-label="Notification channel" value={prefs.notification_channel}
-                    onChange={(e) => save({ notification_channel: e.target.value as MyPreferences["notification_channel"] })}>
-              <option value="in_app">In the app</option>
-              <option value="email">Email (coming soon)</option>
-              <option value="teams">Teams (coming soon)</option>
-            </select>
-            {!prefs.delivery_available.includes(prefs.notification_channel) && (
-              <span className="faint my-hint">Saved. Until delivery there is built, notifications stay in the app.</span>
-            )}
-          </label>
-          <label className="field">
-            <span className="field-label">Daily digest time</span>
-            <input className="input" type="time" aria-label="Daily digest time" value={prefs.digest_time?.slice(0, 5) ?? ""}
-                   onChange={(e) => save({ digest_time: e.target.value ? `${e.target.value}:00` : null })} />
-            {!prefs.digest_available && <span className="faint my-hint">Saved for later: the digest is coming soon.</span>}
-          </label>
-          <label className="field">
-            <span className="field-label">Start page</span>
-            <select className="select" aria-label="Start page" value={prefs.home_page}
-                    onChange={(e) => save({ home_page: e.target.value as MyPreferences["home_page"] })}>
-              <option value="my_smriti">My Smriti</option>
-              <option value="conversations">Conversations</option>
-            </select>
-          </label>
-          <label className="field">
-            <span className="field-label">Action board opens on</span>
-            <select className="select" aria-label="Action board opens on" value={prefs.action_board_view}
-                    onChange={(e) => save({ action_board_view: e.target.value as MyPreferences["action_board_view"] })}>
-              <option value="mine">Mine</option>
-              <option value="all">All I can see</option>
-              <option value="meeting">By meeting</option>
-            </select>
-          </label>
-          <div className="field">
-            <span className="field-label">Theme</span>
-            <ThemeToggle />
-          </div>
-          {saved && <p className="faint my-hint" role="status">Saved.</p>}
-        </div>
-      )}
     </Section>
   );
 }  // prettier-ignore
