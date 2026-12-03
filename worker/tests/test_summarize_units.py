@@ -249,3 +249,42 @@ def test_no_lines_no_call() -> None:
     gateway, llm, store = fake_gateway()
     assert summarize_lines([], gateway, 1000, "English") == ([], Exchange())
     assert llm.calls == store.snapshots == []
+
+
+def test_parts_are_summarized_at_once_and_kept_in_order() -> None:
+    """SUMMARY_PARALLEL (10.25): independent parts go out together; each part's items
+    still cite only its own lines, in transcript order."""
+    import json
+    import re
+    import threading
+    import time
+
+    from smriti_backend.llm.gateway import LLMGateway
+    from smriti_backend.llm.testing import ChatResult, MemorySnapshotStore, ScriptedChatClient
+
+    class Slow(ScriptedChatClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.running = self.peak = 0
+            self.lock = threading.Lock()
+
+        def complete_json(self, messages: list) -> ChatResult:  # type: ignore[override]
+            with self.lock:
+                self.running += 1
+                self.peak = max(self.peak, self.running)
+            time.sleep(0.05)
+            ref = re.findall(r"\[(S\d+)", messages[-1]["content"])[0]
+            with self.lock:
+                self.running -= 1
+            reply = {"decisions": [{"text": f"Decided in {ref}.", "citations": [ref]}]}
+            return ChatResult(json.dumps(reply), 10, 5, "stop")
+
+    lines = [
+        line(f"S{n}", f"decision number {n} " + "x" * 80, start_ms=n * 1000) for n in range(1, 5)
+    ]
+    client = Slow()
+    gateway = LLMGateway(client, MemorySnapshotStore())
+    items, exchange = summarize_lines(lines, gateway, 120, "English", parallel=4)
+    assert client.peak > 1
+    assert [i.text for i in items] == [f"Decided in S{n}." for n in range(1, 5)]
+    assert [c["part"] for c in exchange.calls] == [1, 2, 3, 4]

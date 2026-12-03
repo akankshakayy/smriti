@@ -366,6 +366,8 @@ class Settings(BaseSettings):
     # Transcript text sent to the LLM per call; longer meetings are summarized in
     # parts, then merged. Keep it well inside the model's context window.
     summary_chunk_chars: int = Field(default=12000, ge=1000)
+    # Parts of a long meeting summarized at once (plan 10.25).
+    summary_parallel: int = Field(default=3, ge=1, le=8)
     # The LLM's tokenizer (Hugging Face tokenizer.json, `make llm-tokenizer`): exact token
     # counts for context budgets. Missing: a conservative estimate.
     llm_tokenizer_path: Path | None = Path("data/models/tokenizers/qwen2.5/tokenizer.json")

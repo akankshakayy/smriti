@@ -25,6 +25,7 @@ import logging
 import re
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 from xml.sax.saxutils import escape
@@ -364,6 +365,7 @@ def summarize_lines(
     language: str,
     conversation_id: uuid.UUID | None = None,
     builder: PromptBuilder | None = None,
+    parallel: int = 1,
 ) -> tuple[list[Item], Exchange]:
     """Items for these transcript lines, plus the exchange that produced them."""
     exchange = Exchange()
@@ -371,21 +373,26 @@ def summarize_lines(
         return [], exchange
 
     chunks = builder.chunks(lines) if builder else chunk_lines(lines, max_chars)
-    parts: list[list[Item]] = []
-    for part, chunk in enumerate(chunks, start=1):
+    prompts: list[tuple[Any, list[ContextItem]]] = []
+    for chunk in chunks:
         if builder is None:
-            prompt = extract_prompt(chunk, language)
             context = [
                 ContextItem("transcript_segment", str(line.segment_id), line.ref) for line in chunk
             ]
+            prompts.append((extract_prompt(chunk, language), context))
         else:
-            prompt, context = builder.build(chunk)
-        completion = gateway.complete_json(
-            prompt,
-            purpose="summarize.extract",
-            conversation_id=conversation_id,
-            context=context,
+            prompts.append(builder.build(chunk))
+
+    def call(job: tuple[Any, list[ContextItem]]) -> Any:  # noqa: ANN401
+        return gateway.complete_json(
+            job[0], purpose="summarize.extract", conversation_id=conversation_id, context=job[1]
         )
+
+    # The parts are independent: SUMMARY_PARALLEL of them at once, results in order.
+    with ThreadPoolExecutor(max(1, min(parallel, len(prompts)))) as pool:
+        completions = list(pool.map(call, prompts))
+    parts: list[list[Item]] = []
+    for part, (chunk, completion) in enumerate(zip(chunks, completions, strict=True), start=1):
         exchange.calls.append(
             {"step": "extract", "part": part, "snapshot_id": str(completion.snapshot_id)}
         )
@@ -502,6 +509,7 @@ def summarize_conversation(
     language: str,
     builder: PromptBuilder | None = None,
     queue: JobQueue | None = None,
+    parallel: int = 1,
 ) -> uuid.UUID | None:
     """Summarize the current transcript version. Returns the summary's id, or None
     if that version already had one (a retried job is a no-op). `builder`: the
@@ -515,7 +523,7 @@ def summarize_conversation(
         "summarizing %s (%d lines) with %s", conversation_id, len(data.lines), gateway.model_name
     )
     items, exchange = summarize_lines(
-        data.lines, gateway, max_chars, language, conversation_id, builder
+        data.lines, gateway, max_chars, language, conversation_id, builder, parallel
     )
     prompt_version = builder.prompt_version if builder else PROMPT_VERSION
     segment_ids = {line.ref: line.segment_id for line in data.lines}
