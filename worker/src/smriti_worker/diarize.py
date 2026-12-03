@@ -42,7 +42,7 @@ from smriti_backend.conversations.models import (
     TranscriptSegment,
 )
 from smriti_backend.jobs import Job, JobQueue, JobStatus
-from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.recordings.parts import current_audio
 from smriti_backend.speaker_id.attendees import speaker_hint
 from smriti_backend.storage import Storage
 from smriti_backend.transcript_normalize import GlossaryEntry, Normalizer, default_normalizer
@@ -207,6 +207,10 @@ class _Input:
     provider_output: dict | None = None
     # How many people spoke (10.20): the meeting's number, else its attendees.
     speakers_hint: int | None = None
+    # Recording parts the raw version covers (10.22): with more than one, the joined
+    # audio is diarized here and labels follow the previous diarized version.
+    audio_parts: int = 1
+    previous: list[tuple[TrackSource, int, int, str]] = field(default_factory=list)
 
 
 def _reidentified(
@@ -318,6 +322,83 @@ def mic_turns(duration_ms: int, echo: Sequence[EchoRegion]) -> list[SpeakerTurn]
     return turns
 
 
+def previous_labels(
+    session: Session, conversation_id: uuid.UUID
+) -> list[tuple[TrackSource, int, int, str]]:
+    """The newest diarized version's labelled lines (track, start, end, label)."""
+    newest = session.scalar(
+        select(Transcript.id)
+        .where(
+            Transcript.conversation_id == conversation_id,
+            Transcript.kind == TranscriptKind.DIARIZED,
+        )
+        .order_by(Transcript.created_at.desc(), Transcript.id)
+        .limit(1)
+    )
+    if newest is None:
+        return []
+    rows = session.execute(
+        select(
+            TranscriptSegment.source,
+            TranscriptSegment.start_ms,
+            TranscriptSegment.end_ms,
+            TranscriptSegment.speaker_label,
+        ).where(
+            TranscriptSegment.transcript_id == newest,
+            TranscriptSegment.speaker_label.is_not(None),
+        )
+    ).all()
+    return [(r.source, r.start_ms, r.end_ms, r.speaker_label) for r in rows]
+
+
+def carry_labels(
+    labels: dict[TrackSpeaker, str],
+    pieces: Sequence[Piece],
+    previous: Sequence[tuple[TrackSource, int, int, str]],
+) -> dict[TrackSpeaker, str]:
+    """Give each new speaker the old label it overlaps most in time (one-to-one, same
+    track, biggest overlaps first); the others get labels not used before. "Me"
+    stays "Me"."""
+    overlap: Counter[tuple[TrackSpeaker, str]] = Counter()
+    by_source: dict[TrackSource, list[tuple[int, int, str]]] = defaultdict(list)
+    for source, start, end, label in previous:
+        by_source[source].append((start, end, label))
+    for p in pieces:
+        if p.speaker is None or labels.get((p.source, p.speaker)) == MIC_LABEL:
+            continue
+        for start, end, label in by_source.get(p.source, []):
+            if label == MIC_LABEL:
+                continue
+            ms = _overlap(p.start_ms, p.end_ms, start, end)
+            if ms > 0:
+                overlap[((p.source, p.speaker), label)] += ms
+    out: dict[TrackSpeaker, str] = {k: v for k, v in labels.items() if v == MIC_LABEL}
+    taken: set[str] = set()
+    for (speaker, label), _ in overlap.most_common():
+        if speaker in out or label in taken:
+            continue
+        out[speaker] = label
+        taken.add(label)
+    used = {label for *_, label in previous} | taken
+    number = 0
+    for speaker in sorted(labels, key=lambda k: _label_number(labels[k])):
+        if speaker in out:
+            continue
+        number += 1
+        while f"Speaker {number}" in used:
+            number += 1
+        out[speaker] = f"Speaker {number}"
+        used.add(out[speaker])
+    return out
+
+
+def _label_number(label: str) -> int:
+    try:
+        return int(label.rsplit(" ", 1)[-1])
+    except ValueError:
+        return 0
+
+
 def _diarized_exists(session: Session, raw_transcript_id: uuid.UUID) -> bool:
     """A diarized version was already made from this raw version."""
     stmt = select(Transcript.id).where(
@@ -342,10 +423,12 @@ def _attach_words(db_segments: Sequence[TranscriptSegment], raw_output: dict) ->
 
     Rows were written from that output, so per track both list the same segments;
     they are matched in time order and checked."""
-    json_by_source: dict[str, list[dict]] = {
-        track["source"]: sorted(track["segments"], key=lambda s: (s["start_ms"], s["end_ms"]))
-        for track in raw_output["tracks"]
-    }
+    # A recording continued later has one entry per source and part (plan 10.22).
+    json_by_source: dict[str, list[dict]] = defaultdict(list)
+    for track in raw_output["tracks"]:
+        json_by_source[track["source"]].extend(track["segments"])
+    for stored in json_by_source.values():
+        stored.sort(key=lambda s: (s["start_ms"], s["end_ms"]))
     rows_by_source: dict[str, list[TranscriptSegment]] = defaultdict(list)
     for row in sorted(db_segments, key=lambda s: (s.start_ms, s.end_ms)):
         rows_by_source[row.source.value if row.source else ""].append(row)
@@ -404,11 +487,9 @@ def _load_input(
         db_segments = session.scalars(
             select(TranscriptSegment).where(TranscriptSegment.transcript_id == raw.id)
         ).all()
-        tracks = session.scalars(
-            select(AudioTrack)
-            .where(AudioTrack.conversation_id == conversation_id)
-            .order_by(AudioTrack.source)
-        ).all()
+        tracks = sorted(
+            current_audio(session, conversation_id).values(), key=lambda t: t.source.value
+        )
         with storage.open(raw.raw_output_key) as f:
             raw_output = json.load(f)
         return _Input(
@@ -419,6 +500,8 @@ def _load_input(
             organization_id=conversation.organization_id,
             provider_output=raw_output.get("provider_output"),
             speakers_hint=speaker_hint(session, conversation),
+            audio_parts=raw.audio_parts,
+            previous=previous_labels(session, conversation_id) if raw.audio_parts > 1 else [],
         )
 
 
@@ -468,7 +551,7 @@ def diarize_conversation(
     turns: dict[TrackSource, list[SpeakerTurn]] = {}
     # A provider that diarized before transcribing (the Indic worker) gave its turns:
     # they are used as they are (its segments were cut along them).
-    given = {} if reidentify is not None else provider_turns(data)
+    given = {} if reidentify is not None or data.audio_parts > 1 else provider_turns(data)
     target = int(reidentify["num_speakers"]) if reidentify is not None else data.speakers_hint
     exact = reidentify is not None
     model_name = diarizer.model_name
@@ -508,13 +591,19 @@ def diarize_conversation(
         labels[(TrackSource.MIC, ME)] = MIC_LABEL
     else:
         labels = speaker_labels(pieces)
+    if data.previous and reidentify is None:
+        # Audio added to the meeting (10.22): the same voices keep their labels, so
+        # names confirmed before stay right.
+        labels = carry_labels(labels, pieces, data.previous)
     removed_ms = sum(p.end_ms - p.start_ms for p in removed)
     with sessions() as session:
         pieces, normalization = normalize_pieces(
             pieces, org_normalizer(session, data.organization_id)
         )
     # The worker's scores are for its own turns: not for speakers found again (10.20).
-    matches = None if reidentify is not None else speaker_matches(data, labels)
+    matches = (
+        None if reidentify is not None or data.audio_parts > 1 else speaker_matches(data, labels)
+    )
     if online:
         logger.info(
             "conversation %s: removed %.1f s of mic echo (%d piece(s); echo delay %s ms)",

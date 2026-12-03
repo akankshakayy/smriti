@@ -40,6 +40,8 @@ def delegate(
     conversation_id: uuid.UUID,
     names: list[str],
     replaces: uuid.UUID | None,
+    parts: list[int] | None = None,
+    base: uuid.UUID | None = None,
 ) -> Plan:
     local = [n for n in names if n != PROVIDER]
     if not names or names[0] != PROVIDER:
@@ -53,7 +55,9 @@ def delegate(
         elif not worker_alive(db, meeting.organization_id, settings):
             reason = "worker_down"
         else:
-            job_id = queue_remote(db, queue, conversation_id, replaces, local, settings)
+            job_id = queue_remote(
+                db, queue, conversation_id, replaces, local, settings, parts=parts, base=base
+            )
             record(
                 db,
                 actor_id=None,
@@ -64,6 +68,7 @@ def delegate(
                     "conversation_id": str(conversation_id),
                     "stage": "transcribe_indic",
                     "fallbacks": local,
+                    "parts": parts or [0],
                 },
             )
             logger.info(

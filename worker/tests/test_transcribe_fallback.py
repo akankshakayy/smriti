@@ -24,7 +24,7 @@ from smriti_backend.storage import LocalFileStorage
 from smriti_worker import stages
 from smriti_worker.asr import AsrResult, AsrSegment, ProviderUnavailable
 from smriti_worker.sarvam import SarvamAuthError
-from smriti_worker.transcribe import transcribe_conversation
+from smriti_worker.transcribe import Work, transcribe_conversation
 
 from .test_transcribe import make_conversation
 
@@ -241,6 +241,10 @@ def test_explicit_providers_in_the_payload(
         stages, "build_chain", lambda settings, names=None: seen.append(names) or [Whisper()]
     )
     monkeypatch.setattr(stages, "transcribe_conversation", lambda *a, **k: None)
+    # One recording part, nothing transcribed yet (10.22 reads it before choosing).
+    monkeypatch.setattr(
+        stages, "load_work", lambda *a, **k: Work(tracks=[], audio_parts=1, base_id=None)
+    )
     stages.transcribe({"conversation_id": str(uuid.uuid4()), "providers": ["sarvam"]})
     stages.transcribe({"conversation_id": str(uuid.uuid4())})
     # The default chain when none is asked for (indic_worker is never built here).

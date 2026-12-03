@@ -41,6 +41,7 @@ from smriti_backend.remote_asr.service import (
     REMOTE_STAGES,
     find_token,
     hand_over,
+    job_parts,
     result_key,
     strip_embeddings,
 )
@@ -156,7 +157,12 @@ def claim(
     cid = uuid.UUID(claimed.payload["conversation_id"])
     conversation = db.get(Conversation, cid)
     tracks = db.scalars(
-        select(AudioTrack).where(AudioTrack.conversation_id == cid).order_by(AudioTrack.source)
+        select(AudioTrack)
+        .where(
+            AudioTrack.conversation_id == cid,
+            AudioTrack.part.in_(job_parts(claimed.payload)),
+        )
+        .order_by(AudioTrack.part, AudioTrack.source)
     ).all()
     _audit(
         db, token, AuditAction.READ, "remote_job", claimed.id, event="claimed", tracks=len(tracks)
@@ -196,7 +202,11 @@ def track_audio(
 ) -> StreamingResponse:
     job = _held_job(db, token, job_id, x_lease_token)
     track = db.get(AudioTrack, track_id)
-    if track is None or str(track.conversation_id) != job.payload["conversation_id"]:
+    if (
+        track is None
+        or str(track.conversation_id) != job.payload["conversation_id"]
+        or track.part not in job_parts(job.payload)
+    ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="track not found")
     _audit(db, token, AuditAction.READ, "audio_track", track.id, job_id=str(job.id))
     key = track.storage_key
@@ -276,7 +286,8 @@ class ResultIn(BaseModel):
     model: str = Field(max_length=200)
     diarization_model: str = Field(max_length=200)
     embedding_model: str = Field(max_length=200)
-    tracks: list[ResultTrackIn] = Field(max_length=4)
+    # Two sources per recording part (plan 10.22).
+    tracks: list[ResultTrackIn] = Field(max_length=32)
     # Numbers only: seconds per step, peak memory, threads, cuts.
     metrics: dict[str, float | int | str | None] = Field(default_factory=dict)
 
@@ -294,7 +305,11 @@ def result(
     cid = uuid.UUID(job.payload["conversation_id"])
     own = {
         t.id: t.source.value
-        for t in db.scalars(select(AudioTrack).where(AudioTrack.conversation_id == cid))
+        for t in db.scalars(
+            select(AudioTrack).where(
+                AudioTrack.conversation_id == cid, AudioTrack.part.in_(job_parts(job.payload))
+            )
+        )
     }
     for t in body.tracks:
         if own.get(t.track_id) != t.source:
@@ -341,6 +356,8 @@ def result(
             "result_key": key,
             "replaces": job.payload.get("replaces"),
             "remote_job_id": str(job.id),
+            "parts": job_parts(job.payload),
+            "base": job.payload.get("base"),
         },
         session=db,
     )

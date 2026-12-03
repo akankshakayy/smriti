@@ -259,7 +259,7 @@ def decode_stream(audio: BinaryIO, rate: int = SAMPLE_RATE) -> Iterator["np.ndar
             yield out.to_ndarray().reshape(-1)
 
 
-def _shifted(seg: AsrSegment, offset_ms: int) -> AsrSegment:
+def shifted_segment(seg: AsrSegment, offset_ms: int) -> AsrSegment:
     if not offset_ms:
         return seg
     return replace(
@@ -341,7 +341,9 @@ class FasterWhisperTranscriber:
                 )
                 # `found` is lazy: decoding happens while iterating.
                 offset_ms = _ms(offset / SAMPLE_RATE)
-                segments += [_shifted(x, offset_ms) for x in to_segments(found, language) if x.text]
+                segments += [
+                    shifted_segment(x, offset_ms) for x in to_segments(found, language) if x.text
+                ]
                 seconds = len(piece) / SAMPLE_RATE
                 if info.language:
                     entry = detected.setdefault(info.language, [0.0, 0.0])

@@ -82,6 +82,9 @@ export interface Conversation {
   /** When the recorder confirmed participants were told about the recording. */
   recording_consent_at?: string | null;
   recording_notice_version?: string | null;
+  /** Parts of the recording (plan 10.22): more than 1 once it was continued; while
+   *  the recording is open, the last part is the one being added. */
+  recording_parts?: number;
   has_transcript: boolean;
   /** Diarized: segments carry anonymous speaker labels ("Speaker 1"). */
   has_speakers: boolean;
@@ -139,6 +142,8 @@ export interface Track {
   original_filename: string | null;
   uploaded_by: string | null;
   created_at: string;
+  /** 0 for the first recording, 1, 2, ... for audio added later (plan 10.22). */
+  part?: number;
 }
 
 export interface Share {
@@ -152,7 +157,9 @@ export interface Share {
 export interface CompleteResult {
   conversation_id: string;
   recording_completed_at: string;
-  job_id: string;
+  /** null: a continued recording was closed with nothing added. */
+  job_id: string | null;
+  recording_parts?: number;
 }
 
 export type SummaryItemKind = "point" | "decision" | "commitment" | "action_item";
