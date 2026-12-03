@@ -150,8 +150,25 @@ def test_a_waiting_live_job_of_an_open_recording_is_dropped_without_fallback(
     assert job.status == JobStatus.CANCELLED
     with sessions() as db:
         assert db.scalars(select(Job).where(Job.stage == "transcribe")).all() == []
-    # Once per recording part: a later chunk does not start another one.
+    # A lost live job is replaced on the next chunk, at most MAX_LIVE_JOBS per part.
     with sessions.begin() as db:
         db.execute(update(ServiceToken).values(last_seen_at=datetime.now(UTC)))
     put(client, alice, cid, 1, PIECES[1])
-    assert len(live_jobs(sessions)) == 1
+    assert len(live_jobs(sessions)) == 2
+    put(client, alice, cid, 2, PIECES[2])
+    assert len(live_jobs(sessions)) == 2  # one is waiting: no third
+    with sessions.begin() as db:
+        db.execute(
+            update(Job).where(Job.stage == "transcribe_indic").values(status=JobStatus.CANCELLED)
+        )
+    from smriti_backend.remote_asr.live import MAX_LIVE_JOBS
+
+    for n in range(3, 3 + MAX_LIVE_JOBS):
+        put(client, alice, cid, n, PIECES[n % len(PIECES)])
+        with sessions.begin() as db:
+            db.execute(
+                update(Job)
+                .where(Job.stage == "transcribe_indic")
+                .values(status=JobStatus.CANCELLED)
+            )
+    assert len(live_jobs(sessions)) == MAX_LIVE_JOBS

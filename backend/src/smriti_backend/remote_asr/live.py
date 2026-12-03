@@ -44,12 +44,17 @@ def active_live_job(db: Session, conversation_id: uuid.UUID, part: int) -> Job |
     return next((j for j in jobs if j.payload.get("live") and job_parts(j.payload) == [part]), None)
 
 
-def had_live_job(db: Session, conversation_id: uuid.UUID, part: int) -> bool:
-    """A live job was ever queued for this recording part (any outcome)."""
+# Live jobs one recording part may get: a lost one (a worker that did not know live
+# jobs, a crash) is replaced on the next chunk, but a failing worker cannot loop.
+MAX_LIVE_JOBS = 3
+
+
+def live_jobs_of(db: Session, conversation_id: uuid.UUID, part: int) -> int:
+    """How many live jobs were ever queued for this recording part (any outcome)."""
     jobs = db.scalars(
         select(Job).where(Job.conversation_id == conversation_id, Job.stage == REMOTE_STAGE)
     ).all()
-    return any(j.payload.get("live") and job_parts(j.payload) == [part] for j in jobs)
+    return sum(1 for j in jobs if j.payload.get("live") and job_parts(j.payload) == [part])
 
 
 def _earlier_running(db: Session, conversation_id: uuid.UUID) -> bool:
@@ -77,8 +82,10 @@ def start_live(
         return None
     if conversation.recording_completed_at is not None:
         return None  # finished: the normal transcription takes it
-    if had_live_job(db, conversation.id, part):
-        return None  # once per part, whatever became of it
+    if active_live_job(db, conversation.id, part) is not None:
+        return None  # already being transcribed live
+    if live_jobs_of(db, conversation.id, part) >= MAX_LIVE_JOBS:
+        return None
     if conversation.organization_id != operator(db).id:
         return None  # Indic-Transcribe: Eko's own use only
     if not worker_alive(db, conversation.organization_id, settings):
