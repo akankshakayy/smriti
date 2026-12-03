@@ -947,3 +947,63 @@ def test_naming_the_suggested_person_counts_as_correct(
     with sessions() as db:
         s = db.scalars(select(SpeakerSuggestion)).one()
         assert (s.status, s.outcome) == (SuggestionStatus.ACCEPTED, SuggestionOutcome.CORRECT)
+
+
+# --- meetings without attendees (10.30) ----------------------------------------------------
+
+
+def test_without_attendees_everyone_enrolled_in_the_organization_is_compared_more_strictly(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from smriti_backend.auth.service import create_local_user
+    from smriti_backend.orgs.models import Organization
+
+    monkeypatch.setenv("SPEAKER_MATCH_THRESHOLD_NO_ATTENDEES", "0.65")
+    get_settings.cache_clear()
+    cid = world["cid"]
+    with sessions.begin() as db:  # only the owner is left: no attendees
+        for a in db.scalars(select(MeetingAttendee).where(MeetingAttendee.conversation_id == cid)):
+            if a.user_id != world["owner"].id:
+                db.delete(a)
+        acme = Organization(slug="acme", name="Acme", sign_in_domain="acme.test")
+        db.add(acme)
+        db.flush()
+        stranger = create_local_user(
+            db, username="stranger", password="x" * 12, organization_id=acme.id
+        )
+        stranger_id = stranger.id
+    # Speaker 3 (700 Hz) is 0.6 like the outsider (above 0.5, below 0.65) and exactly
+    # like someone in another organization, who is never compared.
+    enroll_directly(sessions, world["outsider"], [0.8, 0.0, 0.6])
+    enroll_directly(sessions, SimpleNamespace(id=stranger_id), VOICES[700])  # type: ignore[arg-type]
+
+    assert identify(sessions, storage, cid) == 2
+    view = editor(client, world["owner"], cid)
+    assert speaker(view, "Speaker 1")["suggestion"]["name"] == "asha"
+    assert speaker(view, "Speaker 2")["suggestion"]["name"] == "ravi"  # not an attendee
+    assert speaker(view, "Speaker 3")["suggestion"] is None
+    with sessions() as db:
+        rows = db.scalars(select(SpeakerSuggestion)).all()
+        assert {r.threshold for r in rows} == {0.65}
+        assert stranger_id not in {r.user_id for r in rows}
+        audit = db.scalars(
+            select(AuditLog)
+            .where(AuditLog.resource_type == "speaker_suggestions")
+            .order_by(AuditLog.occurred_at.desc())
+        ).first()
+        assert audit is not None
+        assert audit.details["scope"] == "organization"
+        assert audit.details["enrolled_attendees"] == 3  # asha, ravi, outsider
+
+    # With an attendee again, only enrolled attendees at the usual threshold.
+    with sessions.begin() as db:
+        db.add(MeetingAttendee(conversation_id=cid, user_id=world["asha"].id, display_name="asha"))
+    assert identify(sessions, storage, cid) == 1
+    view = editor(client, world["owner"], cid)
+    assert speaker(view, "Speaker 2")["suggestion"] is None

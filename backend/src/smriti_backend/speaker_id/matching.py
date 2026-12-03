@@ -1,7 +1,13 @@
-"""Speaker scores from embeddings computed elsewhere (the Indic worker, 10.17).
+"""Speaker scores from embeddings computed elsewhere (the Indic worker, 10.17), and
+whom a meeting's speakers are compared with (`candidates`, 10.30).
+
+Candidates: the meeting's ENROLLED ATTENDEES when it has attendees besides its owner
+(the owner is always added); otherwise every enrolled, active person of the meeting's
+organization, at the stricter SPEAKER_MATCH_THRESHOLD_NO_ATTENDEES. Suggestions are
+never names until a person confirms them.
 
 The worker sends one embedding per speaker it found on a track. They are compared
-here, in memory, with the voiceprints of the meeting's ENROLLED ATTENDEES only, and
+here, in memory, with the candidates' voiceprints only, and
 only the scores are kept (user ids and numbers, like speaker_suggestions); the
 embeddings are never stored or logged. `identify_speakers` turns the scores into
 suggestions once the diarized version gives the speakers their labels, with its
@@ -19,9 +25,14 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from smriti_backend.auth.models import User
+from smriti_backend.conversations.models import Conversation
 from smriti_backend.settings import Settings
 from smriti_backend.speaker_id import crypto
 from smriti_backend.speaker_id.models import MeetingAttendee, VoiceProfile
+
+ATTENDEES = "attendees"
+ORGANIZATION = "organization"
 
 
 def _normalise(vector: Sequence[float]) -> list[float]:
@@ -40,6 +51,44 @@ def enrolled_attendees(db: Session, conversation_id: uuid.UUID) -> list[uuid.UUI
     )
 
 
+def has_attendees(db: Session, conversation: Conversation) -> bool:
+    """Attendees besides the owner (who is always added)."""
+    return (
+        db.scalar(
+            select(MeetingAttendee.id)
+            .where(
+                MeetingAttendee.conversation_id == conversation.id,
+                (MeetingAttendee.user_id.is_(None))
+                | (MeetingAttendee.user_id != conversation.owner_id),
+            )
+            .limit(1)
+        )
+        is not None
+    )
+
+
+def candidates(db: Session, conversation_id: uuid.UUID) -> tuple[list[uuid.UUID], str]:
+    """Whom this meeting's speakers are compared with, and the scope
+    (ATTENDEES or ORGANIZATION); see the module docstring."""
+    conversation = db.get(Conversation, conversation_id)
+    if conversation is None:
+        return [], ATTENDEES
+    if has_attendees(db, conversation):
+        return enrolled_attendees(db, conversation_id), ATTENDEES
+    people = db.scalars(
+        select(VoiceProfile.user_id)
+        .join(User, User.id == VoiceProfile.user_id)
+        .where(User.organization_id == conversation.organization_id, User.is_active.is_(True))
+    )
+    return sorted(people, key=str), ORGANIZATION
+
+
+def threshold_for(scope: str, settings: Settings) -> float:
+    if scope == ORGANIZATION:
+        return settings.speaker_match_threshold_no_attendees
+    return settings.speaker_match_threshold
+
+
 def score_speakers(
     db: Session,
     conversation_id: uuid.UUID,
@@ -50,8 +99,13 @@ def score_speakers(
     """{"attendees": [user ids compared], "speakers": [{source, speaker, seconds,
     scores: [{user_id, score}]}]} for `speakers` = [{source, speaker, seconds,
     embedding}]. Nothing of the embeddings is in the result."""
-    attendees = enrolled_attendees(db, conversation_id)
-    out: dict[str, Any] = {"model": model, "attendees": [str(a) for a in attendees], "speakers": []}
+    attendees, scope = candidates(db, conversation_id)
+    out: dict[str, Any] = {
+        "model": model,
+        "attendees": [str(a) for a in attendees],
+        "scope": scope,
+        "speakers": [],
+    }
     if not attendees or not crypto.enabled(settings):
         return out
     profiles = db.execute(

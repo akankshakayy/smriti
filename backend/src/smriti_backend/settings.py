@@ -290,6 +290,9 @@ class Settings(BaseSettings):
     voiceprint_key: SecretStr | None = None
     # A speaker gets a suggested name only at or above this cosine similarity [decide].
     speaker_match_threshold: float = Field(default=0.5, gt=0, le=1)
+    # A meeting with no attendees besides its owner is compared with everyone enrolled
+    # in its organization (10.30): more people to confuse, so a stricter bar [decide].
+    speaker_match_threshold_no_attendees: float = Field(default=0.65, gt=0, le=1)
     # Speech used per speaker for matching and learning (all of it, up to this cap).
     speaker_match_max_seconds: float = Field(default=600, ge=5)
     # Less speech than this: no suggestion ("unknown").

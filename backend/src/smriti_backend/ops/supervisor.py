@@ -158,6 +158,31 @@ def log_asr_mix() -> None:
         logger.exception("asr mix failed")
 
 
+def log_voice_profiles() -> None:
+    """How many people are enrolled (10.30): one number per organization, no ids."""
+    try:
+        from sqlalchemy import func, select
+
+        from smriti_backend.auth.models import User
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.speaker_id.models import VoiceProfile
+
+        with get_sessionmaker()() as db:
+            counts = (
+                db.execute(
+                    select(func.count(VoiceProfile.user_id))
+                    .join(User, User.id == VoiceProfile.user_id)
+                    .where(User.is_active.is_(True))
+                    .group_by(User.organization_id)
+                )
+                .scalars()
+                .all()
+            )
+        logger.info("VOICE PROFILES enrolled per organization: %s", sorted(counts, reverse=True))
+    except Exception:
+        logger.exception("voice profile count failed")
+
+
 class HealthMonitor(threading.Thread):
     """Calls /api/health on the running API and logs failures and recoveries."""
 
@@ -261,6 +286,7 @@ def main() -> int:
     bootstrap_service_token()
     threading.Thread(target=backfill_metrics, name="backfill-metrics", daemon=True).start()
     threading.Thread(target=log_asr_mix, name="asr-mix", daemon=True).start()
+    threading.Thread(target=log_voice_profiles, name="voice-profiles", daemon=True).start()
     if settings.ops_retranscribe or settings.ops_run_stages:
         threading.Thread(
             target=run_one_shot, args=(settings.ops_delay_seconds,), name="ops", daemon=True
