@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import * as api from "../api/endpoints";
 import type { AttendeeInput, Conversation, MeetingType } from "../api/types";
-import { AttendeePicker } from "../components/AttendeesPanel";
+import { AttendeePicker, SuggestedAttendees } from "../components/AttendeesPanel";
 import { useUser } from "../auth/AuthContext";
 import { Freshness } from "../components/Freshness";
 import { Empty, ErrorAlert, Loading, Modal, StatusPill } from "../components/ui";
@@ -168,6 +168,10 @@ export function NewMeetingModal({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   // Who is in the meeting (plan 10.11): only attendees can be suggested as speakers.
   const [attendees, setAttendees] = useState<{ who: AttendeeInput; label: string }[]>([]);
+  const addAttendee = (who: AttendeeInput, label: string) =>
+    setAttendees((prev) =>
+      prev.some((p) => p.who.user_id && p.who.user_id === who.user_id) ? prev : [...prev, { who, label }],
+    );
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -231,8 +235,9 @@ export function NewMeetingModal({ onClose }: { onClose: () => void }) {
               ))}
             </ul>
           )}
-          <AttendeePicker onAdd={(who, label) => setAttendees((prev) =>
-            prev.some((p) => p.who.user_id && p.who.user_id === who.user_id) ? prev : [...prev, { who, label }])} />
+          <SuggestedAttendees exclude={new Set(attendees.flatMap((a) => (a.who.user_id ? [a.who.user_id] : [])))}
+                              onAdd={addAttendee} />
+          <AttendeePicker onAdd={addAttendee} />
         </div>
         <ErrorAlert error={error} />
         <div className="row" style={{ justifyContent: "flex-end", marginTop: 4 }}>
