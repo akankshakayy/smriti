@@ -101,9 +101,10 @@ def test_roman_by_default_original_one_click_away_and_the_choice_remembered(
         f"/conversations/{cid}/scripts/choice", json={"script": "original"}, headers=alice.headers
     )
     assert put.status_code == 200
-    assert client.get(f"/conversations/{cid}/scripts", headers=alice.headers).json()[
-        "choice"
-    ] == "original"
+    assert (
+        client.get(f"/conversations/{cid}/scripts", headers=alice.headers).json()["choice"]
+        == "original"
+    )
     assert client.get(f"/conversations/{cid}/scripts", headers=bob.headers).status_code == 404
     assert (
         client.put(

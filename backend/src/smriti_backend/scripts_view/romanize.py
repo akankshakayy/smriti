@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
+from rapidfuzz.distance import Levenshtein
+
 from smriti_backend.textnorm import basic, phonetic_key, romanize_word
 from smriti_backend.transliteration import english_in_devanagari
 
@@ -34,6 +36,24 @@ def english_words() -> frozenset[str]:
 def hindi_common() -> frozenset[str]:
     lines = (DATA / "hindi_common.txt").read_text(encoding="utf-8").splitlines()
     return frozenset(basic(w) for line in lines if not line.startswith("#") for w in line.split())
+
+
+@lru_cache(maxsize=1)
+def short_english() -> dict[str, str]:
+    out = {}
+    for line in (DATA / "short_english.txt").read_text(encoding="utf-8").splitlines():
+        if line and not line.startswith("#") and "=" in line:
+            hi, en = line.split("=", 1)
+            out[basic(hi.strip())] = en.strip()
+    return out
+
+
+LETTER = re.compile("[ऄ-हक़-ॡॲ-ॿ]")  # independent vowels and consonants
+
+
+def letters(word: str) -> int:
+    """Base letters of a Devanagari word (matras, halant and marks not counted)."""
+    return len(LETTER.findall(word))
 
 
 def devanagari_words(texts: Iterable[str]) -> list[str]:
@@ -85,18 +105,28 @@ class Stats:
         return dict(self.__dict__)
 
 
+def _sound(word: str) -> str:
+    return word.replace("ph", "f").replace("w", "v").replace("ee", "i").replace("oo", "u")
+
+
 def choose(word: str, candidates: Sequence[str], glossary: Glossary) -> tuple[str, str]:
     """(Roman spelling, kind) for one Devanagari word (basic form)."""
     if (g := glossary.get(word)) is not None:
         return g, "glossary"
     if (e := english_in_devanagari().get(word)) is not None:
         return e, "dictionary"
+    if (e := short_english().get(word)) is not None:
+        return e, "dictionary"
     cands = [c.strip().lower() for c in candidates if c and c.strip().isascii()]
-    if word not in hindi_common():
-        english = english_words()
-        for c in cands:
-            if c.isalpha() and c in english:
-                return c, "english"
+    # A sound-alike English candidate counts only for words of 3+ letters that are not
+    # common Hindi words (short words: the hand-checked lists only).
+    if letters(word) >= 3 and word not in hindi_common():
+        english = [c for c in cands if c.isalpha() and c in english_words()]
+        if english:
+            # The English word closest in spelling to IndicXlit's best reading
+            # (auther -> author, not other), the higher-ranked one on a tie.
+            top = _sound(cands[0])
+            return min(english, key=lambda c: Levenshtein.distance(_sound(c), top)), "english"
     return (cands[0] if cands else romanize_word(word)), "hindi"
 
 

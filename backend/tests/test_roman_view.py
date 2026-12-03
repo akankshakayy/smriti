@@ -49,3 +49,19 @@ def test_distinct_words_for_the_transliterator() -> None:
     assert devanagari_words(["कल की बात", "कल Paytm", "123"]) == sorted(
         {basic("कल"), basic("की"), basic("बात")}
     )
+
+
+def test_short_words_are_english_only_from_the_hand_checked_lists() -> None:
+    # Two letters: a sound-alike English candidate is not enough.
+    assert choose(basic("लो"), ["lo", "low"], GLOSSARY) == ("lo", "hindi")
+    assert choose(basic("दिए"), ["diye", "die"], GLOSSARY) == ("diye", "hindi")
+    # Listed short loanwords and letter names are.
+    assert choose(basic("टीम"), [], GLOSSARY) == ("team", "dictionary")
+    assert choose(basic("एफ"), ["aff"], GLOSSARY) == ("F", "dictionary")
+    # Common Hindi words of three letters stay Hindi too.
+    assert choose(basic("निकल"), ["nikal", "nickel"], GLOSSARY) == ("nikal", "hindi")
+
+
+def test_the_english_word_closest_to_the_best_reading_wins() -> None:
+    assert choose(basic("ऑथर"), ["auther", "other", "author"], GLOSSARY) == ("author", "english")
+    assert choose(basic("बैंड"), ["baind", "banned", "band"], GLOSSARY) == ("band", "english")

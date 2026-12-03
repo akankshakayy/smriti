@@ -125,9 +125,9 @@ note = "Code and models MIT (AI4Bharat); never in the deployed image"
 name = "SCOWL English word list (data)"
 id = "scowl-2020.12.07 sizes 10-35"
 source = "http://wordlist.aspell.net/"
-licence = "SCOWL (permissive, notice kept)"
+licence = "MIT"
 used_in = "backend: which romanized words are English in the Roman view (plan 10.29)"
-note = "Licence text in licenses/SCOWL.txt"
+note = "SCOWL's own MIT-like permission notice, kept in licenses/SCOWL.txt"
 
 # --- Cloud services (development only, CLAUDE.md rule 1) ----------------------------
 

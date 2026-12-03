@@ -44,3 +44,26 @@ def request_translation(
     return queue.enqueue(
         TRANSLATE_STAGE, {"conversation_id": str(conversation_id)}, session=session
     )
+
+
+def backfill_romanize(session: Session, queue: JobQueue) -> int:
+    """Queue the Roman view for every meeting with a transcript and none yet (older
+    meetings, run once at start-up); returns how many were queued."""
+    from smriti_backend.conversations.models import Transcript
+    from smriti_backend.conversations.versions import current_transcript_ids
+    from smriti_backend.scripts_view.models import Script, SegmentScript
+
+    done = select(SegmentScript.conversation_id).where(SegmentScript.script == Script.ROMAN.value)
+    waiting = select(Job.conversation_id).where(
+        Job.stage == ROMANIZE_STAGE, Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING])
+    )
+    ids = session.scalars(
+        select(Transcript.conversation_id)
+        .where(Transcript.id.in_(current_transcript_ids()))
+        .where(Transcript.conversation_id.not_in(done))
+        .where(Transcript.conversation_id.not_in(waiting.where(Job.conversation_id.is_not(None))))
+        .distinct()
+    ).all()
+    for cid in ids:
+        queue.enqueue(ROMANIZE_STAGE, {"conversation_id": str(cid)}, session=session)
+    return len(ids)
