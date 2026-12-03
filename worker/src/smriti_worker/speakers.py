@@ -49,6 +49,7 @@ from smriti_backend.settings import Settings
 from smriti_backend.speaker_id import crypto
 from smriti_backend.speaker_id.enrollment_admin import notify_enrollment, record_event
 from smriti_backend.speaker_id.labels import effective_labels
+from smriti_backend.speaker_id.matching import candidates, threshold_for
 from smriti_backend.speaker_id.models import (
     EnrollmentKind,
     EnrollmentStatus,
@@ -152,6 +153,7 @@ def suggestions_from_scores(
     wanted: Sequence[str],
     rejected: set[tuple[str, uuid.UUID]],
     settings: Settings,
+    threshold: float | None = None,
 ) -> list[tuple[str, uuid.UUID, float, float]]:
     """The same rule as from audio: the best enrolled attendee not rejected for the
     label, at or above the threshold, with enough speech."""
@@ -169,7 +171,7 @@ def suggestions_from_scores(
         if not scores:
             continue
         score, user = max(scores)
-        if score >= settings.speaker_match_threshold:
+        if score >= (settings.speaker_match_threshold if threshold is None else threshold):
             found.append((label, user, score, float(entry.get("seconds") or 0)))
     return found
 
@@ -214,14 +216,17 @@ def identify_speakers(
                 )
             )
         }
-        # Only the meeting's attendees, and only those who enrolled (rule: consent).
+        # Only people who enrolled (rule: consent): the meeting's attendees, or with
+        # no attendees besides the owner everyone enrolled in its organization (10.30).
+        people, scope = candidates(db, conversation_id)
         enrolled = list(
             db.execute(
-                select(VoiceProfile.user_id, VoiceProfile.embedding_encrypted)
-                .join(MeetingAttendee, MeetingAttendee.user_id == VoiceProfile.user_id)
-                .where(MeetingAttendee.conversation_id == conversation_id)
+                select(VoiceProfile.user_id, VoiceProfile.embedding_encrypted).where(
+                    VoiceProfile.user_id.in_(people)
+                )
             )
         )
+        threshold = threshold_for(scope, settings)
         wanted = sorted(
             {
                 lb
@@ -245,7 +250,7 @@ def identify_speakers(
         # The Indic worker embedded each speaker and the app scored them against the
         # same enrolled attendees when the result arrived (10.17): no audio needed.
         model_name = str(given.get("model") or model_name)
-        found = suggestions_from_scores(given, wanted, rejected, settings)
+        found = suggestions_from_scores(given, wanted, rejected, settings, threshold)
         voices = {user_id: [] for user_id, _ in enrolled}
     elif enrolled and crypto.enabled(settings):
         voices = {
@@ -267,7 +272,7 @@ def identify_speakers(
         if not scores:
             continue
         score, user = max(scores)
-        if score >= settings.speaker_match_threshold:
+        if score >= threshold:
             found.append((label, user, score, seconds))
     with sessions.begin() as db:
         for old in db.scalars(
@@ -285,7 +290,7 @@ def identify_speakers(
                     speaker_label=label,
                     user_id=user,
                     score=score,
-                    threshold=settings.speaker_match_threshold,
+                    threshold=threshold,
                     seconds=round(seconds, 1),
                     model=model_name,
                     status=SuggestionStatus.PENDING,
@@ -300,13 +305,16 @@ def identify_speakers(
             details={
                 "speakers": len(wanted),
                 "enrolled_attendees": len(voices),
+                "scope": scope,
                 "suggested": len(found),
-                "threshold": settings.speaker_match_threshold,
+                "threshold": threshold,
             },
         )
     logger.info(
-        "conversation %s: %d of %d speakers suggested", conversation_id, len(found), len(wanted)
-    )
+        "conversation %s: %d of %d speakers suggested (compared with %d enrolled, %s, "
+        "threshold %.2f)",
+        conversation_id, len(found), len(wanted), len(voices), scope, threshold,
+    )  # fmt: skip
     return len(found)
 
 
