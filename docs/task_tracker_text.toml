@@ -19,7 +19,7 @@ p0 = [
   "10.17",                                          # stop transcription, Indic worker
   "10.18", "10.19", "10.20", "10.21",               # fixes from the 1/12/26 meeting
   "10.22", "10.23", "10.24", "10.25", "10.26", "10.27",  # live, on-prem LLM, faster, eval
-  "10.28", "10.29", "10.30", "10.31",  # Indic default, script views, matching, attendees
+  "10.28", "10.29", "10.30", "10.31", "10.32",  # Indic default, script views, matching, attendees, cloud from a date
   "4.11",                                           # transcription fallback
   "4.12", "4.13", "4.14", "4.15", "4.16", "4.17",   # open-source speech-to-text plan, speaker identification
   "5.8",                                            # development-only cloud providers
@@ -227,6 +227,7 @@ p0 = [
 "10.29" = { outcome = "Meetings transcribed on premises with Indic-Transcribe, and stoppable", name = "Read transcripts in Roman letters, Devanagari or English translation", notes = "reports/2026-12-04-scripts-and-attendees.md" }
 "10.30" = { outcome = "Meetings transcribed on premises with Indic-Transcribe, and stoppable", name = "Suggest speakers' names even when a meeting has no attendee list", notes = "reports/2026-12-04-scripts-and-attendees.md" }
 "10.31" = { outcome = "Meetings transcribed on premises with Indic-Transcribe, and stoppable", name = "Pick attendees with a tap when starting a recording or upload", notes = "reports/2026-12-04-scripts-and-attendees.md" }
+"10.32" = { outcome = "Meetings transcribed on premises with Indic-Transcribe, and stoppable", name = "Let new meetings (from 2 Dec) use Claude and Sarvam during development", notes = "reports/2026-12-04-scripts-and-attendees.md" }
 
 # Phase 11
 "11.1" = { name = "Question-answering assistant built on the recorded AI steps", notes = "reports/2026-11-22-qa-agent.md" }

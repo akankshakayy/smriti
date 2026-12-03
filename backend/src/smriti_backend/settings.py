@@ -5,6 +5,7 @@ working directory. Every variable here must also appear in `.env.example`.
 """
 
 import uuid
+from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -23,6 +24,10 @@ class Settings(BaseSettings):
     # Conversation ids the project lead approved for cloud providers (development
     # only), comma-separated. Everything else stays on premises.
     cloud_allowed_recordings: Annotated[frozenset[uuid.UUID], NoDecode] = frozenset()
+    # Also allowed (development only, the operator organization's meetings only): every
+    # meeting created at or after this time (ISO 8601 with offset), as approved by the
+    # project lead. Unset = only the listed ids.
+    cloud_allowed_from: datetime | None = None
     log_level: str = "INFO"
 
     postgres_host: str = "localhost"
@@ -470,6 +475,18 @@ class Settings(BaseSettings):
     def _comma_separated_ids(cls, value: object) -> object:
         if isinstance(value, str):
             return frozenset(uuid.UUID(v.strip()) for v in value.split(",") if v.strip())
+        return value
+
+    @field_validator("cloud_allowed_from", mode="before")
+    @classmethod
+    def _empty_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    @field_validator("cloud_allowed_from")
+    @classmethod
+    def _needs_offset(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value.tzinfo is None:
+            raise ValueError("CLOUD_ALLOWED_FROM needs a UTC offset, e.g. 2026-12-02T00:00+05:30")
         return value
 
     @field_validator("initial_admin_emails", mode="before")

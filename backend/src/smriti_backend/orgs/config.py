@@ -6,7 +6,7 @@ itself: nothing falls through from the operator (fail closed).
 |----------------------------|-------------------------------|
 | sign_in_domain             | GOOGLE_ALLOWED_DOMAIN         |
 | admin_emails               | INITIAL_ADMIN_EMAILS          |
-| cloud_allowed_recordings   | CLOUD_ALLOWED_RECORDINGS      |
+| cloud_allowed_recordings   | CLOUD_ALLOWED_RECORDINGS (+ CLOUD_ALLOWED_FROM) |
 | brand_name                 | "Smriti"                      |
 | retention_days             | none (keep everything)        |
 
@@ -74,6 +74,18 @@ def all_cloud_allowed(db: Session, settings: Settings) -> frozenset[uuid.UUID]:
     """Every meeting allowed for cloud processing (development only, rule 1): each
     organization's list, counting only its own meetings."""
     allowed: set[uuid.UUID] = set()
+    if settings.cloud_allowed_from is not None:
+        # The operator's meetings created from that time on (approved by the project lead).
+        allowed.update(
+            db.execute(
+                text(
+                    "SELECT c.id FROM conversations c JOIN organizations o"
+                    " ON o.id = c.organization_id"
+                    " WHERE o.is_operator AND c.created_at >= :since"
+                ),
+                {"since": settings.cloud_allowed_from},
+            ).scalars()
+        )
     for org in db.scalars(select(Organization)):
         ids = cloud_allowed(org, settings)
         if not ids:
