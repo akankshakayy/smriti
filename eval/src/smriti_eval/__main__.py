@@ -26,6 +26,10 @@ python -m smriti_eval candidate-drafts --asr-provider tara [--variant turns|piec
 python -m smriti_eval diarizer-compare [--sample ...]   # Tiron vs sherpa-onnx (agreement)
 python -m smriti_eval draft-coverage [--json]           # coverage, not accuracy
 
+Sarvam as the reference (plan 10.27; make eval-sarvam):
+python -m smriti_eval sarvam-reference [--sample ...]   # agreement with Sarvam, not accuracy;
+    # also lists where Indic-Transcribe and Sarvam disagree most, for the correction page
+
 --llm-provider ollama|vllm|claude_cli (answers, actions, golden-pack, all) runs the LLM
 suites with that provider instead of LLM_PROVIDER, to compare them; results record it.
 --asr-provider faster_whisper --asr-provider sarvam (asr, all) scores each recognizer on
@@ -444,6 +448,21 @@ def shrunk_base(name: str) -> str | None:
     return None
 
 
+def _sarvam_reference(sample_ids: list[str]) -> int:
+    from smriti_eval import sarvam_reference
+
+    path = sarvam_reference.run(sample_ids)
+    result = json.loads(path.read_text(encoding="utf-8"))
+    sarvam_reference.print_table(result)
+    d = result["disagreement_passages"]
+    print(
+        f"{d['listed']} passages where {d['system']} and Sarvam disagree most are on the"
+        f" correction page (make golden-correct); marked so far: {d['verdicts']}"
+    )
+    _store(path)
+    return 0
+
+
 def _candidate_agreement(sample_ids: list[str]) -> int:
     """Every shrunk draft (…_bf16, …_int8, …_onnx_int8) against its float32 draft."""
     from smriti_eval import candidates
@@ -604,6 +623,11 @@ def main() -> int:
     dcov = commands.add_parser("draft-coverage", help="words, lines, speech s per draft")
     dcov.add_argument("--sample", action="append", default=[])
     dcov.add_argument("--json", action="store_true", help="print JSON instead of tables")
+    sref = commands.add_parser(
+        "sarvam-reference",
+        help="every system scored against Sarvam's drafts (agreement, not accuracy)",
+    )
+    sref.add_argument("--sample", action="append", default=[])
     correct = commands.add_parser("correct", help="correction page (127.0.0.1)")
     correct.add_argument("--port", type=int, default=8765)
     compare = commands.add_parser("compare", help="golden calls, every draft side by side")
@@ -692,6 +716,8 @@ def _dispatch(args: argparse.Namespace) -> int:
             return _candidate_drafts(args.asr_provider, args.variant, args.sample, args.timing_only)
         if args.command == "candidate-agreement":
             return _candidate_agreement(args.sample)
+        if args.command == "sarvam-reference":
+            return _sarvam_reference(args.sample)
         if args.command == "candidate-memory":
             return _candidate_memory(args.asr_provider, args.sample)
         if args.command == "diarizer-compare":
