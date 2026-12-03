@@ -14,13 +14,7 @@
 .login-orb-float {
   display: inline-block;
   margin-bottom: 28px;
-  animation: float 6s ease-in-out infinite;
-}
-
-@keyframes float {
-  50% {
-    transform: translateY(-14px) rotate(-4deg);
-  }
+  
 }
 
 .login-title {
@@ -30,10 +24,7 @@
 }
 
 .gradient-text {
-  background: linear-gradient(100deg, var(--violet), var(--coral) 70%, var(--sun));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: var(--accent-text);
 }
 
 .login-copy {
@@ -176,7 +167,7 @@
 }
 
 .meeting-card:hover {
-  transform: translateY(-6px) rotate(-0.4deg);
+  box-shadow: 0 0 0 1px var(--violet);
 }
 
 .meeting-card-title {
@@ -229,7 +220,7 @@
 }
 
 .type-option:hover {
-  transform: translateY(-2px);
+  background: var(--surface-raised);
 }
 
 @media (max-width: 1100px) {
@@ -335,11 +326,8 @@
 
 .step.done .step-dot {
   color: #fff;
-  background: linear-gradient(145deg, #7fe6cc, #1ea586);
-  box-shadow:
-    4px 6px 12px rgba(30, 165, 134, 0.3),
-    inset 2px 2px 5px rgba(255, 255, 255, 0.45),
-    inset -3px -3px 6px rgba(0, 0, 0, 0.15);
+  background: #1ea586;
+  box-shadow: none;
 }
 
 .step.current,
@@ -349,11 +337,8 @@
 
 .step.failed .step-dot {
   color: #fff;
-  background: linear-gradient(145deg, #ff9aa8, #d8405a);
-  box-shadow:
-    4px 6px 12px rgba(216, 64, 90, 0.3),
-    inset 2px 2px 5px rgba(255, 255, 255, 0.45),
-    inset -3px -3px 6px rgba(0, 0, 0, 0.15);
+  background: #d8405a;
+  box-shadow: none;
 }
 
 .stage-problem {
@@ -375,18 +360,8 @@
 
 .step.current .step-dot {
   color: #fff;
-  background: linear-gradient(145deg, #8cc8ff, #2f86e0);
-  box-shadow:
-    4px 6px 12px rgba(47, 134, 224, 0.3),
-    inset 2px 2px 5px rgba(255, 255, 255, 0.45),
-    inset -3px -3px 6px rgba(0, 0, 0, 0.15);
-  animation: bob 1.6s ease-in-out infinite;
-}
-
-@keyframes bob {
-  50% {
-    transform: translateY(-4px);
-  }
+  background: #2f86e0;
+  box-shadow: none;
 }
 
 /* Transcript */
@@ -429,10 +404,6 @@
 .seg.system .seg-bubble {
   border-radius: 22px 22px 8px 22px;
   background: var(--sky-soft);
-}
-
-.seg-bubble:hover {
-  transform: scale(1.012);
 }
 
 .seg.playing .seg-bubble {
@@ -524,7 +495,7 @@ mark {
 .progress-fill {
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--violet), var(--coral));
+  background: var(--violet);
   transition: width 0.15s linear;
 }
 
@@ -549,7 +520,6 @@ mark {
 .dropzone.over {
   border-color: var(--violet);
   background: var(--violet-soft);
-  transform: scale(1.02);
 }
 
 .share-row {
@@ -772,7 +742,7 @@ mark {
 }
 
 .cite:hover:not(:disabled) {
-  transform: scale(1.06);
+  background: var(--violet-soft);
 }
 
 .cite:focus-visible {

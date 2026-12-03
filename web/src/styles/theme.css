@@ -1,5 +1,6 @@
-/* Design tokens. Claymorphism: soft pastel surfaces that look moulded, lit from the
-   top-left (light outer + inner highlight) with a coloured shadow bottom-right. */
+/* Design tokens (14.11): calm and flat. Soft tinted surfaces separated by a hairline
+   border and at most a faint drop shadow; no glows, blobs or inner highlights. The
+   --clay* names are kept so every component picks up the flat look from here. */
 
 :root {
   color-scheme: light;
@@ -8,17 +9,17 @@
   --font: "Nunito Variable", "Nunito", "Baloo 2 Variable", ui-rounded, system-ui, sans-serif;
 
   /* Backdrop: never plain white. */
-  --bg-1: #e8e1ff;
+  --bg-1: #eeeaf8;
   --bg-2: #ffe3ee;
   --bg-3: #dcf1ff;
   --blob-1: #b9a6ff;
   --blob-2: #ffb3c7;
   --blob-3: #9fe3d2;
 
-  --surface: #f2edff;
-  --surface-raised: #f8f4ff;
-  --surface-sunken: #e6defb;
-  --line: rgba(92, 70, 170, 0.12);
+  --surface: #f7f5fd;
+  --surface-raised: #fbfaff;
+  --surface-sunken: #ebe7f6;
+  --line: rgba(92, 70, 170, 0.16);
 
   --text: #2b2347;
   --text-muted: #575079;
@@ -53,30 +54,18 @@
   --shadow-tint: 91, 66, 170;
   --highlight: 255, 255, 255;
 
-  --clay:
-    14px 14px 30px rgba(var(--shadow-tint), 0.2),
-    -10px -10px 24px rgba(var(--highlight), 0.7),
-    inset 5px 5px 10px rgba(var(--highlight), 0.75),
-    inset -6px -6px 14px rgba(var(--shadow-tint), 0.12);
-  --clay-sm:
-    7px 7px 16px rgba(var(--shadow-tint), 0.18),
-    -6px -6px 14px rgba(var(--highlight), 0.65),
-    inset 3px 3px 6px rgba(var(--highlight), 0.7),
-    inset -4px -4px 8px rgba(var(--shadow-tint), 0.12);
-  --clay-pressed:
-    inset 6px 6px 12px rgba(var(--shadow-tint), 0.2),
-    inset -6px -6px 12px rgba(var(--highlight), 0.7);
-  --clay-sunken:
-    inset 5px 5px 12px rgba(var(--shadow-tint), 0.16),
-    inset -5px -5px 12px rgba(var(--highlight), 0.75);
+  --clay: 0 0 0 1px var(--line), 0 1px 3px rgba(var(--shadow-tint), 0.08);
+  --clay-sm: 0 0 0 1px var(--line), 0 1px 2px rgba(var(--shadow-tint), 0.06);
+  --clay-pressed: inset 0 0 0 1px var(--line);
+  --clay-sunken: inset 0 0 0 1px var(--line);
 
-  --radius-xl: 36px;
-  --radius-lg: 28px;
-  --radius-md: 20px;
-  --radius-sm: 14px;
+  --radius-xl: 20px;
+  --radius-lg: 16px;
+  --radius-md: 12px;
+  --radius-sm: 8px;
   --radius-pill: 999px;
 
-  --ease-squish: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-squish: ease-out; /* no overshoot */
 }
 
 /* Dark theme: data-theme is set from the user's choice or the OS (lib/theme.ts). */
@@ -92,7 +81,7 @@
   --surface: #2a2350;
   --surface-raised: #312a5c;
   --surface-sunken: #221c43;
-  --line: rgba(200, 190, 255, 0.1);
+  --line: rgba(200, 190, 255, 0.14);
 
   --text: #efeaff;
   --text-muted: #b3abd6;
@@ -118,22 +107,10 @@
   --shadow-tint: 6, 3, 20;
   --highlight: 150, 130, 255;
 
-  --clay:
-    14px 14px 30px rgba(var(--shadow-tint), 0.55),
-    -8px -8px 22px rgba(var(--highlight), 0.07),
-    inset 5px 5px 10px rgba(var(--highlight), 0.12),
-    inset -6px -6px 14px rgba(var(--shadow-tint), 0.35);
-  --clay-sm:
-    7px 7px 16px rgba(var(--shadow-tint), 0.5),
-    -5px -5px 12px rgba(var(--highlight), 0.06),
-    inset 3px 3px 6px rgba(var(--highlight), 0.12),
-    inset -4px -4px 8px rgba(var(--shadow-tint), 0.35);
-  --clay-pressed:
-    inset 6px 6px 12px rgba(var(--shadow-tint), 0.55),
-    inset -6px -6px 12px rgba(var(--highlight), 0.08);
-  --clay-sunken:
-    inset 5px 5px 12px rgba(var(--shadow-tint), 0.5),
-    inset -5px -5px 12px rgba(var(--highlight), 0.07);
+  --clay: 0 0 0 1px var(--line), 0 1px 3px rgba(var(--shadow-tint), 0.4);
+  --clay-sm: 0 0 0 1px var(--line), 0 1px 2px rgba(var(--shadow-tint), 0.3);
+  --clay-pressed: inset 0 0 0 1px var(--line);
+  --clay-sunken: inset 0 0 0 1px var(--line);
 }
 
 * {
@@ -161,60 +138,20 @@ html {
   background: var(--bg-1);
 }
 
-/* Soft drifting colour blobs behind everything. */
+/* A flat page colour behind everything (14.11: no gradients or drifting blobs). */
 .backdrop {
   position: fixed;
   inset: 0;
   z-index: -1;
-  overflow: hidden;
   pointer-events: none;
-  background: linear-gradient(135deg, var(--bg-1) 0%, var(--bg-2) 55%, var(--bg-3) 100%);
+  background: var(--bg-1);
 }
 
 .backdrop span {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(70px);
-  opacity: 0.55;
-  animation: drift 26s ease-in-out infinite alternate;
-}
-
-.backdrop span:nth-child(1) {
-  width: 46vmax;
-  height: 46vmax;
-  background: var(--blob-1);
-  top: -14vmax;
-  left: -10vmax;
-}
-
-.backdrop span:nth-child(2) {
-  width: 38vmax;
-  height: 38vmax;
-  background: var(--blob-2);
-  bottom: -16vmax;
-  right: -8vmax;
-  animation-delay: -9s;
-}
-
-.backdrop span:nth-child(3) {
-  width: 30vmax;
-  height: 30vmax;
-  background: var(--blob-3);
-  top: 40%;
-  left: 45%;
-  animation-delay: -17s;
-}
-
-@keyframes drift {
-  to {
-    transform: translate(6vmax, 4vmax) scale(1.12);
-  }
+  display: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .backdrop span {
-    animation: none;
-  }
   *,
   *::before,
   *::after {

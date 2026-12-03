@@ -51,11 +51,10 @@
 }
 
 .btn:hover:not(:disabled) {
-  transform: translateY(-2px) scale(1.02);
+  filter: brightness(0.96);
 }
 
 .btn:active:not(:disabled) {
-  transform: translateY(1px) scale(0.97);
   box-shadow: var(--clay-pressed);
 }
 
@@ -65,21 +64,15 @@
 }
 
 .btn-primary {
-  --btn-bg: linear-gradient(145deg, #6a4ff0, var(--violet-deep));
+  --btn-bg: var(--violet-deep);
   --btn-fg: #fff;
-  box-shadow:
-    8px 10px 20px rgba(91, 63, 224, 0.35),
-    inset 3px 3px 8px rgba(255, 255, 255, 0.35),
-    inset -4px -4px 10px rgba(40, 20, 120, 0.35);
+  box-shadow: none;
 }
 
 .btn-coral {
-  --btn-bg: linear-gradient(145deg, #c8354f, #a3203b);
+  --btn-bg: #a3203b;
   --btn-fg: #fff;
-  box-shadow:
-    8px 10px 20px rgba(240, 86, 109, 0.3),
-    inset 3px 3px 8px rgba(255, 255, 255, 0.35),
-    inset -4px -4px 10px rgba(140, 20, 50, 0.3);
+  box-shadow: none;
 }
 
 .btn-ghost {
@@ -160,9 +153,7 @@
   font-weight: 800;
   background: var(--surface-sunken);
   color: var(--text-muted);
-  box-shadow:
-    inset 2px 2px 4px rgba(var(--highlight), 0.5),
-    inset -2px -2px 4px rgba(var(--shadow-tint), 0.1);
+  box-shadow: none;
   white-space: nowrap;
 }
 
@@ -217,11 +208,8 @@
   height: 48px;
   border-radius: 18px;
   color: #fff;
-  background: linear-gradient(145deg, var(--orb-a, #a48cff), var(--orb-b, var(--violet-deep)));
-  box-shadow:
-    6px 8px 16px rgba(var(--shadow-tint), 0.28),
-    inset 3px 3px 7px rgba(255, 255, 255, 0.45),
-    inset -4px -5px 9px rgba(0, 0, 0, 0.2);
+  background: var(--orb-b, var(--violet-deep));
+  box-shadow: none;
 }
 
 .orb-coral {
@@ -322,22 +310,28 @@
 
 /* ---------- App shell ---------- */
 
+/* 14.11: the sidebar stays put and scrolls on its own; the main content scrolls
+   separately (the page itself never scrolls on wide screens). */
 .shell {
   display: grid;
-  grid-template-columns: 264px 1fr;
-  gap: 28px;
-  min-height: 100%;
-  padding: 24px;
+  grid-template-columns: 264px minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 .sidebar {
-  position: sticky;
-  top: 24px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  height: calc(100vh - 48px);
-  padding: 24px 18px;
+  gap: 20px;
+  height: 100%;
+  padding: 20px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 0;
+  box-shadow: none;
+  border-right: 1px solid var(--line);
+  background: var(--surface);
 }
 
 .brand {
@@ -411,7 +405,7 @@
 
 .nav a:hover {
   color: var(--text);
-  transform: translateX(3px);
+  background: var(--surface-sunken);
 }
 
 .nav a.active {
@@ -438,11 +432,8 @@
   border-radius: 14px;
   font-weight: 900;
   color: #fff;
-  background: linear-gradient(145deg, #c93d63, #a3203b); /* white initials: 4.5:1 or more */
-  box-shadow:
-    4px 5px 10px rgba(var(--shadow-tint), 0.25),
-    inset 2px 2px 5px rgba(255, 255, 255, 0.45),
-    inset -3px -3px 6px rgba(0, 0, 0, 0.15);
+  background: #a3203b; /* white initials: 4.5:1 or more */
+  box-shadow: none;
 }
 
 .user-chip-name {
@@ -455,7 +446,10 @@
 
 .main {
   min-width: 0;
-  padding: 8px 4px 48px;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 28px 32px 56px;
 }
 
 .page-head {
@@ -484,7 +478,6 @@
   place-items: center;
   padding: 16px;
   background: rgba(30, 20, 70, 0.32);
-  backdrop-filter: blur(6px);
   animation: fade 0.2s ease;
 }
 
@@ -511,22 +504,28 @@
 
 /* Entrance: cards rise in, staggered via --i. */
 .rise {
-  animation: rise 0.55s var(--ease-squish) both;
-  animation-delay: calc(var(--i, 0) * 45ms);
+  animation: rise 0.25s ease-out both;
+  animation-delay: calc(var(--i, 0) * 20ms);
 }
 
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(18px) scale(0.98);
   }
 }
 
 @media (max-width: 900px) {
   .shell {
     grid-template-columns: 1fr;
+    height: auto;
+    overflow: visible;
     gap: 18px;
     padding: 16px;
+  }
+  .main {
+    height: auto;
+    overflow: visible;
+    padding: 0 0 48px;
   }
   /* Grid items default to their content's width: let the nav scroll inside its row. */
   .shell > * {
@@ -535,6 +534,10 @@
   .sidebar {
     position: static;
     height: auto;
+    overflow: visible;
+    border-right: 0;
+    border-radius: var(--radius-lg);
+    box-shadow: var(--clay);
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
