@@ -495,6 +495,10 @@ export interface MyMeeting {
 export interface MyCounts {
   overdue: number;
   to_confirm: number;
+  /** Smriti-set deadlines on my action points waiting for my acceptance (14.12). */
+  awaiting_acceptance?: number;
+  /** Tool approvals and proposals I may decide, plus unread notifications (14.12). */
+  inbox?: number;
 }
 
 export interface MyHome {

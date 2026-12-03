@@ -14,13 +14,26 @@ import { Logo } from "./ui";
 export function Layout() {
   const user = useUser();
   const { signOut } = useAuth();
-  // Sidebar numbers (plan 14.8): refreshed on load, after changes, and every 2 minutes.
+  // Sidebar numbers (14.8, 14.12): refreshed on load, after any change (several
+  // changes at once are one refresh), when the window comes back, and every minute.
   const counts = useAsync(() => api.getMyCounts(), []);
-  useInterval(() => void counts.reload(), 120_000, true);
+  useInterval(() => void counts.reload(), 60_000, true);
   useEffect(() => {
-    const refresh = () => void counts.reload();
+    let timer: number | undefined;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void counts.reload(), 400);
+    };
+    const onVisible = () => document.visibilityState === "visible" && refresh();
     window.addEventListener("smriti:counts", refresh);
-    return () => window.removeEventListener("smriti:counts", refresh);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("smriti:counts", refresh);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [counts.reload]);
   // The organization's name and logo (plan 22.2); "Smriti" until it loads.
   const branding = useAsync(() => api.getBranding(), []);
@@ -54,6 +67,8 @@ export function Layout() {
   }, [menuOpen]);
   const overdue = counts.data?.overdue ?? 0;
   const toConfirm = counts.data?.to_confirm ?? 0;
+  const toAccept = counts.data?.awaiting_acceptance ?? 0;
+  const inbox = counts.data?.inbox ?? 0;
 
   return (
     <div className="shell">
@@ -95,18 +110,7 @@ export function Layout() {
         <nav className="nav" aria-label="Main">
           <NavLink to="/" end>
             <Home size={19} /> My Smriti
-            <span className="nav-counts">
-              {overdue > 0 && (
-                <span className="pill pill-danger nav-count" title="Overdue action points" aria-label={`${overdue} overdue`}>
-                  {overdue}
-                </span>
-              )}
-              {toConfirm > 0 && (
-                <span className="pill pill-sun nav-count" title="Things to confirm" aria-label={`${toConfirm} to confirm`}>
-                  {toConfirm}
-                </span>
-              )}
-            </span>
+            <span className="nav-counts">{toConfirm > 0 && <Count n={toConfirm} tone="sun" label="to confirm" />}</span>
           </NavLink>
           <NavLink to="/conversations">
             <LayoutGrid size={19} /> Conversations
@@ -119,9 +123,14 @@ export function Layout() {
           </NavLink>
           <NavLink to="/actions">
             <ListChecks size={19} /> Action points
+            <span className="nav-counts">
+              {overdue > 0 && <Count n={overdue} tone="danger" label="overdue" />}
+              {toAccept > 0 && <Count n={toAccept} tone="sun" label="deadlines to accept" />}
+            </span>
           </NavLink>
           <NavLink to="/inbox">
             <Inbox size={19} /> Inbox
+            <span className="nav-counts">{inbox > 0 && <Count n={inbox} tone="violet" label="in your inbox" />}</span>
           </NavLink>
           <NavLink to="/voice">
             <Mic2 size={19} /> My voice
@@ -180,7 +189,7 @@ export function Layout() {
         <NavLink to="/" end>
           <Home size={21} />
           <span>Home</span>
-          {overdue + toConfirm > 0 && <span className="bottombar-dot" aria-label={`${overdue + toConfirm} need you`} />}
+          {toConfirm > 0 && <span className="bottombar-dot" aria-label={`Home: ${toConfirm} to confirm`} />}
         </NavLink>
         <NavLink to="/conversations">
           <LayoutGrid size={21} />
@@ -193,12 +202,23 @@ export function Layout() {
         <NavLink to="/actions">
           <ListChecks size={21} />
           <span>Actions</span>
+          {overdue + toAccept > 0 && <span className="bottombar-dot" aria-label={`Actions: ${overdue + toAccept} need you`} />}
         </NavLink>
         <button type="button" onClick={() => setMenuOpen(true)} aria-label="More pages">
           <Menu size={21} />
           <span>More</span>
+          {inbox > 0 && <span className="bottombar-dot" aria-label={`More: ${inbox} in your inbox`} />}
         </button>
       </nav>
     </div>
+  );
+}
+
+/** A sidebar count (14.12): the number, and what it counts for screen readers. */
+function Count({ n, tone, label }: { n: number; tone: "danger" | "sun" | "violet"; label: string }) {
+  return (
+    <span className={`pill pill-${tone} nav-count`} title={`${n} ${label}`} aria-label={`${n} ${label}`}>
+      {n > 99 ? "99+" : n}
+    </span>
   );
 }

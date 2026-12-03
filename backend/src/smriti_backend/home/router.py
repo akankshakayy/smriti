@@ -51,7 +51,7 @@ def my_home(user: CurrentUser, db: DbSession, request: Request) -> HomeOut:
 
 @router.get("/counts", response_model=Counts)
 def my_counts(user: CurrentUser, db: DbSession, request: Request) -> Counts:
-    """The sidebar's numbers: overdue action points, things to confirm."""
+    """The sidebar's numbers: overdue, to confirm, deadlines to accept, inbox (14.12)."""
     result = build_counts(db, user)
     record(
         db,

@@ -161,6 +161,11 @@ export async function rawRequest(path: string, options: RequestOptions = {}): Pr
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const response = await rawRequest(path, options);
+  // Any change may change the sidebar's counts (14.12): the layout refreshes them.
+  const method = (options.method ?? "GET").toUpperCase();
+  if (method !== "GET" && !path.startsWith("/auth/") && !path.startsWith("/telemetry")) {
+    window.dispatchEvent(new Event("smriti:counts"));
+  }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
