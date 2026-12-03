@@ -193,6 +193,14 @@ function SpeechCard({ asr }: { asr: NonNullable<api.SystemStatus["asr"]> }) {
     <section className="clay card" aria-label="Speech recognition">
       <h2 className="card-title">Speech recognition</h2>
       <p>Order: {asr.chain.join(" → ")}</p>
+      {asr.recent && (
+        <p>
+          Last {asr.recent.days} days: {asr.recent.meetings} meeting{asr.recent.meetings === 1 ? "" : "s"}
+          {Object.entries(asr.recent.providers).map(([p, n]) => ` · ${p} ${n}`).join("")}
+          {Object.keys(asr.recent.fallback_reasons).length > 0 &&
+            ` (fallback: ${Object.entries(asr.recent.fallback_reasons).map(([r, n]) => `${r} ${n}`).join(", ")})`}
+        </p>
+      )}
       <p>
         Sarvam today: {asr.sarvam_today_hours.toFixed(2)} h · this month: {asr.sarvam_month_hours.toFixed(2)} h
         {asr.sarvam_budget_hours ? ` of ${asr.sarvam_budget_hours} h` : ""}

@@ -144,6 +144,20 @@ def log_summary_times() -> None:
         logger.exception("summary times failed")
 
 
+def log_asr_mix() -> None:
+    """Which recognizer transcribed the last 14 days' meetings (10.28), numbers only."""
+    try:
+        import json
+
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.ops.asr_mix import asr_mix
+
+        with get_sessionmaker()() as db:
+            logger.info("ASR MIX %s", json.dumps(asr_mix(db), sort_keys=True))
+    except Exception:
+        logger.exception("asr mix failed")
+
+
 class HealthMonitor(threading.Thread):
     """Calls /api/health on the running API and logs failures and recoveries."""
 
@@ -246,6 +260,7 @@ def main() -> int:
     bootstrap_admin()
     bootstrap_service_token()
     threading.Thread(target=backfill_metrics, name="backfill-metrics", daemon=True).start()
+    threading.Thread(target=log_asr_mix, name="asr-mix", daemon=True).start()
     if settings.ops_retranscribe or settings.ops_run_stages:
         threading.Thread(
             target=run_one_shot, args=(settings.ops_delay_seconds,), name="ops", daemon=True

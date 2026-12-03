@@ -173,6 +173,15 @@ def test_status_counts_fallbacks_and_shows_the_meter(
     assert asr["chain"] == ["sarvam", "faster_whisper"]
     assert asr["fallback_meetings"] == 2
     assert asr["sarvam_month_hours"] == 2.0 and asr["sarvam_budget_percent"] == 20.0
+    # Which recognizer the recent meetings got (10.28): each meeting's newest raw version.
+    assert asr["recent"] == {
+        "days": 14,
+        "meetings": 3,
+        "providers": {"faster_whisper": 2, "sarvam": 1},
+        "fallback_reasons": {"credits_exhausted": 1, "outage": 1},
+    }
+    status = client.get("/admin/status", headers=world["root"].headers).json()
+    assert status["providers"]["asr"] == "sarvam,faster_whisper"
 
 
 def test_the_meeting_page_says_who_transcribed_it(
