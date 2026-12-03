@@ -8,7 +8,15 @@ from smriti_backend.killswitch.models import AI_ENABLED, AppSetting
 # Pipeline stages that call the LLM or the embedding model: the worker leaves
 # them waiting (not failed) while AI is switched off.
 AI_STAGES = frozenset(
-    {"summarize", "evaluate_summary", "index", "answer_question", "extract_actions", "follow_up"}
+    {
+        "summarize",
+        "evaluate_summary",
+        "index",
+        "answer_question",
+        "extract_actions",
+        "follow_up",
+        "llm_compare",
+    }
 )
 
 

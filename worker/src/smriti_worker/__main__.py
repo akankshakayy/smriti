@@ -141,6 +141,10 @@ def main() -> None:
         action="store_true",
         help="take only speech-enhancement trial jobs (needs DeepFilterNet)",
     )
+    relay = commands.add_parser(
+        "llm-relay", help="the on-prem LLM relay on the host: the app's LLM calls on Ollama (10.24)"
+    )
+    relay.add_argument("--once", action="store_true", help="at most one call, then exit")
     enqueue = commands.add_parser("enqueue", help="add a job to the queue")
     enqueue.add_argument("stage", choices=sorted(HANDLERS))
     enqueue.add_argument("payload", nargs="?", default="{}", help="JSON object")
@@ -183,6 +187,10 @@ def main() -> None:
         level=get_settings().log_level,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    if args.command == "llm-relay":
+        from smriti_backend.llm.relay import serve
+
+        return serve(get_settings(), once=args.once)
     if args.command == "indic-worker":
         from smriti_worker.indic_worker import main as indic_main
 

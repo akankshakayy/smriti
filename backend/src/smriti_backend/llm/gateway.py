@@ -26,7 +26,7 @@ from smriti_backend import cloud
 from smriti_backend.audit.logger import record_now
 from smriti_backend.audit.models import AuditAction, AuditOutcome
 from smriti_backend.db import get_sessionmaker
-from smriti_backend.llm.client import ChatClient, ChatResult, LLMConfigError, OpenAICompatibleChat
+from smriti_backend.llm.client import ChatClient, ChatResult, LLMConfigError
 from smriti_backend.llm.models import LLMSnapshot, SnapshotStatus
 from smriti_backend.llm.prompts import RenderedPrompt
 from smriti_backend.llm.reply_schemas import reply_schema
@@ -109,6 +109,16 @@ class CloudGuard:
             found = cloud.meetings_in(db, ids)
         return found | ({conversation_id} if conversation_id else set())
 
+    def allows(self, meetings: set[uuid.UUID]) -> bool:
+        """Whether a cloud call about these meetings would pass (nothing audited)."""
+        try:
+            with self._sessions() as db:
+                allowed = cloud.allowed_meetings(db, self._settings)
+            cloud.check_allowed(self._settings, meetings, what="check", allowed=allowed)
+        except cloud.CloudNotAllowedError:
+            return False
+        return True
+
     def check(self, provider: str, purpose: str, meetings: set[uuid.UUID]) -> None:
         try:
             with self._sessions() as db:
@@ -154,10 +164,14 @@ class LLMGateway:
         switch: AISwitch | None = None,
         guard: CloudGuard | None = None,
         routes: Sequence[tuple[str, ChatClient]] = (),
+        onprem: ChatClient | None = None,
     ) -> None:
         self._client = client
         # Per-step clients (LLM_ROUTES, 10.25): (purpose prefix, client), longest first.
         self._routes = sorted(routes, key=lambda r: -len(r[0]))
+        # LLM_ONPREM_PROVIDER (10.24): where a cloud call goes when its meetings are not
+        # all on the cloud allow-list (instead of being refused).
+        self._onprem = onprem
         self._store = store
         # The global AI kill switch, checked before every call (None: always on).
         self._switch = switch
@@ -180,6 +194,19 @@ class LLMGateway:
         """The client a purpose is routed to (LLM_ROUTES), else the default."""
         return next((c for prefix, c in self._routes if purpose.startswith(prefix)), self._client)
 
+    def model_for(self, purpose: str, conversation_id: uuid.UUID | None = None) -> str:
+        """The model a call about this meeting would use (routes and the on-prem
+        fallback applied), for records such as Summary.model."""
+        client = self.client_for(purpose)
+        if (
+            getattr(client, "is_cloud", False)
+            and self._onprem is not None
+            and self._guard is not None
+            and not self._guard.allows({conversation_id} if conversation_id else set())
+        ):
+            client = self._onprem
+        return str(client.model_name)
+
     def complete_json(
         self,
         prompt: RenderedPrompt,
@@ -200,7 +227,16 @@ class LLMGateway:
             if self._guard is None:
                 raise CloudNotAllowedLLMError("a cloud LLM client needs the cloud guard")
             meetings = self._guard.meetings(conversation_id, context)
-            self._guard.check(provider, purpose, meetings)
+            if self._onprem is not None and not self._guard.allows(meetings):
+                # Not allowed in the cloud: the on-prem LLM answers instead (rule 1).
+                client, meetings = self._onprem, set()
+                provider = str(getattr(client, "provider", "unknown"))
+                is_cloud = False
+            else:
+                self._guard.check(provider, purpose, meetings)
+        if hasattr(client, "conversation_id"):  # the relay keeps its row with the meeting
+            client.conversation_id = conversation_id  # type: ignore[attr-defined]
+            client.purpose = purpose  # type: ignore[attr-defined]
         snapshot = LLMSnapshot(
             id=uuid.uuid4(),
             purpose=purpose,
@@ -255,22 +291,23 @@ class LLMGateway:
 def build_gateway(settings: Settings, sessions: sessionmaker[Session]) -> LLMGateway:
     """The gateway for LLM_PROVIDER (ollama / vllm on premises; claude_cli in development)."""
     client: ChatClient
-    if settings.llm_provider == "claude_cli":
-        from smriti_backend.llm.claude_cli import ClaudeCliChat
-
-        client = ClaudeCliChat(settings)
-    else:
-        client = OpenAICompatibleChat(settings)
+    client = client_for(settings, settings.llm_provider, None, sessions)
     routes = [
-        (r.prefix, client_for(settings, r.provider, r.model))
+        (r.prefix, client_for(settings, r.provider, r.model, sessions))
         for r in parse_routes(settings.llm_routes)
     ]
+    onprem = (
+        client_for(settings, settings.llm_onprem_provider, None, sessions)
+        if settings.llm_onprem_provider
+        else None
+    )
     return LLMGateway(
         client,
         PostgresSnapshotStore(sessions),
         DatabaseAISwitch(sessions),
         CloudGuard(settings, sessions),
         routes,
+        onprem,
     )
 
 

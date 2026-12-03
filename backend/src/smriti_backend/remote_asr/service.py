@@ -51,7 +51,9 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def bootstrap_token(db: Session, token: str | None) -> str:
+def bootstrap_token(
+    db: Session, token: str | None, name: str = TOKEN_NAME, scope: str = SCOPE_TRANSCRIPTION
+) -> str:
     """Make sure the INDIC_WORKER_TOKEN secret is a service token of the operator
     organization (once, audited). A token someone revoked stays revoked: a new secret
     is needed. Returns what happened (for the log; never the token)."""
@@ -63,8 +65,8 @@ def bootstrap_token(db: Session, token: str | None) -> str:
         return "revoked" if existing.revoked_at else "present"
     org = operator(db)
     row = ServiceToken(
-        name=TOKEN_NAME,
-        scope=SCOPE_TRANSCRIPTION,
+        name=name,
+        scope=scope,
         token_sha256=digest,
         organization_id=org.id,
     )
@@ -76,7 +78,7 @@ def bootstrap_token(db: Session, token: str | None) -> str:
         action=AuditAction.CREATE,
         resource_type="service_token",
         resource_id=row.id,
-        details={"name": TOKEN_NAME, "scope": SCOPE_TRANSCRIPTION, "source": "secret"},
+        details={"name": name, "scope": scope, "source": "secret"},
     )
     return "created"
 
@@ -118,10 +120,12 @@ def queue_remote(
     settings: Settings,
     parts: list[int] | None = None,
     base: uuid.UUID | None = None,
+    live: bool = False,
 ) -> uuid.UUID:
     """The remote job for the Indic worker (in the caller's transaction). `parts`: the
     recording parts to transcribe (plan 10.22; default the first), `base`: the raw
-    version whose lines are kept for the parts before."""
+    version whose lines are kept for the parts before, `live`: transcribed while it is
+    recorded (10.23)."""
     return queue.enqueue(
         REMOTE_STAGE,
         {
@@ -130,14 +134,32 @@ def queue_remote(
             "fallbacks": fallbacks,
             "parts": parts or [0],
             "base": str(base) if base else None,
+            **({"live": True} if live else {}),
         },
         max_attempts=settings.indic_worker_max_attempts,
         session=db,
     )
 
 
+def _recording_open(db: Session, job: Job) -> bool:
+    from smriti_backend.conversations.models import Conversation
+
+    meeting = db.get(Conversation, uuid.UUID(job.payload["conversation_id"]))
+    if meeting is None:
+        return False
+    return meeting.recording_completed_at is None and meeting.recording_parts - 1 in job_parts(
+        job.payload
+    )
+
+
 def hand_over(
-    db: Session, queue: JobQueue, job: Job, reason: str, *, cancel: bool = True
+    db: Session,
+    queue: JobQueue,
+    job: Job,
+    reason: str,
+    *,
+    cancel: bool = True,
+    fallback: bool = True,
 ) -> uuid.UUID | None:
     """Give a remote job's meeting to its fallback providers (a new `transcribe` job
     recording why). With `cancel`, the remote job itself becomes cancelled (it is not
@@ -148,7 +170,7 @@ def hand_over(
         job.finished_at = datetime.now(UTC)
         job.lease_token = job.lease_expires_at = None
         job.last_error = f"handed to {', '.join(fallbacks) or 'nobody'}: {reason}"
-    if not fallbacks:
+    if not fallbacks or not fallback:
         return None
     new_id = queue.enqueue(
         "transcribe",
@@ -205,6 +227,11 @@ def hand_over_stale(db: Session, queue: JobQueue, settings: Settings) -> int:
     handed = 0
     for job in waiting:
         if worker_alive(db, job.organization_id, settings):
+            continue
+        if job.payload.get("live") and _recording_open(db, job):
+            # Live transcription (10.23) of a meeting still being recorded: dropped;
+            # its `transcribe` job at the end runs as usual.
+            hand_over(db, queue, job, "worker_down", fallback=False)
             continue
         hand_over(db, queue, job, "worker_down")
         handed += 1

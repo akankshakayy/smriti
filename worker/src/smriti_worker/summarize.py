@@ -519,9 +519,13 @@ def summarize_conversation(
         logger.info("conversation %s: current transcript is already summarized", conversation_id)
         return None
 
-    logger.info(
-        "summarizing %s (%d lines) with %s", conversation_id, len(data.lines), gateway.model_name
+    # The model that answers for this meeting (routes, on-prem fallback; 10.24).
+    model = (
+        gateway.model_for("summarize.extract", conversation_id)
+        if hasattr(gateway, "model_for")
+        else gateway.model_name
     )
+    logger.info("summarizing %s (%d lines) with %s", conversation_id, len(data.lines), model)
     items, exchange = summarize_lines(
         data.lines, gateway, max_chars, language, conversation_id, builder, parallel
     )
@@ -534,7 +538,7 @@ def summarize_conversation(
         "summary_id": str(summary_id),
         "conversation_id": str(conversation_id),
         "transcript_id": str(data.transcript_id),
-        "model": gateway.model_name,
+        "model": model,
         "prompt_version": prompt_version,
         "refs": {ref: str(segment_id) for ref, segment_id in segment_ids.items()},
         "calls": exchange.calls,
@@ -553,7 +557,7 @@ def summarize_conversation(
                     id=summary_id,
                     conversation_id=conversation_id,
                     transcript_id=data.transcript_id,
-                    model=gateway.model_name,
+                    model=model,
                     prompt_version=prompt_version,
                     raw_output_key=output_key,
                 )
@@ -584,7 +588,7 @@ def summarize_conversation(
                 details={
                     "conversation_id": str(conversation_id),
                     "transcript_id": str(data.transcript_id),
-                    "model": gateway.model_name,
+                    "model": model,
                     "prompt_version": prompt_version,
                     "item_counts": {
                         kind.value: sum(1 for i in items if i.kind == kind)

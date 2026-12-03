@@ -17,6 +17,8 @@ from smriti_backend.db import Base
 from smriti_backend.orgs.models import OrgScoped
 
 SCOPE_TRANSCRIPTION = "transcription"
+# The on-prem LLM relay (10.24): claim LLM calls waiting for the host's Ollama.
+SCOPE_LLM = "llm"
 
 
 class ServiceToken(OrgScoped, Base):

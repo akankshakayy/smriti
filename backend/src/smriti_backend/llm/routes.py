@@ -8,10 +8,12 @@ kill switch and the cloud guard (rule 1) apply to it exactly as to the default.
 
 from dataclasses import dataclass
 
+from sqlalchemy.orm import Session, sessionmaker
+
 from smriti_backend.llm.client import ChatClient, LLMConfigError, OpenAICompatibleChat
 from smriti_backend.settings import Settings
 
-PROVIDERS = ("ollama", "vllm", "claude_cli")
+PROVIDERS = ("ollama", "vllm", "claude_cli", "ollama_relay")
 
 
 @dataclass(frozen=True)
@@ -38,8 +40,19 @@ def parse_routes(raw: str) -> list[Route]:
     return sorted(routes, key=lambda r: -len(r.prefix))
 
 
-def client_for(settings: Settings, provider: str, model: str | None = None) -> ChatClient:
-    """A chat client for `provider` (and `model`, else that provider's configured one)."""
+def client_for(
+    settings: Settings,
+    provider: str,
+    model: str | None = None,
+    sessions: "sessionmaker[Session] | None" = None,
+) -> ChatClient:
+    """A chat client for `provider` (and `model`, else that provider's configured one).
+    `ollama_relay` (10.24) needs the database sessions."""
+    if provider == "ollama_relay":
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.llm.relay import RelayChat
+
+        return RelayChat(settings, sessions or get_sessionmaker(), model)
     if provider == "claude_cli":
         from smriti_backend.llm.claude_cli import ClaudeCliChat
 

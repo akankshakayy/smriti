@@ -28,7 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from smriti_backend.access.dependencies import EditableConversation, ViewableConversation
-from smriti_backend.api.deps import AppSettings, AppStorage, DbSession
+from smriti_backend.api.deps import AppJobQueue, AppSettings, AppStorage, DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
@@ -41,6 +41,7 @@ from smriti_backend.recordings.router import (
     _lock_open_recording,
     open_part,
 )
+from smriti_backend.remote_asr.live import start_live
 from smriti_backend.storage import Storage
 
 router = APIRouter(tags=["recordings"])
@@ -173,6 +174,7 @@ async def put_chunk(
     db: DbSession,
     storage: AppStorage,
     settings: AppSettings,
+    queue: AppJobQueue,
     request: Request,
     x_chunk_sha256: Annotated[str, Header(min_length=64, max_length=64)],
 ) -> ChunkPutOut:
@@ -241,6 +243,10 @@ async def put_chunk(
                 uploaded_by=user.id,
             )
         )  # fmt: skip
+        # The recording is going on: the Indic worker may transcribe it live (10.23),
+        # from its first chunk on, also when live transcription was switched on (or the
+        # worker came back) in the middle of a meeting; once per recording part.
+        start_live(db, queue, conversation, part, settings)
         db.commit()
     except IntegrityError:
         db.rollback()
