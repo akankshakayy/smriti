@@ -16,7 +16,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import * as api from "../api/endpoints";
 import { getMeetingMetrics } from "../api/metrics";
-import type { Segment, SpeakerEditorView, StageName, TrackSource } from "../api/types";
+import type { Segment, SpeakerEditorView, StageName, TrackSource, TranscriptView } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { FallbackBanner } from "../components/FallbackBanner";
 import { PipelineProblems } from "../components/PipelineProblems";
@@ -29,6 +29,7 @@ import { EditSpeakersButton, SPEAKERS_CARD_ID } from "../components/EditSpeakers
 import { SummaryPanel } from "../components/SummaryPanel";
 import { TrackPlayer } from "../components/TrackPlayer";
 import { Transcript } from "../components/Transcript";
+import { ScriptViewToggle } from "../components/ScriptViewToggle";
 import { Freshness } from "../components/Freshness";
 import { MeetingActionPoints } from "../components/MeetingActionPoints";
 import { MeetingMetricsView } from "../components/MeetingMetrics";
@@ -47,7 +48,11 @@ export function ConversationPage() {
 
   const conversation = useAsync(() => api.getConversation(id), [id]);
   const tracks = useAsync(() => api.listTracks(id), [id]);
-  const segments = useAsync(() => api.listSegments(id), [id]);
+  // Script views (10.29): Roman by default, my last choice for this meeting remembered.
+  const scripts = useAsync(() => api.getScripts(id), [id]);
+  const [picked, setPicked] = useState<TranscriptView>();
+  const view: TranscriptView = picked ?? scripts.data?.choice ?? "roman";
+  const segments = useAsync(() => api.listSegments(id, view), [id, view]);
   const uiSettings = useAsync(() => api.getUiSettings(), []);
   const summary = useAsync(() => api.getSummary(id), [id]);
   const jobs = useAsync(() => api.getStatus(id), [id]);
@@ -105,6 +110,18 @@ export function ConversationPage() {
   // failed or stalled pipeline won't change on its own, so polling stops.
   const running = shouldPoll(jobs.data);
   useInterval(() => void reloadAll(), 5000, running);
+  const translating = scripts.data?.translation === "waiting" || scripts.data?.translation === "running";
+  useInterval(() => void scripts.reload(), 5000, translating);
+  const wasTranslating = useRef(false);
+  useEffect(() => {
+    // The translation just finished: show it.
+    if (wasTranslating.current && !translating && scripts.data?.translation === "ready") setPicked("english");
+    wasTranslating.current = translating;
+  }, [translating, scripts.data?.translation]);
+  const chooseView = useCallback((v: TranscriptView) => {
+    setPicked(v);
+    void api.chooseScript(id, v).catch(() => undefined);
+  }, [id]);
   const failed = (stage: StageName) => stageOf(jobs.data, stage)?.state === "failed";
 
   const player = useTrackAudio(id);
@@ -339,6 +356,11 @@ export function ConversationPage() {
                   Speaker labels appear here when that's done.
                 </p>
               )}
+              <ScriptViewToggle view={view} scripts={scripts.data} onChoose={chooseView}
+                                onTranslate={async () => {
+                                  await api.requestTranslation(id);
+                                  await scripts.reload();
+                                }} />
               <ErrorAlert error={segments.error ?? player.error} />
               {segments.data?.length ? (
                 <Transcript

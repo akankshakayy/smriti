@@ -25,6 +25,7 @@ from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.pii.detect import DETECTOR_VERSION
 from smriti_backend.pii.models import PiiScreening
 from smriti_backend.pii.service import screen_transcript
+from smriti_backend.scripts_view.queue import request_romanize
 from smriti_backend.search.reindex import request_reindex
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,7 @@ def screen_conversation(
         for stage in ("summarize", "extract_actions"):
             queue.enqueue(stage, {"conversation_id": str(conversation_id)}, session=session)
         request_reindex(session, queue, conversation_id)
+        request_romanize(session, queue, conversation_id)  # the Roman view (10.29)
     logger.info(
         "conversation %s: screened %s, %d PII span(s)", conversation_id, transcript_id, count
     )

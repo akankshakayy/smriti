@@ -1,5 +1,7 @@
 import { API_BASE, rawRequest, request, tokens, upload } from "./client";
 import type {
+  TranscriptScripts,
+  TranscriptView,
   AppNotification,
   PendingProposal,
   ToolApproval,
@@ -75,7 +77,18 @@ export const getConversation = (id: string) => request<Conversation>(`/conversat
 export const createConversation = (title: string, meeting_type: MeetingType, attendees: AttendeeInput[] = []) =>
   request<Conversation>("/conversations", { method: "POST", json: { title, meeting_type, attendees } });
 
-export const listSegments = (id: string) => request<Segment[]>(`/conversations/${id}/segments`);
+export const listSegments = (id: string, script?: TranscriptView) =>
+  request<Segment[]>(`/conversations/${id}/segments`, { query: script && script !== "original" ? { script } : undefined });
+
+/** Which script views exist for a meeting and the one I last chose (plan 10.29). */
+export const getScripts = (id: string) => request<TranscriptScripts>(`/conversations/${id}/scripts`);
+
+export const chooseScript = (id: string, script: TranscriptView) =>
+  request<{ script: TranscriptView }>(`/conversations/${id}/scripts/choice`, { method: "PUT", json: { script } });
+
+/** Ask for the English machine translation (queued; an AI stage). */
+export const requestTranslation = (id: string) =>
+  request<{ job_id: string | null }>(`/conversations/${id}/translation`, { method: "POST" });
 
 /** The current transcript version's summary; null until the worker has written it. */
 /** The cited lines the caller may see, in the order asked (plan 14.2). */

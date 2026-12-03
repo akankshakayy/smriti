@@ -113,6 +113,22 @@ source = "https://huggingface.co/Trelis/tiron"
 licence = "Apache-2.0"
 used_in = "eval only: diarization candidate (plan 4.13)"
 
+[[model]]
+name = "IndicXlit (AI4Bharat), Indic to Roman"
+id = "ai4bharat-transliteration==1.1.3"
+source = "https://github.com/AI4Bharat/IndicXlit"
+licence = "MIT"
+used_in = "R730 host: the transcript's Roman view (plan 10.29), in its own Python 3.9 environment with fairseq (MIT)"
+note = "Code and models MIT (AI4Bharat); never in the deployed image"
+
+[[model]]
+name = "SCOWL English word list (data)"
+id = "scowl-2020.12.07 sizes 10-35"
+source = "http://wordlist.aspell.net/"
+licence = "SCOWL (permissive, notice kept)"
+used_in = "backend: which romanized words are English in the Roman view (plan 10.29)"
+note = "Licence text in licenses/SCOWL.txt"
+
 # --- Cloud services (development only, CLAUDE.md rule 1) ----------------------------
 
 [[service]]
