@@ -198,8 +198,7 @@ def parse_reply(
         check_schema(ActionsReply, data)
     except (QAOutputError, OutputSchemaError) as exc:
         raise ActionsOutputError(str(exc)) from exc
-    by_ref = {x.ref: x for x in lines}
-    known = set(by_ref)
+    known = {x.ref for x in lines if not x.line.unclear}  # 10.37: never evidence
     out: list[Candidate] = []
     for i, entry in enumerate(data.get("action_points") or []):
         if not isinstance(entry, dict):

@@ -266,7 +266,7 @@ def propose(
     mentions: dict[str, list[str]] = {}
     block = "\n".join(t.render() for t in tracked)
     for part, chunk in enumerate(_parts(lines, max_chars), start=1):
-        known = {x.ref for x in chunk}
+        known = {x.ref for x in chunk if not x.line.unclear}  # 10.37: never evidence
         completion = gateway.complete_json(
             get_prompt(*FOLLOW_PROMPT).render(
                 action_points=block, transcript="\n".join(escape(x.render()) for x in chunk)

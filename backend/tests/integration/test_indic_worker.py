@@ -236,8 +236,20 @@ def result_body(job: dict[str, Any], track_id: str) -> dict[str, Any]:
                 "duration_ms": 10_000,
                 "recognition_ms": 3_300,
                 "segments": [
-                    {"start_ms": 0, "end_ms": 5_000, "text": RESULT_TEXT[0], "speaker": 0},
-                    {"start_ms": 5_000, "end_ms": 10_000, "text": RESULT_TEXT[1], "speaker": 1},
+                    {
+                        "start_ms": 0,
+                        "end_ms": 5_000,
+                        "text": RESULT_TEXT[0],
+                        "speaker": 0,
+                        "avg_logprob": -0.1053605,
+                    },  # 10.37: sure (0.9)
+                    {
+                        "start_ms": 5_000,
+                        "end_ms": 10_000,
+                        "text": RESULT_TEXT[1],
+                        "speaker": 1,
+                        "avg_logprob": -1.6094379,
+                    },  # unsure (0.2)
                 ],
                 "turns": [
                     {"start_ms": 0, "end_ms": 5_000, "speaker": 0},
@@ -357,6 +369,11 @@ def test_the_indic_worker_transcribes_and_the_pipeline_follows(
             select(TranscriptSegment).where(TranscriptSegment.transcript_id == raw_id)
             .order_by(TranscriptSegment.start_ms))]  # fmt: skip
     assert raw_text == RESULT_TEXT  # raw is exactly what the model said (rule 2)
+    with sessions() as db:
+        confidences = [s.confidence for s in db.scalars(
+            select(TranscriptSegment).where(TranscriptSegment.transcript_id == raw_id)
+            .order_by(TranscriptSegment.start_ms))]  # fmt: skip
+    assert confidences == [0.9, 0.2]  # 10.37: the worker's token probabilities
 
     diarized = diarize_conversation(cid, sessions, storage, Refuses(), queue)  # type: ignore[arg-type]
     assert diarized is not None
@@ -391,6 +408,24 @@ def test_the_indic_worker_transcribes_and_the_pipeline_follows(
     assert m["transcription"]["provider"] == "indic_worker"
     assert m["speed"]["peak_memory_mb"] == 9216.5 and m["speed"]["threads"] == 16
     assert m["speed"]["recognition_ms"] == 3300
+
+    # 10.37: the unsure line (its raw line's confidence) reads "[unclear]", with the
+    # model's text kept for "show what the model heard"; a person's correction clears it.
+    shown = client.get(f"/conversations/{cid}/segments", headers=world["alice"].headers).json()
+    shown.sort(key=lambda x: x["start_ms"])
+    assert [(x["line_confidence"], x["unclear"], x["unclear_reason"]) for x in shown] == [
+        (0.9, False, None),
+        (0.2, True, "low_confidence"),
+    ]
+    assert shown[1]["text"] == "ठीक है"
+    fixed = client.patch(
+        f"/conversations/{cid}/segments/{shown[1]['id']}",
+        json={"text": "ठीक है, चलो"},
+        headers=world["alice"].headers,
+    )
+    assert fixed.status_code == 200, fixed.text
+    shown = client.get(f"/conversations/{cid}/segments", headers=world["alice"].headers).json()
+    assert not any(x["unclear"] for x in shown)
 
 
 def test_a_meeting_of_another_organization_is_not_sent_to_the_indic_worker(
@@ -734,6 +769,12 @@ def test_quiet_lines_are_measured_and_flagged_for_checking(
     ]
     assert flags[0][1] is False and flags[1][1] is True
     assert flags[0][0] > -16 and flags[1][0] < -45
+    # 10.37: too quiet to trust (no recognizer confidence here): unclear, low audio.
+    ordered = sorted(lines, key=lambda x: x["start_ms"])
+    assert [(x["unclear"], x["unclear_reason"]) for x in ordered] == [
+        (False, None),
+        (True, "low_audio"),
+    ]
 
 
 def test_the_enhancement_trial_takes_numbers_only_and_never_ingests(

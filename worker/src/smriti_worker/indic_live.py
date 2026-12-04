@@ -70,6 +70,8 @@ def transcribe_pieces(
                 "text": seg.text,
                 "window_token_limit_reached": seg.window_token_limit_reached,
                 "replacement_chars_removed": seg.replacement_chars_removed,
+                # 10.37: the tokens' mean log-probability (the line's confidence)
+                "avg_logprob": seg.avg_logprob,
             }
             for seg in engines.asr._decode_piece(heard, cut.start_ms * per_ms, 0)
         ]

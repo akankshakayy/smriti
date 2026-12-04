@@ -9,9 +9,11 @@ from sqlalchemy.orm import Session
 
 from smriti_backend.access.query import restrict_to_accessible
 from smriti_backend.auth.models import User
+from smriti_backend.conversations.clarity import UNCLEAR_TEXT, unclear_lines
 from smriti_backend.conversations.models import Transcript, TranscriptSegment
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.pii.service import redacted_texts
+from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id.labels import effective_labels
 
 
@@ -22,6 +24,9 @@ class TranscriptLine:
     source: str | None
     speaker_label: str | None
     text: str
+    # 10.37: the recognizer was unsure (or the audio too quiet): the text reads
+    # "[unclear]" and the line is never cited as evidence.
+    unclear: bool = False
 
     def render(self, ref: str) -> str:
         """The line as the LLM sees it (the same format summarization uses)."""
@@ -62,6 +67,7 @@ def load_transcript(
     ordered = sorted(segments, key=lambda s: (s.start_ms, s.source.value if s.source else ""))
     texts = redacted_texts(db, ordered)  # PII never reaches a prompt (plan 6.2)
     labels = effective_labels(db, ordered)  # speakers as corrected (10.14)
+    unclear = unclear_lines(db, ordered, get_settings())  # never evidence (10.37)
     return MeetingTranscript(
         conversation_id,
         transcript_id,
@@ -71,7 +77,8 @@ def load_transcript(
                 s.start_ms,
                 s.source.value if s.source else None,
                 labels[s.id],
-                " ".join(texts[s.id].split()),
+                UNCLEAR_TEXT if s.id in unclear else " ".join(texts[s.id].split()),
+                unclear=s.id in unclear,
             )
             for s in ordered
         ],

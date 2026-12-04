@@ -288,3 +288,31 @@ def test_parts_are_summarized_at_once_and_kept_in_order() -> None:
     assert client.peak > 1
     assert [i.text for i in items] == [f"Decided in S{n}." for n in range(1, 5)]
     assert [c["part"] for c in exchange.calls] == [1, 2, 3, 4]
+
+
+def test_an_unclear_line_is_never_evidence() -> None:
+    """10.37: the LLM sees "[unclear]" and a citation to it does not count."""
+    conversation, transcript = uuid.uuid4(), uuid.uuid4()
+    segments = [
+        TranscriptSegment(id=uuid.uuid4(), conversation_id=conversation, transcript_id=transcript,
+                          source=TrackSource.MIC, speaker_label=None, start_ms=start,
+                          end_ms=start + 1, text=t)
+        for start, t in [(0, "we ship in March"), (2000, "kuch to bola")]
+    ]  # fmt: skip
+    lines = number_lines(segments, unclear={segments[1].id})
+    assert [(ln.text, ln.unclear) for ln in lines] == [
+        ("we ship in March", False),
+        ("[unclear]", True),
+    ]
+    exchange = Exchange()
+    items = check_items(
+        {"decisions": [
+            {"text": "March launch", "citations": ["S1", "S2"]},
+            {"text": "Made up", "citations": ["S2"]},
+        ]},
+        lines,
+        exchange,
+        part=1,
+    )  # fmt: skip
+    assert [(i.text, i.refs) for i in items] == [("March launch", ["S1"])]
+    assert [d["why"] for d in exchange.dropped] == ["no valid citation"]

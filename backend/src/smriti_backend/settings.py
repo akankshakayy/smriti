@@ -205,6 +205,10 @@ class Settings(BaseSettings):
     # A line quieter than this (dBFS, its louder 70% of 50 ms frames) is flagged
     # "low audio, please check" in the transcript view.
     low_audio_dbfs: float = Field(default=-40.0, le=0)
+    # A line whose recognizer confidence (geometric mean of its token probabilities,
+    # 10.37) is below this shows "[unclear]" and is never evidence for summaries or
+    # action points, nor used for voice matching [decide].
+    unclear_line_confidence: float = Field(default=0.5, ge=0, le=1)
     # One-time operations at start-up (development, operator only): a JSON request,
     # e.g. {"title": "...", "owner": "...", "providers": ["indic_worker"]}: the one
     # meeting with exactly that title and owner has its pipeline cancelled and is

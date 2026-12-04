@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime
 from enum import StrEnum
 
-from sqlalchemy import DateTime, ForeignKey, Index, String, Text, func, text
+from sqlalchemy import DateTime, Float, ForeignKey, Index, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
@@ -138,6 +138,10 @@ class TranscriptSegment(OrgScoped, Base):
     start_ms: Mapped[int]
     end_ms: Mapped[int]
     text: Mapped[str] = mapped_column(Text)
+    # How sure the recognizer was of this raw line (10.37): the geometric mean of its
+    # tokens' probabilities (exp of the mean log-probability); None when the engine
+    # gives none (Sarvam) or for older meetings. Derived lines read their raw line's.
+    confidence: Mapped[float | None] = mapped_column(Float)
 
 
 class SpeakerName(OrgScoped, Base):

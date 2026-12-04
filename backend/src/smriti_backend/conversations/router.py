@@ -17,6 +17,7 @@ from smriti_backend.audit.logger import record, record_now
 from smriti_backend.audit.models import AuditAction, AuditOutcome
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.auth.models import User
+from smriti_backend.conversations.clarity import confidences, unclear_lines
 from smriti_backend.conversations.confidence import low_confidence_spans, words_for
 from smriti_backend.conversations.corrections import corrected_texts
 from smriti_backend.conversations.levels import levels_for
@@ -117,6 +118,12 @@ class SegmentOut(BaseModel):
     # How loud the line was (dBFS) and whether it is quiet enough to check (10.21).
     level_dbfs: float | None = None
     low_audio: bool = False
+    # 10.37: how sure the recognizer was of the line (None: not known), and whether
+    # the line is unclear (low confidence or low audio): the app shows "[unclear]"
+    # with the model's text (`text`) behind "show what the model heard".
+    line_confidence: float | None = None
+    unclear: bool = False
+    unclear_reason: str | None = None
 
 
 class ShareRequest(BaseModel):
@@ -326,8 +333,13 @@ def list_segments(
         words.pop(segment_id, None)
     threshold = settings.asr_low_confidence_threshold
     levels = levels_for(db, [s.id for s in segments])
+    line_confidences = confidences(db, segments)
+    unclear = unclear_lines(db, segments, settings)
 
     def confidence(out: SegmentOut) -> SegmentOut:
+        out.line_confidence = line_confidences.get(out.id)
+        if out.id in unclear:
+            out.unclear, out.unclear_reason = True, unclear[out.id].value
         if out.id in levels:
             out.level_dbfs = levels[out.id]
             out.low_audio = levels[out.id] < settings.low_audio_dbfs

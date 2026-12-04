@@ -994,3 +994,9 @@
 
 /* Dark theme: dim the page behind dialogs and the search palette. */
 :root[data-theme="dark"] .modal-scrim { background: rgba(0, 0, 0, 0.6); }
+
+/* Unclear lines (10.37): "[unclear]" in place of the model's guess. */
+.unclear-line { font-style: italic; }
+.unclear-mark { padding: 0 8px; margin-right: 4px; }
+.unclear-toggle { cursor: pointer; gap: 6px; }
+.unclear-toggle input { margin: 0; }

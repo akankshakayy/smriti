@@ -72,3 +72,25 @@ describe("timeAgo", () => {
     expect(timeAgo("2026-11-01T09:00:00Z", now)).toMatch(/^on /);
   });
 });
+
+describe("Transcript unclear lines (10.37)", () => {
+  it("shows [unclear] and reveals what the model heard on request", async () => {
+    const lines = [
+      { ...segment, id: "s1", low_confidence: [], unclear: true, unclear_reason: "low_confidence" as const, line_confidence: 0.31 },
+      { ...segment, id: "s2", start_ms: 4000, text: "The budget is approved", low_confidence: [] },
+    ];
+    render(<Transcript segments={lines} activeId={undefined} focusId={null} onPlay={() => {}} />);
+    expect(screen.getByText("[unclear]")).toBeInTheDocument();
+    expect(screen.queryByText("Priya will call today")).toBeNull();
+    expect(screen.getByText("The budget is approved")).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText(/Show what the model heard \(1 unclear line\)/));
+    expect(screen.queryByText("[unclear]")).toBeNull();
+    expect(screen.getByText("Priya will call today")).toBeInTheDocument();
+    expect(screen.getByText("model heard")).toBeInTheDocument();
+  });
+
+  it("offers no toggle when every line is clear", () => {
+    render(<Transcript segments={[segment]} activeId={undefined} focusId={null} onPlay={() => {}} />);
+    expect(screen.queryByText(/Show what the model heard/)).toBeNull();
+  });
+});

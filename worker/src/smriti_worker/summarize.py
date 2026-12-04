@@ -24,7 +24,7 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -35,6 +35,7 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
+from smriti_backend.conversations.clarity import UNCLEAR_TEXT, unclear_lines
 from smriti_backend.conversations.models import Conversation, Transcript, TranscriptSegment
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.guardrails.output import (
@@ -46,6 +47,7 @@ from smriti_backend.guardrails.output import (
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.llm import ContextItem, LLMGateway, RenderedPrompt, get_prompt
 from smriti_backend.pii.service import redacted_texts
+from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id.labels import effective_labels
 from smriti_backend.storage import Storage
 from smriti_backend.summaries.models import (
@@ -90,6 +92,9 @@ class Line:
     source: str | None
     speaker_label: str | None
     text: str
+    # 10.37: the recognizer was unsure (or the audio too quiet): the LLM sees
+    # "[unclear]" and the line can never be cited.
+    unclear: bool = False
 
     def render(self) -> str:
         seconds = self.start_ms // 1000
@@ -123,10 +128,11 @@ def number_lines(
     segments: Sequence[TranscriptSegment],
     texts: Mapping[uuid.UUID, str] | None = None,
     labels: Mapping[uuid.UUID, str | None] | None = None,
+    unclear: Collection[uuid.UUID] = (),
 ) -> list[Line]:
     """The lines as the LLM sees them; `texts` (the redacted view) replaces each
     segment's raw text and `labels` (speakers as corrected, 10.14) its diarized label
-    when given."""
+    when given; `unclear` lines (10.37) read "[unclear]" and cannot be cited."""
     ordered = sorted(segments, key=lambda s: (s.start_ms, s.source.value if s.source else ""))
     return [
         Line(
@@ -135,7 +141,10 @@ def number_lines(
             s.start_ms,
             s.source.value if s.source else None,
             labels[s.id] if labels is not None else s.speaker_label,
-            " ".join((texts[s.id] if texts is not None else s.text).split()),
+            UNCLEAR_TEXT
+            if s.id in unclear
+            else " ".join((texts[s.id] if texts is not None else s.text).split()),
+            unclear=s.id in unclear,
         )
         for i, s in enumerate(ordered, start=1)
     ]
@@ -270,7 +279,7 @@ def check_items(
 ) -> list[Item]:
     """The items of one extraction reply that are backed by the transcript."""
     by_ref = {line.ref: line for line in lines}
-    known = set(by_ref)
+    known = {line.ref for line in lines if not line.unclear}  # 10.37: never evidence
     items: list[Item] = []
     for key, kind in KEYS.items():
         entries = data.get(key) or []
@@ -495,7 +504,10 @@ def _load_input(sessions: sessionmaker[Session], conversation_id: uuid.UUID) -> 
         return _Input(
             transcript_id,
             number_lines(
-                segments, redacted_texts(session, segments), effective_labels(session, segments)
+                segments,
+                redacted_texts(session, segments),
+                effective_labels(session, segments),
+                unclear_lines(session, segments, get_settings()),
             ),
         )
 

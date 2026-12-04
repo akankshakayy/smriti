@@ -12,6 +12,7 @@ later stages follow the newest one. `python -m smriti_worker retranscribe <id>`.
 
 import json
 import logging
+import math
 import time
 import uuid
 from collections.abc import Sequence
@@ -340,6 +341,14 @@ def part_offsets(
     return ensure_joined(sessions, storage, conversation_id, parts).offsets_ms
 
 
+def line_confidence(avg_logprob: float | None) -> float | None:
+    """A line's confidence (10.37): exp of its tokens' mean log-probability, i.e. the
+    geometric mean of their probabilities; None when the engine gives none."""
+    if avg_logprob is None:
+        return None
+    return round(min(1.0, math.exp(avg_logprob)), 4)
+
+
 def write_raw_version(
     sessions: sessionmaker[Session],
     storage: Storage,
@@ -444,6 +453,7 @@ def write_raw_version(
                         start_ms=segment.start_ms,
                         end_ms=segment.end_ms,
                         text=segment.text,
+                        confidence=line_confidence(segment.avg_logprob),
                     ),
                     segment,
                 )
@@ -565,6 +575,7 @@ def keep_lines(
             start_ms=s.start_ms,
             end_ms=s.end_ms,
             text=s.text,
+            confidence=s.confidence,
         )
         for s in old
     )

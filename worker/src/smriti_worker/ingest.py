@@ -34,6 +34,10 @@ logger = logging.getLogger(__name__)
 RUN_COLUMNS = {"peak_memory_mb": float, "threads": int}
 
 
+def _float_or_none(value: object) -> float | None:
+    return float(value) if isinstance(value, int | float) else None
+
+
 def _result(track: dict[str, Any]) -> AsrResult:
     return AsrResult(
         language=track.get("language"),
@@ -45,7 +49,7 @@ def _result(track: dict[str, Any]) -> AsrResult:
                 end_ms=int(s["end_ms"]),
                 text=str(s["text"]),
                 language=track.get("language"),
-                avg_logprob=None,
+                avg_logprob=_float_or_none(s.get("avg_logprob")),
                 no_speech_prob=None,
                 window_token_limit_reached=bool(s.get("window_token_limit_reached")),
                 replacement_chars_removed=int(s.get("replacement_chars_removed") or 0),

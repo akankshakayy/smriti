@@ -33,6 +33,8 @@ export function Transcript({
   speakerNames = {}, speakerChoices, onMoveSpeaker,
 }: Props) {
   const focusRef = useRef<HTMLDivElement>(null);
+  const [showHeard, setShowHeard] = useState(false);
+  const unclearCount = segments.filter((s) => s.unclear).length;
 
   useEffect(() => {
     focusRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -66,9 +68,16 @@ export function Transcript({
             {Math.round((lowConfidenceThreshold ?? 0.5) * 100)}% sure; check them against the audio
           </span>
         )}
+        {unclearCount > 0 && (
+          <label className="pill unclear-toggle" title="Lines the recognizer was unsure of, or too quiet to trust, show [unclear]. They are never used as evidence for summaries or action points.">
+            <input type="checkbox" checked={showHeard} onChange={(e) => setShowHeard(e.target.checked)} />
+            Show what the model heard ({unclearCount} unclear line{unclearCount === 1 ? "" : "s"})
+          </label>
+        )}
       </div>
       {segments.map((segment) => (
         <SegmentBubble
+          showHeard={showHeard}
           key={segment.id}
           segment={segment}
           active={segment.id === activeId}
@@ -90,6 +99,7 @@ export function Transcript({
 
 function SegmentBubble({
   segment,
+  showHeard,
   active,
   focused,
   innerRef,
@@ -102,6 +112,7 @@ function SegmentBubble({
   onMove,
 }: {
   segment: Segment;
+  showHeard: boolean;
   active: boolean;
   focused: boolean;
   innerRef?: React.Ref<HTMLDivElement>;
@@ -184,7 +195,18 @@ function SegmentBubble({
         <div className="seg-text">
           <InlineEdit label={`transcript line at ${formatTimestamp(segment.start_ms)}`} initial={segment.text}
                       load={load} onSave={onCorrect} canEdit={canEdit}>
-            <HighlightedText text={segment.text} spans={segment.low_confidence ?? []} />
+            {segment.unclear && !showHeard ? (
+              <span className="faint unclear-line" title={segment.unclear_reason === "low_audio"
+                ? "Too quiet to trust: switch on “Show what the model heard” to see its guess"
+                : "The recognizer was unsure: switch on “Show what the model heard” to see its guess"}>
+                [unclear]
+              </span>
+            ) : (
+              <>
+                {segment.unclear && <span className="pill pill-sun unclear-mark">model heard</span>}{" "}
+                <HighlightedText text={segment.text} spans={segment.low_confidence ?? []} />
+              </>
+            )}
           </InlineEdit>
         </div>
       </div>
