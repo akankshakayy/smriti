@@ -359,6 +359,9 @@ class SegmentIn(BaseModel):
     speaker: int | None = None
     window_token_limit_reached: bool = False
     replacement_chars_removed: int = 0
+    # 10.37: the tokens' mean log-probability (the line's confidence); None from an
+    # older worker or an engine without token probabilities.
+    avg_logprob: float | None = Field(default=None, le=0)
 
 
 class TurnIn(BaseModel):

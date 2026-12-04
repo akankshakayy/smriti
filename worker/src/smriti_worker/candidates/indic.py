@@ -38,6 +38,7 @@ class IndicTranscribeTranscriber(WindowedTranscriber):
         self.variant = variant
         self.provider = f"indic_transcribe_{variant}"
         self._asr: Any = None
+        self._warned = False
 
     @property
     def repo(self) -> tuple[str, str]:
@@ -93,13 +94,62 @@ class IndicTranscribeTranscriber(WindowedTranscriber):
         elif s.candidate_quantization == "onnx_int8_encoder":
             onnx_int8_encoder(self._asr, s.candidate_model_dir / "onnx" / _slug(repo, revision), s)
 
-    def _decode_window(self, samples: "np.ndarray") -> tuple[str, bool]:
+    def _decode_window(self, samples: "np.ndarray") -> tuple[str, bool, float | None]:
         # The wrapper takes a 16 kHz float array as it is (read before use: rev pinned).
+        try:
+            return scored_transcribe(
+                self._asr, samples, self._settings.candidate_language, self.mode or "native"
+            )
+        except Exception:  # noqa: BLE001 - the confidence is optional; the text is not
+            if not self._warned:
+                logger.warning("token probabilities unavailable; lines get no confidence",
+                               exc_info=True)  # fmt: skip
+                self._warned = True
         options: dict[str, Any] = {"lang": self._settings.candidate_language}
         if self.mode:
             options["mode"] = self.mode
         text = self._asr(samples, **options)
-        return str(text), False
+        return str(text), False, None
+
+
+def scored_transcribe(
+    asr: Any,  # noqa: ANN401 - indic_transcribe.IndicTranscribe
+    samples: "np.ndarray",
+    lang: str,
+    mode: str,
+    max_new_tokens: int = 512,
+) -> tuple[str, bool, float | None]:
+    """`IndicTranscribe.transcribe` (pinned revision, read before use) with the
+    tokens' probabilities: the same features, prompt and greedy `generate` (the
+    checkpoint's generation config: num_beams 1, no sampling), asked to return its
+    scores; `compute_transition_scores` gives each generated token's log-probability.
+    Returns (text, False, mean log-probability of the text's tokens)."""
+    import torch
+
+    module = sys.modules[type(asr).__module__]
+    itn, romanized = module.MODES[mode]
+    feats, mask = asr._features(asr._load(samples))
+    prompt = asr.tokenizer.encode_prompt(lang, itn=itn, romanized=romanized)
+    ids = torch.tensor([prompt], device=asr.device)
+    with torch.inference_mode():
+        out = asr.model.generate(
+            input_features=feats,
+            attention_mask=mask,
+            decoder_input_ids=ids,
+            max_new_tokens=max_new_tokens,
+            output_scores=True,
+            return_dict_in_generate=True,
+        )
+        steps = asr.model.compute_transition_scores(
+            out.sequences, out.scores, normalize_logits=True
+        )[0]
+    text_ids = asr.tokenizer.strip_prompt_and_trim(out.sequences[0].tolist(), prompt)
+    text = asr.tokenizer.decode(text_ids)
+    # The generated tokens follow the prompt; the text is their first len(text_ids)
+    # (trailing end-of-text / padding tokens are not part of it).
+    logprobs = [float(x) for x in steps[: len(text_ids)].tolist()]
+    finite = [x for x in logprobs if x > float("-inf")]
+    return str(text), False, (sum(finite) / len(finite)) if finite else None
 
 
 # --- shrinking (4.13): int8 linear layers, or an int8 ONNX encoder ------------------

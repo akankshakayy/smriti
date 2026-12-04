@@ -38,6 +38,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.models import User
+from smriti_backend.conversations.clarity import UnclearReason, unclear_lines
 from smriti_backend.conversations.levels import levels_for
 from smriti_backend.conversations.models import (
     Conversation,
@@ -202,7 +203,7 @@ def clean_speech_by_label(
 ) -> dict[str, Speech]:
     """Each speaker's lines sorted into clean speech and what was left out (10.36):
     low-audio lines (stored levels, else measured here), lines overlapping another
-    speaker on the same track."""
+    speaker on the same track, lines the recognizer was unsure of (10.37)."""
     stored = levels_for(db, [s.id for s in segments])
     per_ms = SAMPLE_RATE // 1000
 
@@ -215,6 +216,12 @@ def clean_speech_by_label(
         return level_dbfs(pcm[line.start_ms * per_ms : line.end_ms * per_ms])
 
     overlaps = overlapping(segments, labels, lambda s: s.source)
+    # Lines the recognizer was unsure of (10.37); low-audio ones count as faint above.
+    unsure = {
+        line_id
+        for line_id, why in unclear_lines(db, segments, settings).items()
+        if why == UnclearReason.LOW_CONFIDENCE
+    }
     by_label: dict[str, list[TranscriptSegment]] = {}
     for s in segments:
         if labels.get(s.id):
@@ -225,6 +232,7 @@ def clean_speech_by_label(
             overlaps=overlaps,
             level_of=level_of,
             low_audio_dbfs=settings.low_audio_dbfs,
+            unclear=unsure,
         )
         for label, lines in by_label.items()
     }

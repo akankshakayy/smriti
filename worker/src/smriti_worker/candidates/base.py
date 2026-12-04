@@ -107,8 +107,12 @@ class WindowedTranscriber(ABC):
         """Download (once) and load the weights."""
 
     @abstractmethod
-    def _decode_window(self, samples: "np.ndarray") -> tuple[str, bool]:
-        """(text, ran out of tokens) for float32 samples in [-1, 1], <= the max window."""
+    def _decode_window(
+        self, samples: "np.ndarray"
+    ) -> tuple[str, bool] | tuple[str, bool, float | None]:
+        """(text, ran out of tokens) for float32 samples in [-1, 1], <= the max window;
+        an engine that knows its tokens' probabilities adds their mean log-probability
+        (10.37: the line's confidence)."""
 
     def load(self) -> None:
         with self._lock:
@@ -139,7 +143,9 @@ class WindowedTranscriber(ABC):
     def _decode_piece(self, piece: "np.ndarray", offset: int, depth: int) -> list[AsrSegment]:
         if not len(piece):
             return []
-        text, full = self._decode_window(piece.astype("float32") / 32768.0)
+        decoded = self._decode_window(piece.astype("float32") / 32768.0)
+        text, full = decoded[0], decoded[1]
+        avg_logprob = decoded[2] if len(decoded) > 2 else None  # type: ignore[misc]
         if full and depth < MAX_RESPLITS and len(piece) > MIN_RESPLIT_SECONDS * SAMPLE_RATE:
             third = len(piece) // 3
             cut = _quietest_cut(piece, third, 2 * third, QUIET_FRAME_MS * SAMPLE_RATE // 1000)
@@ -161,7 +167,7 @@ class WindowedTranscriber(ABC):
                 end_ms=(offset + len(piece)) * 1000 // SAMPLE_RATE,
                 text=text,
                 language=self._settings.candidate_language,
-                avg_logprob=None,
+                avg_logprob=avg_logprob,
                 no_speech_prob=None,
                 window_token_limit_reached=full,
                 replacement_chars_removed=removed,

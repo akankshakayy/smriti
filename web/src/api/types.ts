@@ -136,6 +136,12 @@ export interface Segment {
   /** How loud the line was (dBFS), and whether it is quiet enough to check (10.21). */
   level_dbfs?: number | null;
   low_audio?: boolean;
+  /** How sure the recognizer was of the line (10.37), and whether it is unclear
+   *  (low confidence or low audio): shown as "[unclear]" unless the reader asks to see
+   *  what the model heard. */
+  line_confidence?: number | null;
+  unclear?: boolean;
+  unclear_reason?: "low_confidence" | "low_audio" | null;
   /** A person corrected this line (plan 14.3). */
   edited?: boolean;
   /** The script this line is shown in: original, roman, or english (machine translation). */
