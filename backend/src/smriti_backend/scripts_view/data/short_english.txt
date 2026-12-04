@@ -1,0 +1,49 @@
+# Short English words and letter names as said in Hindi speech (two letters or fewer
+# in Devanagari). Such words are English in the Roman view only when listed here:
+# IndicXlit's sound-alike candidates are too often wrong for them (लो/low, दिए/die).
+# Left out on purpose because they are also Hindi words: ए के जी सी पी ओ टू पे मे से बस.
+# Written for Smriti (plan 10.29). Format: Devanagari=English, one per line.
+गुड=good
+बैक=back
+मेल=mail
+सेम=same
+वेट=wait
+सीट=seat
+यू=you
+बाय=bye
+ऐड=add
+मैप=map
+लॉस=loss
+जॉब=job
+टीम=team
+बॉस=boss
+शॉप=shop
+सेफ=safe
+कैश=cash
+बुक=book
+लॉक=lock
+टॉप=top
+मैम=ma'am
+सील=seal
+सेल=sale
+फॉर्म=form
+लॉग=log
+चैट=chat
+नेट=net
+फ़ोन=phone
+एच=H
+एल=L
+डी=D
+बी=B
+वी=V
+एफ=F
+वाई=Y
+एम=M
+एन=N
+एस=S
+टी=T
+आर=R
+एक्स=X
+क्यू=Q
+डब्ल्यू=W
+जेड=Z
