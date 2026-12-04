@@ -124,6 +124,11 @@ def rotate_refresh_token(
         raise InvalidRefreshTokenError("unknown refresh token")
     now = datetime.now(UTC)
     if stored.revoked_at is not None:
+        # A token of a session that was signed out (14.13: one device, or everywhere)
+        # just stops working. A rotated token presented again while its session still
+        # lives on means it was likely stolen: every session of the user ends.
+        if stored.session_id is not None and not session_is_live(session, stored.session_id):
+            raise InvalidRefreshTokenError("session signed out; sign in again")
         revoke_all_refresh_tokens(session, stored.user_id)
         raise InvalidRefreshTokenError("refresh token reuse detected; all sessions revoked")
     if stored.expires_at <= now or stored.session_expires_at <= now:
