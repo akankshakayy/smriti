@@ -9,6 +9,7 @@ build/
 dist/
 node_modules/
 data/
+!backend/src/smriti_backend/scripts_view/data/
 
 # Eval: golden data and run results hold meeting content (audio, transcripts, questions).
 # They live on Eko's server (`make eval-sync`), never in git. Only READMEs and the
