@@ -2,6 +2,7 @@ import { Loader2, Send } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useLocation } from "react-router-dom";
 
+import { toast } from "../../lib/toast";
 import * as api from "../../api/endpoints";
 import { ErrorAlert } from "../../components/ui";
 import { SHORTCUTS } from "../../lib/shortcuts";
@@ -23,6 +24,7 @@ export function HelpSection({ onStartTour }: { onStartTour?: () => void }) {
       await api.sendFeedback(message.trim(), location.pathname);
       setMessage("");
       setSent(true);
+      toast("Feedback sent. Thank you.");
     } catch (err) {
       setError((err as Error).message);
     } finally {

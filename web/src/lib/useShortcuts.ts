@@ -10,7 +10,7 @@ function typing(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
 }
 
-/** The app's keyboard shortcuts (lib/shortcuts.ts): "/" opens search, "g" then a letter
+/** The app's keyboard shortcuts (lib/shortcuts.ts): "/" opens the global search, "g" then a letter
  *  goes to a page, "?" shows the list. Never while typing in a field. */
 export function useShortcuts(): void {
   const navigate = useNavigate();
@@ -20,7 +20,7 @@ export function useShortcuts(): void {
       if (e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
       if (e.key === "/") {
         e.preventDefault();
-        navigate("/search");
+        window.dispatchEvent(new Event("smriti:search"));
         return;
       }
       if (e.key === "?") {

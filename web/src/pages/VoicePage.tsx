@@ -1,6 +1,7 @@
 import { CheckCircle2, Circle, Laptop, Mic2, Plus, RotateCcw, ShieldCheck, Square, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useConfirm } from "../components/ConfirmDialog";
 import * as api from "../api/endpoints";
 import type { EnrollmentKind, VoiceQuality, VoiceStatus } from "../api/types";
 import { Empty, ErrorAlert, Loading } from "../components/ui";
@@ -29,6 +30,7 @@ export function VoicePage() {
   const status = useAsync(() => api.getMyVoice(), []);
   const [current, setCurrent] = useState<VoiceStatus>();
   const [error, setError] = useState<string>();
+  const [confirmDialog, ask] = useConfirm();
   const [agreed, setAgreed] = useState(false);
   const [recording, setRecording] = useState<EnrollmentKind>();
   const [elapsed, setElapsed] = useState(0);
@@ -133,8 +135,16 @@ export function VoicePage() {
     }
   }
 
-  async function remove() {
-    if (!window.confirm("Delete your voiceprint now? Smriti will stop suggesting your name.")) return;
+  function remove() {
+    ask({
+      title: "Delete your voiceprint?",
+      message: "It is deleted at once. Smriti stops suggesting your name from your voice; names already confirmed stay.",
+      confirmLabel: "Delete voiceprint",
+      onConfirm: removeNow,
+    });
+  }
+
+  async function removeNow() {
     setBusy(true);
     try {
       setCurrent(await api.deleteMyVoice());
@@ -192,6 +202,7 @@ export function VoicePage() {
   );
   return (
     <>
+      {confirmDialog}
       <header className="page-head">
         <div>
           <h1 className="page-title">My voice</h1>

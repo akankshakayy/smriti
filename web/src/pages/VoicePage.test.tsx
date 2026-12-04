@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { VoiceConsent, VoiceStatus } from "../api/types";
@@ -147,11 +147,11 @@ describe("VoicePage", () => {
 
   it("hides the second recording once the voiceprint has two, and deletes at once", async () => {
     const calls = serve({ ...ENROLLED, recordings: 2 });
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<VoicePage />);
     expect(await screen.findByText(/2 recordings \(different devices\)/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Second recording")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: /Delete my voiceprint/ }));
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Delete your voiceprint?" })).getByRole("button", { name: "Delete voiceprint" }));
     await waitFor(() => expect(calls.at(-1)).toMatchObject({ method: "DELETE" }));
     expect(await screen.findByText("Not enrolled.")).toBeInTheDocument();
   });

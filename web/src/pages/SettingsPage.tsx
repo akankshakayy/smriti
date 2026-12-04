@@ -2,6 +2,7 @@ import { Bell, CircleHelp, KeyRound, Mic2, ShieldCheck, ShieldHalf, UserRound } 
 import type { ReactNode } from "react";
 import { NavLink, Navigate, useParams } from "react-router-dom";
 
+import { toast } from "../lib/toast";
 import * as api from "../api/endpoints";
 import { useUser } from "../auth/AuthContext";
 import { ErrorAlert, Loading } from "../components/ui";
@@ -38,6 +39,7 @@ export function SettingsPage({ onStartTour }: { onStartTour?: () => void }) {
     const out = await api.saveMyPreferences(change);
     if ("time_zone" in change) setDisplayTimeZone(out.time_zone ?? out.default_time_zone);
     await prefs.reload();
+    toast("Saved.");
   }
 
   const needsPrefs = section === "profile" || section === "notifications";
@@ -65,7 +67,7 @@ export function SettingsPage({ onStartTour }: { onStartTour?: () => void }) {
       {section === "privacy" && <PrivacySection />}
       {section === "sessions" && <SessionsSection />}
       {section === "admin" && user.role === "admin" && <AdminSection operator={branding.data?.is_operator ?? false} />}
-      {section === "help" && <HelpSection onStartTour={onStartTour} />}
+      {section === "help" && <HelpSection onStartTour={onStartTour ?? (() => window.dispatchEvent(new Event("smriti:tour")))} />}
     </>
   );
 }

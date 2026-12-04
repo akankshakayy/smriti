@@ -1,6 +1,8 @@
 import { Share2, Trash2, UserPlus } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useConfirm } from "./ConfirmDialog";
+import { toast } from "../lib/toast";
 import * as api from "../api/endpoints";
 import type { AccessLevel, DirectoryUser } from "../api/types";
 import { initials } from "../lib/format";
@@ -41,10 +43,13 @@ export function SharePanel({ conversationId, ownerId }: { conversationId: string
     }
   }
 
+  const [confirmDialog, ask] = useConfirm();
+
   async function revoke(userId: string) {
     setError(undefined);
     try {
       await api.revokeShare(conversationId, userId);
+      toast("Sharing stopped.");
       await shares.reload();
     } catch (err) {
       setError((err as Error).message);
@@ -53,6 +58,7 @@ export function SharePanel({ conversationId, ownerId }: { conversationId: string
 
   return (
     <section className="clay card">
+      {confirmDialog}
       <h2 className="card-title">
         <Share2 size={19} /> Sharing
       </h2>
@@ -96,7 +102,13 @@ export function SharePanel({ conversationId, ownerId }: { conversationId: string
             </div>
             <div style={{ minWidth: 0, flex: 1, fontWeight: 800 }}>{s.display_name || s.username}</div>
             <span className={`pill ${s.level === "editor" ? "pill-violet" : ""}`}>{s.level}</span>
-            <button className="btn btn-icon btn-sm btn-ghost" onClick={() => revoke(s.user_id)} aria-label={`Remove ${s.username}`}>
+            <button className="btn btn-icon btn-sm btn-ghost" aria-label={`Remove ${s.username}`}
+                    onClick={() => ask({
+                      title: `Stop sharing with ${s.username}?`,
+                      message: "They can no longer open this meeting. You can share it again later.",
+                      confirmLabel: "Stop sharing",
+                      onConfirm: () => revoke(s.user_id),
+                    })}>
               <Trash2 size={15} />
             </button>
           </div>

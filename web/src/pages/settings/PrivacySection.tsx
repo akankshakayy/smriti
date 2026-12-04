@@ -2,6 +2,7 @@ import { Download, Loader2, Share2 } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
+import { toast } from "../../lib/toast";
 import * as api from "../../api/endpoints";
 import { ErrorAlert, Loading } from "../../components/ui";
 import { formatDate } from "../../lib/format";
@@ -28,6 +29,7 @@ export function PrivacySection() {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
       setDone(true);
+      toast("Your data is downloading.");
     } catch (err) {
       setError((err as Error).message);
     } finally {

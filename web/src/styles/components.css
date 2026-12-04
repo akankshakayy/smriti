@@ -748,3 +748,238 @@
 }
 .theme-toggle-options button:focus-visible { outline: 3px solid var(--violet); outline-offset: 1px; }
 .theme-toggle-error { margin-top: 6px; font-size: 12px; font-weight: 700; color: var(--danger-text); }
+
+/* ---------- Skeletons and toasts (14.14) ---------- */
+
+.skeleton {
+  display: grid;
+  gap: 10px;
+  padding: 16px 4px;
+}
+
+.skeleton-bar {
+  display: block;
+  height: 14px;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(90deg, var(--surface-sunken) 0%, var(--surface-raised) 50%, var(--surface-sunken) 100%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+.toaster {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 80;
+  display: grid;
+  gap: 8px;
+  max-width: min(420px, calc(100vw - 32px));
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 14px;
+  border-radius: var(--radius-md);
+  font-weight: 750;
+  color: var(--text);
+  background: var(--surface-raised);
+  box-shadow: var(--clay);
+  animation: fade 0.15s ease-out;
+}
+
+.toast-ok svg:first-child {
+  color: var(--mint-text);
+}
+
+.toast-error svg:first-child {
+  color: var(--danger-text);
+}
+
+.toast-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-left: auto;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  background: transparent;
+  cursor: pointer;
+}
+
+@media (max-width: 900px) {
+  .toaster {
+    right: 16px;
+    left: 16px;
+    bottom: calc(76px + env(safe-area-inset-bottom));
+    max-width: none;
+  }
+}
+
+/* ---------- Global search (14.14) ---------- */
+
+.palette-scrim {
+  place-items: start center;
+  padding-top: 12vh;
+}
+
+.palette {
+  width: min(620px, 100%);
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
+.palette-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.palette-input input {
+  flex: 1;
+  min-height: 40px;
+  border: 0;
+  outline: none;
+  font: inherit;
+  font-size: 16px;
+  color: var(--text);
+  background: transparent;
+}
+
+.palette-results {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+  overflow-y: auto;
+}
+
+.palette-group {
+  padding: 8px 10px 4px;
+  font-size: 12px;
+  font-weight: 850;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.palette-hit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.palette-hit.active {
+  color: var(--accent-text);
+  background: var(--violet-soft);
+}
+
+.palette-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 750;
+}
+
+.palette-hint {
+  margin-left: auto;
+  flex: none;
+  font-size: 13px;
+}
+
+.palette-empty {
+  padding: 14px 10px;
+}
+
+.search-trigger {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font: inherit;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--surface-raised);
+  cursor: pointer;
+}
+
+.search-trigger kbd {
+  margin-left: auto;
+}
+
+@media (max-width: 900px) {
+  .palette-scrim {
+    padding-top: 16px;
+  }
+  .palette {
+    max-height: calc(100dvh - 32px);
+  }
+}
+
+/* ---------- Welcome tour (14.14) ---------- */
+
+.tour {
+  display: grid;
+  gap: 12px;
+}
+
+.tour-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-md);
+  color: var(--accent-text);
+  background: var(--violet-soft);
+}
+
+.tour-title {
+  font-size: 20px;
+}
+
+.tour-text {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.tour-dots {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 6px;
+}
+
+.tour-dots span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--surface-sunken);
+}
+
+.tour-dots span.on {
+  background: var(--violet);
+}

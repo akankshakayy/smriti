@@ -1,6 +1,7 @@
 import { Check, Copy, KeyRound, Link2, UserPlus, Users } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
+import { useConfirm } from "../components/ConfirmDialog";
 import * as api from "../api/endpoints";
 import type { AdminUser, BulkInviteRow, Role, SetupLink } from "../api/types";
 import { useUser } from "../auth/AuthContext";
@@ -36,6 +37,7 @@ export function AdminUsersPage() {
   const [dialog, setDialog] = useState<"one" | "many">();
   const [link, setLink] = useState<SetupLink>();
   const [error, setError] = useState<string>();
+  const [confirmDialog, ask] = useConfirm();
   const [notice, setNotice] = useState<string>();
 
   async function update(user: AdminUser, change: Partial<{ role: Role; is_active: boolean }>) {
@@ -66,6 +68,7 @@ export function AdminUsersPage() {
 
   return (
     <>
+      {confirmDialog}
       <header className="page-head">
         <div>
           <h1 className="page-title">People</h1>
@@ -154,7 +157,14 @@ export function AdminUsersPage() {
                             </button>
                           )}
                           {u.id !== me.id && (
-                            <button className="btn btn-sm" onClick={() => update(u, { is_active: !u.is_active })}>
+                            <button className="btn btn-sm" onClick={() => u.is_active
+                              ? ask({
+                                  title: `Deactivate ${u.display_name || u.username}?`,
+                                  message: "They are signed out at once and cannot sign in until reactivated. Their meetings and data stay.",
+                                  confirmLabel: "Deactivate",
+                                  onConfirm: () => update(u, { is_active: false }),
+                                })
+                              : void update(u, { is_active: true })}>
                               {u.is_active ? "Deactivate" : "Reactivate"}
                             </button>
                           )}

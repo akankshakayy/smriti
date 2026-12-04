@@ -1,5 +1,5 @@
 import { Loader2 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { ErrorAlert, Modal } from "./ui";
 
@@ -49,4 +49,14 @@ export function ConfirmDialog({
       </div>
     </Modal>
   );
+}
+
+type Ask = { title: string; message: string; confirmLabel: string; danger?: boolean; onConfirm: () => Promise<void> | void };
+
+/** `const [dialog, ask] = useConfirm()`: render `dialog`, call `ask({...})` before a
+ *  destructive action; it runs only after the person confirms. */
+export function useConfirm(): [ReactNode, (ask: Ask) => void] {
+  const [pending, setPending] = useState<Ask>();
+  const dialog = pending ? <ConfirmDialog {...pending} onClose={() => setPending(undefined)} /> : null;
+  return [dialog, setPending];
 }

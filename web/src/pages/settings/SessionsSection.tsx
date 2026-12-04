@@ -1,6 +1,7 @@
 import { LogOut, Monitor, Smartphone } from "lucide-react";
 import { useState } from "react";
 
+import { toast } from "../../lib/toast";
 import * as api from "../../api/endpoints";
 import type { SessionInfo } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
@@ -78,6 +79,7 @@ export function SessionsSection() {
               return;
             }
             await api.signOutSession(confirm.id);
+            toast(`${deviceName(confirm.device)} is signed out.`);
             await sessions.reload();
           }}
         />

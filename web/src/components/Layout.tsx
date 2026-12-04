@@ -9,6 +9,9 @@ import { useAuth, useUser } from "../auth/AuthContext";
 import { initials, setDisplayTimeZone } from "../lib/format";
 import { useShortcuts } from "../lib/useShortcuts";
 import { CloudBadge } from "./CloudBadge";
+import { GlobalSearch } from "./GlobalSearch";
+import { Toaster } from "./Toaster";
+import { tourKey, WelcomeTour } from "./WelcomeTour";
 import { ThemeToggle } from "./ThemeToggle";
 import { Logo } from "./ui";
 
@@ -70,6 +73,34 @@ export function Layout() {
     api.getMyPreferences().then((p) => setDisplayTimeZone(p.time_zone ?? p.default_time_zone), () => undefined);
   }, []);
   useShortcuts();
+  // Global search (14.14): the sidebar box, "/" and Ctrl/⌘+K.
+  const [searchOpen, setSearchOpen] = useState(false);
+  useEffect(() => {
+    const open = () => setSearchOpen(true);
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener("smriti:search", open);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("smriti:search", open);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+  // First-run tour (14.14): once per person on this browser; Settings > Help reopens it.
+  const [tour, setTour] = useState(() => !localStorage.getItem(tourKey(user.id)));
+  useEffect(() => {
+    const open = () => setTour(true);
+    window.addEventListener("smriti:tour", open);
+    return () => window.removeEventListener("smriti:tour", open);
+  }, []);
+  const closeTour = () => {
+    localStorage.setItem(tourKey(user.id), "seen");
+    setTour(false);
+  };
   // Phones (14.10): the sidebar is a drawer opened from the top bar; it closes on
   // navigation and with Escape.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -93,6 +124,10 @@ export function Layout() {
           {logoUrl ? <img className="brand-logo" src={logoUrl} alt="" width={36} height={36} /> : <Logo size={36} />}
           <span className="brand-name">{brandName}</span>
         </Link>
+        <span className="spacer" />
+        <button type="button" className="btn btn-icon btn-ghost" aria-label="Search" onClick={() => setSearchOpen(true)}>
+          <Search size={21} />
+        </button>
         <button
           type="button"
           className="btn btn-icon btn-ghost"
@@ -122,6 +157,10 @@ export function Layout() {
         </Link>
 
         <CloudBadge />
+
+        <button type="button" className="search-trigger" onClick={() => setSearchOpen(true)} aria-label="Search meetings, action points and people">
+          <Search size={17} aria-hidden /> Search… <kbd>/</kbd>
+        </button>
 
         <nav className="nav" aria-label="Main">
           <NavLink to="/" end>
@@ -176,6 +215,10 @@ export function Layout() {
       <main className="main">
         <Outlet />
       </main>
+
+      <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <Toaster />
+      {tour && <WelcomeTour onClose={closeTour} />}
 
       {/* Phones (14.10): the main pages one thumb away; everything else in the menu. */}
       <nav className="bottombar" aria-label="Quick">
