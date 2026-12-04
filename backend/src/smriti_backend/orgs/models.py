@@ -58,6 +58,8 @@ class Organization(Base):
     # (English). A meeting owner's preference may still choose another for summaries.
     summary_language: Mapped[str | None] = mapped_column(String(20))
     cloud_allowed_recordings: Mapped[list[uuid.UUID] | None] = mapped_column(ARRAY(Uuid()))
+    # 10.35: NULL = the install's CLOUD_LLM_ALL_MEETINGS for the operator, off for others.
+    cloud_llm_all_meetings: Mapped[bool | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

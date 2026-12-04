@@ -113,7 +113,7 @@ class CloudGuard:
         """Whether a cloud call about these meetings would pass (nothing audited)."""
         try:
             with self._sessions() as db:
-                allowed = cloud.allowed_meetings(db, self._settings)
+                allowed = cloud.llm_allowed_meetings(db, self._settings)
             cloud.check_allowed(self._settings, meetings, what="check", allowed=allowed)
         except cloud.CloudNotAllowedError:
             return False
@@ -122,7 +122,7 @@ class CloudGuard:
     def check(self, provider: str, purpose: str, meetings: set[uuid.UUID]) -> None:
         try:
             with self._sessions() as db:
-                allowed = cloud.allowed_meetings(db, self._settings)
+                allowed = cloud.llm_allowed_meetings(db, self._settings)
             cloud.check_allowed(
                 self._settings, meetings, what=f"LLM_PROVIDER={provider}", allowed=allowed
             )

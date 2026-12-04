@@ -267,6 +267,8 @@ export interface UiSettings {
   low_confidence_threshold: number;
   // Development-only cloud providers in use (e.g. "claude_cli"); empty on premises.
   cloud_providers?: string[];
+  // 10.35: summaries of this organization's meetings use a cloud AI service (Claude).
+  cloud_summaries?: boolean;
 }
 
 export const getUiSettings = () => request<UiSettings>("/settings/ui");
