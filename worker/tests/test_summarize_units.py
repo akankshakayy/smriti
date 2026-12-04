@@ -171,11 +171,10 @@ def test_single_part_needs_one_call() -> None:
 
     assert len(llm.calls) == 1
     assert (
-        "[S2] 00:00:05 Speaker 2, mic: Priya will send the deck by Friday."
-        in (llm.calls[0][1]["content"])
+        "Speaker 2 (mic):\n[S2] Priya will send the deck by Friday." in (llm.calls[0][1]["content"])
     )
     assert "English" in llm.calls[0][0]["content"]
-    assert llm.calls[0][1]["content"].startswith("<meeting_transcript>\n[S1] ")
+    assert llm.calls[0][1]["content"].startswith("<meeting_transcript>\nSpeaker 1 (mic):\n[S1] ")
     assert [(i.kind, i.refs) for i in items] == [
         (SummaryItemKind.POINT, ["S1", "S4"]),
         (SummaryItemKind.DECISION, ["S4"]),
@@ -183,7 +182,7 @@ def test_single_part_needs_one_call() -> None:
     # The call is recorded as a snapshot: template, the lines it saw, and the reply.
     (snapshot,) = store.snapshots
     assert exchange.calls == [{"step": "extract", "part": 1, "snapshot_id": str(snapshot.id)}]
-    assert (snapshot.template_name, snapshot.template_version) == ("summary.extract", 6)
+    assert (snapshot.template_name, snapshot.template_version) == ("summary.extract", 8)
     assert (snapshot.purpose, snapshot.conversation_id) == ("summarize.extract", conversation_id)
     assert [(c["source"], c["id"], c["ref"]) for c in snapshot.context] == [
         ("transcript_segment", str(ln.segment_id), ln.ref) for ln in LINES

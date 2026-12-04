@@ -145,3 +145,23 @@ def test_with_an_onprem_llm_qa_is_not_limited_to_allowed_meetings() -> None:
                  environment="development")  # fmt: skip
     assert cloud.llm_cloud_scope(s, None) is None  # type: ignore[arg-type]
     assert parse_routes("qa=ollama_relay") == [Route("qa", "ollama_relay", None)]
+
+
+def test_a_claude_model_per_stage_becomes_a_route_ahead_of_llm_routes() -> None:
+    """LLM_CLAUDE_MODEL_<STAGE> (plan 10.34): a smaller model for the checkers, the
+    main model for writing; an entry for the same purpose in LLM_ROUTES is replaced."""
+    settings = Settings(
+        environment="development",
+        llm_provider="claude_cli",
+        llm_routes="summary.evaluate=claude_cli:sonnet,qa.=ollama",
+        llm_claude_model_summary_evaluate="haiku",
+        llm_claude_model_actions_verify=" haiku ",
+    )
+    assert parse_routes(settings.llm_routes) == [
+        Route("summary.evaluate", "claude_cli", "haiku"),
+        Route("actions.verify", "claude_cli", "haiku"),
+        Route("qa.", "ollama", None),
+    ]
+    assert Settings(environment="development").llm_routes == ""
+    with pytest.raises(ValueError, match="rule 1"):
+        Settings(environment="production", llm_claude_model_actions_verify="haiku")

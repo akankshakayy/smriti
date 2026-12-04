@@ -153,3 +153,33 @@ def test_no_notification_when_every_assignee_is_confirmed(
     )
     with sessions() as db:
         assert db.scalars(select(Notification).where(Notification.user_id == bob.id)).all() == []
+
+
+def test_naming_a_speaker_does_not_run_the_llm_stages_again(
+    client: TestClient, world: dict, sessions: sessionmaker[Session]
+) -> None:
+    """10.34: a name only changes who a label is, not what was said, so no summary,
+    action point extraction or check is queued again (no tokens spent); readers show the
+    name through speaker_names."""
+    from smriti_backend.jobs.models import Job
+
+    def llm_jobs() -> list[str]:
+        with sessions() as db:
+            return sorted(
+                db.scalars(
+                    select(Job.stage).where(
+                        Job.stage.in_(
+                            ["summarize", "evaluate_summary", "extract_actions", "follow_up"]
+                        )
+                    )
+                )
+            )
+
+    before = llm_jobs()
+    for label, name in (("Speaker 2", "Priya Sharma"), ("Speaker 1", "Alice")):
+        r = client.put(
+            f"/conversations/{world['cid']}/speakers/{label}",
+            json={"display_name": name}, headers=world["alice"].headers,
+        )  # fmt: skip
+        assert r.status_code == 200
+    assert llm_jobs() == before
