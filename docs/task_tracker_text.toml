@@ -21,6 +21,7 @@ p0 = [
   "10.22", "10.23", "10.24", "10.25", "10.26", "10.27",  # live, on-prem LLM, faster, eval
   "10.28", "10.29", "10.30", "10.31", "10.32",  # Indic default, script views, matching, attendees, cloud from a date
   "10.33", "10.34", "10.35", "17.9",            # language options, fewer tokens, cloud summaries for all meetings, fresh web app on phones
+  "10.36", "10.37", "10.38", "10.39", "10.40",  # voice matching and transcript precision
   "4.11",                                           # transcription fallback
   "4.12", "4.13", "4.14", "4.15", "4.16", "4.17",   # open-source speech-to-text plan, speaker identification
   "5.8",                                            # development-only cloud providers
@@ -233,6 +234,11 @@ p0 = [
 "10.33" = { outcome = "Transcripts readable in Hindi, Hinglish or English, on premises", name = "Choose Hindi, Hinglish or English next to every transcript", notes = "reports/2026-12-04-deploy-languages-tokens-cloud.md" }
 "10.34" = { outcome = "Meetings summarized with fewer tokens and in less time", name = "Use fewer tokens and less time per meeting, with the same checks", notes = "reports/2026-12-04-deploy-languages-tokens-cloud.md" }
 "10.35" = { outcome = "Every Eko meeting gets a summary until the on-prem LLM worker exists", name = "Let Claude summarize all of an organization's meetings (temporary, development only)", notes = "reports/2026-12-04-deploy-languages-tokens-cloud.md" }
+"10.36" = { outcome = "A speaker is named only when the voice match is clear; otherwise Unknown with the reason", name = "Suggest a speaker's name only when the voice match is clear", notes = "reports/2026-12-04-voice-matching-precision.md" }
+"10.37" = { outcome = "Lines the model was unsure of show [unclear] and are never used as evidence", name = "Mark unclear lines and keep them out of summaries and voice matching" }
+"10.38" = { outcome = "Voice matching learns from every confirmed meeting and stays above 98% precision", name = "Learn from confirmations and corrections, with versioned voiceprints and weekly recalibration" }
+"10.39" = { outcome = "Admins see how precise voice suggestions are and why speakers stay unknown", name = "Show voice matching quality on the performance dashboard" }
+"10.40" = { outcome = "Recent meetings re-matched with the new rules", name = "Re-run voice matching on 2/12/26 and every meeting since" }
 
 # Phase 11
 "11.1" = { name = "Question-answering assistant built on the recorded AI steps", notes = "reports/2026-11-22-qa-agent.md" }

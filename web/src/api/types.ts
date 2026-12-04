@@ -644,6 +644,21 @@ export interface SpeakerSuggestion {
   threshold: number;
 }
 
+/** Why a speaker was or was not suggested (10.36): unknown is better than wrong. */
+export interface SpeakerMatch {
+  outcome: "suggested" | "unknown";
+  reason: "not_enough_speech" | "too_faint" | "not_enrolled" | "ambiguous" | "mixed_voices" | null;
+  message: string | null;
+  score: number | null;
+  second_score: number | null;
+  could_be: string[];
+  threshold: number | null;
+  margin: number | null;
+  consistency: number | null;
+  clean_seconds: number;
+  total_seconds: number;
+}
+
 export interface EditorSpeaker {
   label: string;
   source: TrackSource | null;
@@ -654,6 +669,7 @@ export interface EditorSpeaker {
   user_id: string | null;
   suggestion: SpeakerSuggestion | null;
   merge_with: string[];
+  match?: SpeakerMatch | null;
 }
 
 export interface SpeakerEditorView {

@@ -3,13 +3,17 @@ voiceprints never leave Eko's machines, and no voiceprint is ever made for someo
 who did not enroll.
 
 - identify_speakers (queued by `diarize`, and again when attendees change or someone
-  enrolls): for each diarized speaker, ALL of that speaker's speech (up to
-  SPEAKER_MATCH_MAX_SECONDS) is embedded and compared with the voiceprints of the
-  meeting's ENROLLED ATTENDEES only. The best match at or above
-  SPEAKER_MATCH_THRESHOLD becomes a pending suggestion with its score; otherwise the
-  speaker stays "unknown". The online mic ("Me"), speakers already named or marked
-  unknown, and a person already rejected for that speaker are skipped. A new run
-  replaces the open suggestions. Speaker embeddings live only in memory.
+  enrolls): each diarized speaker's CLEAN speech (no low-audio lines, no lines
+  overlapping another speaker on the same track) is embedded, all of it (up to
+  SPEAKER_MATCH_MAX_SECONDS) and in sub-segments, and compared with the voiceprints of
+  the meeting's ENROLLED ATTENDEES only. A name is suggested only when clear
+  (`speaker_id.decision`, 10.36: threshold, margin over the second best, enough clean
+  speech, consistent sub-segments); otherwise the speaker stays "unknown" with the
+  reason. Every speaker looked at gets a `speaker_match_results` row. The online mic
+  ("Me"), speakers already named or marked unknown, and a person already rejected for
+  that speaker are skipped. A new run replaces the open suggestions. Speaker
+  embeddings live only in memory. Always from the meeting's audio (the Indic worker's
+  per-speaker scores cannot leave out faint or overlapping lines).
 - enroll_voice: an enrollment recording (free speech, decrypted from Storage) is
   checked (speech seconds, loudness, clipping, background noise: `voiceprint.judge`)
   and, if accepted, becomes the person's voiceprint (encrypted), made from its
@@ -22,7 +26,6 @@ who did not enroll.
   and speaker; skipped if the name was changed since.
 """
 
-import json
 import logging
 import uuid
 from collections.abc import Callable, Sequence
@@ -35,6 +38,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.models import User
+from smriti_backend.conversations.levels import levels_for
 from smriti_backend.conversations.models import (
     Conversation,
     SpeakerName,
@@ -47,15 +51,25 @@ from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.recordings.parts import current_audio
 from smriti_backend.settings import Settings
 from smriti_backend.speaker_id import crypto
+from smriti_backend.speaker_id.decision import (
+    Decision,
+    Outcome,
+    Speech,
+    decide,
+    overlapping,
+    sort_speech,
+    too_little,
+)
 from smriti_backend.speaker_id.enrollment_admin import notify_enrollment, record_event
 from smriti_backend.speaker_id.labels import effective_labels
-from smriti_backend.speaker_id.matching import candidates, threshold_for
+from smriti_backend.speaker_id.matching import candidates, rules_for
 from smriti_backend.speaker_id.models import (
     EnrollmentKind,
     EnrollmentStatus,
     MeetingAttendee,
     SpeakerEdit,
     SpeakerEditKind,
+    SpeakerMatchResult,
     SpeakerSuggestion,
     SuggestionStatus,
     VoiceEnrollment,
@@ -66,6 +80,7 @@ from smriti_backend.speaker_id.models import (
 )
 from smriti_backend.storage import Storage
 from smriti_worker.asr import SAMPLE_RATE
+from smriti_worker.loudness import level_dbfs
 from smriti_worker.voiceprint import (
     Spans,
     VoiceprintExtractor,
@@ -130,6 +145,32 @@ class SpeakerAudio:
             return None, 0.0
         return np.concatenate(parts), total / SAMPLE_RATE
 
+    def pieces(
+        self, lines: Sequence[TranscriptSegment], piece_seconds: float, max_pieces: int
+    ) -> list[tuple["np.ndarray", float]]:
+        """The lines' speech in time order, cut into sub-segments of `piece_seconds`
+        (a shorter tail is dropped unless it is at least half a piece), at most
+        `max_pieces`, spread evenly over the speech (10.36)."""
+        import numpy as np
+
+        parts = []
+        for line in sorted(lines, key=lambda s: s.start_ms):
+            pcm = self.pcm(line.source) if line.source is not None else None
+            if pcm is not None:
+                parts.append(
+                    pcm[line.start_ms * SAMPLE_RATE // 1000 : line.end_ms * SAMPLE_RATE // 1000]
+                )
+        if not parts:
+            return []
+        joined = np.concatenate(parts)
+        size = max(1, int(piece_seconds * SAMPLE_RATE))
+        cuts = [joined[i : i + size] for i in range(0, len(joined), size)]
+        cuts = [c for c in cuts if len(c) >= size // 2]
+        if len(cuts) > max_pieces:
+            step = len(cuts) / max_pieces
+            cuts = [cuts[int(i * step)] for i in range(max_pieces)]
+        return [(c, len(c) / SAMPLE_RATE) for c in cuts]
+
 
 def _current(db: Session, conversation_id: uuid.UUID) -> Transcript | None:
     return db.scalars(
@@ -140,40 +181,59 @@ def _current(db: Session, conversation_id: uuid.UUID) -> Transcript | None:
     ).first()
 
 
-def precomputed_matches(storage: Storage, diarization_key: str | None) -> dict | None:
-    """Speaker scores a remote provider's result brought (by label), or None."""
-    if not diarization_key or not storage.exists(diarization_key):
-        return None
-    with storage.open(diarization_key) as f:
-        return json.loads(f.read()).get("speaker_matches")
+def _speaker_lines(
+    db: Session, conversation_id: uuid.UUID
+) -> tuple[Transcript | None, list[TranscriptSegment], dict[uuid.UUID, str | None]]:
+    base = _current(db, conversation_id)
+    if base is None:
+        return None, [], {}
+    segments = list(
+        db.scalars(select(TranscriptSegment).where(TranscriptSegment.transcript_id == base.id))
+    )
+    return base, segments, effective_labels(db, segments)
 
 
-def suggestions_from_scores(
-    given: dict,
-    wanted: Sequence[str],
-    rejected: set[tuple[str, uuid.UUID]],
+def clean_speech_by_label(
+    db: Session,
+    segments: Sequence[TranscriptSegment],
+    labels: dict[uuid.UUID, str | None],
+    audio: "SpeakerAudio",
     settings: Settings,
-    threshold: float | None = None,
-) -> list[tuple[str, uuid.UUID, float, float]]:
-    """The same rule as from audio: the best enrolled attendee not rejected for the
-    label, at or above the threshold, with enough speech."""
-    found = []
-    labels = given.get("labels") or {}
-    for label in wanted:
-        entry = labels.get(label)
-        if not entry or float(entry.get("seconds") or 0) < settings.speaker_match_min_seconds:
-            continue
-        scores = [
-            (float(s["score"]), uuid.UUID(s["user_id"]))
-            for s in entry.get("scores") or []
-            if (label, uuid.UUID(s["user_id"])) not in rejected
-        ]
-        if not scores:
-            continue
-        score, user = max(scores)
-        if score >= (settings.speaker_match_threshold if threshold is None else threshold):
-            found.append((label, user, score, float(entry.get("seconds") or 0)))
-    return found
+) -> dict[str, Speech]:
+    """Each speaker's lines sorted into clean speech and what was left out (10.36):
+    low-audio lines (stored levels, else measured here), lines overlapping another
+    speaker on the same track."""
+    stored = levels_for(db, [s.id for s in segments])
+    per_ms = SAMPLE_RATE // 1000
+
+    def level_of(line: TranscriptSegment) -> float | None:
+        if line.id in stored:
+            return stored[line.id]
+        pcm = audio.pcm(line.source) if line.source is not None else None
+        if pcm is None:
+            return None
+        return level_dbfs(pcm[line.start_ms * per_ms : line.end_ms * per_ms])
+
+    overlaps = overlapping(segments, labels, lambda s: s.source)
+    by_label: dict[str, list[TranscriptSegment]] = {}
+    for s in segments:
+        if labels.get(s.id):
+            by_label.setdefault(labels[s.id], []).append(s)  # type: ignore[index]
+    return {
+        label: sort_speech(
+            lines,
+            overlaps=overlaps,
+            level_of=level_of,
+            low_audio_dbfs=settings.low_audio_dbfs,
+        )
+        for label, lines in by_label.items()
+    }
+
+
+def _scores(voice: list[float] | None, voices: dict[uuid.UUID, list[float]]) -> dict:
+    if voice is None:
+        return {}
+    return {user: cosine(voice, print_) for user, print_ in voices.items()}
 
 
 def identify_speakers(
@@ -183,16 +243,14 @@ def identify_speakers(
     settings: Settings,
     extractor: VoiceprintExtractor,
 ) -> int:
-    """Suggestions for this meeting's speakers; returns how many were made."""
+    """Suggestions for this meeting's speakers, only when clear (10.36); every speaker
+    looked at gets a `speaker_match_results` row (suggested, or unknown with the
+    reason). Returns how many were suggested."""
     with sessions() as db:
         conversation = db.get(Conversation, conversation_id)
-        base = _current(db, conversation_id)
+        base, segments, labels = _speaker_lines(db, conversation_id)
         if conversation is None or base is None or base.kind != TranscriptKind.DIARIZED:
             return 0
-        segments = list(
-            db.scalars(select(TranscriptSegment).where(TranscriptSegment.transcript_id == base.id))
-        )
-        labels = effective_labels(db, segments)
         named = set(
             db.scalars(
                 select(SpeakerName.speaker_label).where(
@@ -222,11 +280,12 @@ def identify_speakers(
         enrolled = list(
             db.execute(
                 select(VoiceProfile.user_id, VoiceProfile.embedding_encrypted).where(
-                    VoiceProfile.user_id.in_(people)
+                    VoiceProfile.user_id.in_(people),
+                    VoiceProfile.model == extractor.model_name,
                 )
             )
         )
-        threshold = threshold_for(scope, settings)
+        rules = rules_for(db, conversation_id, scope, settings)
         wanted = sorted(
             {
                 lb
@@ -238,42 +297,31 @@ def identify_speakers(
             }
         )
         audio = SpeakerAudio(db, storage, conversation_id)
+        speech = clean_speech_by_label(db, segments, labels, audio, settings)
         transcript_id = base.id
-        base_output_key = base.raw_output_key
     voices: dict[uuid.UUID, list[float]] = {}
-    found: list[tuple[str, uuid.UUID, float, float]] = []
-    model_name = extractor.model_name
-    given = precomputed_matches(storage, base_output_key)
-    if given is not None and sorted(given.get("attendees") or []) == sorted(
-        str(user_id) for user_id, _ in enrolled
-    ):
-        # The Indic worker embedded each speaker and the app scored them against the
-        # same enrolled attendees when the result arrived (10.17): no audio needed.
-        model_name = str(given.get("model") or model_name)
-        found = suggestions_from_scores(given, wanted, rejected, settings, threshold)
-        voices = {user_id: [] for user_id, _ in enrolled}
-    elif enrolled and crypto.enabled(settings):
+    if enrolled and crypto.enabled(settings):
         voices = {
             user_id: crypto.decrypt_vector(blob, user_id, settings) for user_id, blob in enrolled
         }
-    for label in wanted if voices and given is None else []:
-        lines = [s for s in segments if labels[s.id] == label]
-        pcm, seconds = audio.speech(lines, settings.speaker_match_max_seconds)
-        if pcm is None or seconds < settings.speaker_match_min_seconds:
-            continue  # too little speech: unknown
-        voice = extractor.embed(pcm)
-        if voice is None:
+    decisions: dict[str, tuple[Decision, Speech]] = {}
+    for label in wanted:
+        heard = speech.get(label) or Speech()
+        mine = {u: v for u, v in voices.items() if (label, u) not in rejected}
+        if not mine or too_little(heard, rules) is not None:
+            decisions[label] = (decide(mine and {u: 0.0 for u in mine}, [], heard, rules), heard)
             continue
-        scores = [
-            (cosine(voice, print_), user)
-            for user, print_ in voices.items()
-            if (label, user) not in rejected
+        pcm, _ = audio.speech(heard.clean, settings.speaker_match_max_seconds)
+        whole = _scores(extractor.embed(pcm) if pcm is not None else None, mine)
+        pieces = [
+            (seconds, _scores(extractor.embed(piece), mine))
+            for piece, seconds in audio.pieces(
+                heard.clean, settings.speaker_match_piece_seconds, settings.speaker_match_max_pieces
+            )
         ]
-        if not scores:
-            continue
-        score, user = max(scores)
-        if score >= threshold:
-            found.append((label, user, score, seconds))
+        decisions[label] = (decide(whole, pieces, heard, rules), heard)
+    found = [(lb, d) for lb, (d, _) in decisions.items() if d.outcome == Outcome.SUGGESTED]
+    run_id = uuid.uuid4()
     with sessions.begin() as db:
         for old in db.scalars(
             select(SpeakerSuggestion).where(
@@ -282,20 +330,51 @@ def identify_speakers(
             )
         ):
             old.status = SuggestionStatus.SUPERSEDED
-        for label, user, score, seconds in found:
+        for label, (d, heard) in decisions.items():
+            db.add(
+                SpeakerMatchResult(
+                    conversation_id=conversation_id,
+                    transcript_id=transcript_id,
+                    run_id=run_id,
+                    speaker_label=label,
+                    outcome=d.outcome.value,
+                    reason=d.reason.value if d.reason else None,
+                    best_user_id=d.best_user,
+                    best_score=d.best_score,
+                    second_user_id=d.second_user,
+                    second_score=d.second_score,
+                    threshold=d.threshold if d.threshold is not None else rules.threshold,
+                    margin=d.margin if d.margin is not None else rules.margin,
+                    consistency=d.consistency,
+                    total_seconds=round(heard.total_seconds, 1),
+                    clean_seconds=round(heard.clean_seconds, 1),
+                    faint_seconds=round(heard.faint_seconds, 1),
+                    overlap_seconds=round(heard.overlap_seconds, 1),
+                    unclear_seconds=round(heard.unclear_seconds, 1),
+                    candidates=len(voices),
+                    scope=scope,
+                    model=extractor.model_name,
+                )
+            )
+        for label, d in found:
+            assert d.best_user is not None and d.best_score is not None
             db.add(
                 SpeakerSuggestion(
                     conversation_id=conversation_id,
                     transcript_id=transcript_id,
                     speaker_label=label,
-                    user_id=user,
-                    score=score,
-                    threshold=threshold,
-                    seconds=round(seconds, 1),
-                    model=model_name,
+                    user_id=d.best_user,
+                    score=d.best_score,
+                    threshold=d.threshold or rules.threshold,
+                    seconds=round(decisions[label][1].clean_seconds, 1),
+                    model=extractor.model_name,
                     status=SuggestionStatus.PENDING,
                 )
             )
+        reasons: dict[str, int] = {}
+        for d, _ in decisions.values():
+            if d.reason is not None:
+                reasons[d.reason.value] = reasons.get(d.reason.value, 0) + 1
         record(
             db,
             actor_id=None,
@@ -307,13 +386,17 @@ def identify_speakers(
                 "enrolled_attendees": len(voices),
                 "scope": scope,
                 "suggested": len(found),
-                "threshold": threshold,
+                "unknown": reasons,
+                "threshold": rules.threshold,
+                "margin": rules.margin,
+                "min_speech": rules.min_speech,
             },
         )
     logger.info(
-        "conversation %s: %d of %d speakers suggested (compared with %d enrolled, %s, "
-        "threshold %.2f)",
-        conversation_id, len(found), len(wanted), len(voices), scope, threshold,
+        "conversation %s: %d of %d speakers suggested, unknown %s (compared with %d "
+        "enrolled, %s, threshold %.2f, margin %.2f)",
+        conversation_id, len(found), len(wanted), reasons, len(voices), scope,
+        rules.threshold, rules.margin,
     )  # fmt: skip
     return len(found)
 

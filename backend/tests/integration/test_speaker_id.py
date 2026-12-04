@@ -21,6 +21,7 @@ from smriti_backend.access.models import AccessLevel, ConversationAccess
 from smriti_backend.actions.models import ActionPoint, ActionPointAssignee
 from smriti_backend.audit.models import AuditLog
 from smriti_backend.auth.models import Role
+from smriti_backend.conversations.levels import SegmentLevel
 from smriti_backend.conversations.models import (
     Conversation,
     MeetingType,
@@ -36,6 +37,7 @@ from smriti_backend.orgs import config
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id import crypto, voice_api
+from smriti_backend.speaker_id.editor import latest_results
 from smriti_backend.speaker_id.evaluation import suggestion_quality
 from smriti_backend.speaker_id.models import (
     EnrollInvite,
@@ -43,6 +45,7 @@ from smriti_backend.speaker_id.models import (
     MeetingAttendee,
     SegmentSpeakerOverride,
     SpeakerEdit,
+    SpeakerMatchResult,
     SpeakerSuggestion,
     SuggestionOutcome,
     SuggestionStatus,
@@ -105,6 +108,8 @@ def wav(tones: list[tuple[int, float]]) -> bytes:
 def voiceprint_key(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VOICEPRINT_KEY", KEY)
     monkeypatch.setenv("SPEAKER_MATCH_THRESHOLD", "0.5")
+    # The synthetic lines are 9 s long: clean speech needed for a suggestion (10.36).
+    monkeypatch.setenv("SPEAKER_MATCH_MIN_SPEECH", "5")
     monkeypatch.setenv("VOICE_ENROLL_MIN_SPEECH_SECONDS", "5")
     monkeypatch.setenv("ENROLL_INVITE_AFTER_MEETINGS", "3")
     get_settings.cache_clear()
@@ -1007,3 +1012,134 @@ def test_without_attendees_everyone_enrolled_in_the_organization_is_compared_mor
     assert identify(sessions, storage, cid) == 1
     view = editor(client, world["owner"], cid)
     assert speaker(view, "Speaker 2")["suggestion"] is None
+
+
+# --- suggest only when clear (10.36) -------------------------------------------------------
+
+
+def results(sessions: sessionmaker[Session], cid: uuid.UUID) -> dict[str, SpeakerMatchResult]:
+    with sessions() as db:
+        return latest_results(db, cid)
+
+
+def test_every_speaker_gets_a_result_and_unknown_ones_their_reason(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert identify(sessions, storage, world["cid"]) == 1
+    found = results(sessions, world["cid"])
+    assert found["Speaker 1"].outcome == "suggested" and found["Speaker 1"].clean_seconds == 18
+    # Speaker 2 sounds like Ravi, who is not an attendee: nobody enrolled is close.
+    assert (found["Speaker 2"].outcome, found["Speaker 2"].reason) == ("unknown", "not_enrolled")
+    view = editor(client, world["owner"], world["cid"])
+    two = speaker(view, "Speaker 2")["match"]
+    assert two["message"] == "Unknown: does not match anyone enrolled"
+    assert two["score"] == pytest.approx(0.0) and two["threshold"] == 0.5
+    assert speaker(view, "Speaker 1")["match"]["outcome"] == "suggested"
+    assert "embedding" not in str(view).lower()
+
+    # 10 s of clean speech needed: the 9 s speakers are now "not enough speech".
+    monkeypatch.setenv("SPEAKER_MATCH_MIN_SPEECH", "10")
+    get_settings.cache_clear()
+    assert identify(sessions, storage, world["cid"]) == 1
+    view = editor(client, world["owner"], world["cid"])
+    assert speaker(view, "Speaker 3")["match"]["message"] == (
+        "Unknown: not enough clear speech to recognise the voice"
+    )
+    with sessions() as db:
+        audit = db.scalars(
+            select(AuditLog)
+            .where(AuditLog.resource_type == "speaker_suggestions")
+            .order_by(AuditLog.occurred_at.desc())
+        ).first()
+        assert audit is not None and audit.details["unknown"] == {"not_enough_speech": 2}
+
+
+def test_a_voice_close_to_two_people_is_could_be_either(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    with sessions.begin() as db:
+        db.add(
+            MeetingAttendee(
+                conversation_id=world["cid"], user_id=world["ravi"].id, display_name="ravi"
+            )
+        )
+        profile = db.get(VoiceProfile, world["ravi"].id)
+        assert profile is not None  # Ravi's voice is nearly Asha's: 0.95 against her tone
+        profile.embedding_encrypted = crypto.encrypt_vector(
+            [0.95, 0.312, 0.0], world["ravi"].id, get_settings()
+        )
+    assert identify(sessions, storage, world["cid"]) == 0
+    one = speaker(editor(client, world["owner"], world["cid"]), "Speaker 1")
+    assert one["suggestion"] is None
+    assert one["match"]["reason"] == "ambiguous" and one["match"]["could_be"] == ["asha", "ravi"]
+    assert one["match"]["message"] == "Unknown: could be asha or ravi"
+
+
+def test_two_voices_under_one_label_are_mixed_voices(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    with sessions.begin() as db:
+        db.add(
+            MeetingAttendee(
+                conversation_id=world["cid"], user_id=world["ravi"].id, display_name="ravi"
+            )
+        )
+    # Speaker 1's second line is Ravi's voice: diarization put two people under one label.
+    storage.save(
+        f"conversations/{world['cid']}/audio/mic.wav",
+        wav([(200, 10.0), (700, 10.0), (400, 10.0), (700, 10.0)]),
+        overwrite=True,
+    )
+    assert identify(sessions, storage, world["cid"]) == 0
+    one = results(sessions, world["cid"])["Speaker 1"]
+    assert one.reason == "mixed_voices" and one.consistency == pytest.approx(0.5, abs=0.15)
+    view = editor(client, world["owner"], world["cid"])
+    assert speaker(view, "Speaker 1")["match"]["message"] == "Unknown: mixed voices, please split"
+
+
+def test_faint_lines_do_not_count_and_say_too_faint(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    with sessions.begin() as db:
+        for seg_id in (world["segs"][0], world["segs"][2]):  # both of Speaker 1's lines
+            db.add(SegmentLevel(segment_id=seg_id, conversation_id=world["cid"], level_dbfs=-52))
+    assert identify(sessions, storage, world["cid"]) == 0
+    one = results(sessions, world["cid"])["Speaker 1"]
+    assert (one.reason, one.clean_seconds, one.faint_seconds) == ("too_faint", 0, 18)
+    view = editor(client, world["owner"], world["cid"])
+    assert (
+        speaker(view, "Speaker 1")["match"]["message"]
+        == "Unknown: too faint to recognise the voice"
+    )
+
+
+def test_a_new_run_shows_only_its_own_results(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    identify(sessions, storage, world["cid"])
+    with sessions.begin() as db:
+        db.add(
+            SegmentLevel(segment_id=world["segs"][0], conversation_id=world["cid"], level_dbfs=-52)
+        )
+        db.add(
+            SegmentLevel(segment_id=world["segs"][2], conversation_id=world["cid"], level_dbfs=-52)
+        )
+    identify(sessions, storage, world["cid"])
+    one = speaker(editor(client, world["owner"], world["cid"]), "Speaker 1")
+    assert one["suggestion"] is None and one["match"]["reason"] == "too_faint"

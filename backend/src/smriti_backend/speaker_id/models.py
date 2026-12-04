@@ -285,3 +285,45 @@ class EnrollInvite(OrgScoped, Base):
     )
     meetings: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class SpeakerMatchResult(OrgScoped, Base):
+    """What one matching run decided for one speaker (10.36): suggested, or unknown
+    with the reason (`decision.Reason`), and the numbers behind it. Never a
+    voiceprint or an embedding; people only as user ids. The newest run per meeting
+    is the one shown (speaker editor) and counted (dashboard)."""
+
+    __tablename__ = "speaker_match_results"
+    __table_args__ = (Index("ix_speaker_match_results_run", "conversation_id", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE")
+    )
+    transcript_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("transcripts.id", ondelete="CASCADE")
+    )
+    run_id: Mapped[uuid.UUID] = mapped_column(index=True)
+    speaker_label: Mapped[str] = mapped_column(String(100))
+    outcome: Mapped[str] = mapped_column(String(20))
+    reason: Mapped[str | None] = mapped_column(String(30))
+    best_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    best_score: Mapped[float | None] = mapped_column(Float)
+    second_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    second_score: Mapped[float | None] = mapped_column(Float)
+    threshold: Mapped[float | None] = mapped_column(Float)
+    margin: Mapped[float | None] = mapped_column(Float)
+    consistency: Mapped[float | None] = mapped_column(Float)
+    total_seconds: Mapped[float] = mapped_column(Float)
+    clean_seconds: Mapped[float] = mapped_column(Float)
+    faint_seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    overlap_seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    unclear_seconds: Mapped[float] = mapped_column(Float, default=0.0)
+    candidates: Mapped[int] = mapped_column(Integer)
+    scope: Mapped[str] = mapped_column(String(20))
+    model: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

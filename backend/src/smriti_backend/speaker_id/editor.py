@@ -16,6 +16,7 @@ from smriti_backend.speaker_id.models import (
     MeetingAttendee,
     SpeakerEdit,
     SpeakerEditKind,
+    SpeakerMatchResult,
     SpeakerSuggestion,
     SuggestionStatus,
     VoiceProfile,
@@ -31,6 +32,74 @@ class SuggestionOut(BaseModel):
     threshold: float
 
 
+class MatchOut(BaseModel):
+    """Why a speaker was or was not suggested (10.36). Numbers and names of enrolled
+    candidates only (never a voiceprint)."""
+
+    outcome: str  # suggested | unknown
+    # not_enough_speech | too_faint | not_enrolled | ambiguous | mixed_voices
+    reason: str | None
+    message: str | None
+    score: float | None
+    second_score: float | None
+    # ambiguous: the two people it could be
+    could_be: list[str] = []
+    threshold: float | None
+    margin: float | None
+    consistency: float | None
+    clean_seconds: float
+    total_seconds: float
+
+
+MESSAGES = {
+    "not_enough_speech": "Unknown: not enough clear speech to recognise the voice",
+    "too_faint": "Unknown: too faint to recognise the voice",
+    "not_enrolled": "Unknown: does not match anyone enrolled",
+    "ambiguous": "Unknown: could be {a} or {b}",
+    "mixed_voices": "Unknown: mixed voices, please split",
+}
+
+
+def latest_results(db: Session, conversation_id: uuid.UUID) -> dict[str, SpeakerMatchResult]:
+    """The newest matching run's result per speaker."""
+    newest = db.scalar(
+        select(SpeakerMatchResult.run_id)
+        .where(SpeakerMatchResult.conversation_id == conversation_id)
+        .order_by(SpeakerMatchResult.created_at.desc())
+        .limit(1)
+    )
+    if newest is None:
+        return {}
+    return {
+        r.speaker_label: r
+        for r in db.scalars(select(SpeakerMatchResult).where(SpeakerMatchResult.run_id == newest))
+    }
+
+
+def match_out(r: SpeakerMatchResult, names: dict[uuid.UUID, str]) -> MatchOut:
+    could_be = (
+        [names.get(r.best_user_id, "?"), names.get(r.second_user_id, "?")]
+        if r.reason == "ambiguous" and r.best_user_id and r.second_user_id
+        else []
+    )
+    message = MESSAGES.get(r.reason or "")
+    if message and could_be:
+        message = message.format(a=could_be[0], b=could_be[1])
+    return MatchOut(
+        outcome=r.outcome,
+        reason=r.reason,
+        message=message,
+        score=round(r.best_score, 3) if r.best_score is not None else None,
+        second_score=round(r.second_score, 3) if r.second_score is not None else None,
+        could_be=could_be,
+        threshold=r.threshold,
+        margin=r.margin,
+        consistency=r.consistency,
+        clean_seconds=r.clean_seconds,
+        total_seconds=r.total_seconds,
+    )
+
+
 class SpeakerOut(BaseModel):
     label: str
     source: str | None
@@ -43,6 +112,8 @@ class SpeakerOut(BaseModel):
     suggestion: SuggestionOut | None
     # Other speakers matched to the same person: probably one speaker split in two.
     merge_with: list[str] = []
+    # The newest voice matching result: suggested, or unknown with the reason (10.36).
+    match: MatchOut | None = None
 
 
 class AttendeeOut(BaseModel):
@@ -116,11 +187,13 @@ def _editor_view(db: Session, conversation: Conversation) -> EditorOut:
             .order_by(SpeakerSuggestion.created_at)
         )
     }
+    results = latest_results(db, conversation.id)
+    wanted_users = {s.user_id for s in suggestions.values()} | {
+        u for r in results.values() for u in (r.best_user_id, r.second_user_id) if u
+    }
     users = {
         u.id: u.display_name or u.username
-        for u in db.scalars(
-            select(User).where(User.id.in_({s.user_id for s in suggestions.values()}))
-        )
+        for u in db.scalars(select(User).where(User.id.in_(wanted_users)))
     }
     by_person: dict[uuid.UUID, list[str]] = defaultdict(list)
     for label, s in suggestions.items():
@@ -163,6 +236,9 @@ def _editor_view(db: Session, conversation: Conversation) -> EditorOut:
                 merge_with=sorted(
                     {x for x in by_person.get(person, []) if x != label} if person else set()
                 ),
+                match=match_out(results[label], users)
+                if label in results and state == "unconfirmed"
+                else None,
             )
         )
     return EditorOut(
