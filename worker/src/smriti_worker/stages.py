@@ -360,7 +360,12 @@ def purge_files(payload: dict[str, Any]) -> None:
 def evaluate_summary(payload: dict[str, Any]) -> None:
     """The separate evaluator: each summary item against its cited lines (9.2)."""
     try:
-        run_evaluation(_conversation_id(payload), get_sessionmaker(), get_gateway())
+        run_evaluation(
+            _conversation_id(payload),
+            get_sessionmaker(),
+            get_gateway(),
+            get_settings().summary_parallel,
+        )
     except (LLMConfigError, PromptError) as exc:
         raise PermanentError(str(exc)) from exc
 

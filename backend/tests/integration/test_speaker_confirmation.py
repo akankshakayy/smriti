@@ -176,7 +176,7 @@ def test_naming_a_speaker_does_not_run_the_llm_stages_again(
             )
 
     before = llm_jobs()
-    for label, name in (("Speaker 2", "Priya Sharma"), ("Speaker 1", "Alice")):
+    for label, name in (("Speaker 2", "Priya Sharma"), ("Speaker 3", "Anil K")):
         r = client.put(
             f"/conversations/{world['cid']}/speakers/{label}",
             json={"display_name": name}, headers=world["alice"].headers,

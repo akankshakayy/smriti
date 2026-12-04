@@ -158,7 +158,7 @@ def test_stores_cited_items_and_drops_the_unsupported(
     assert summary_id is not None
     # The LLM saw the current (diarized) version, with speaker labels, not UUIDs.
     prompt = llm.calls[0][1]["content"]
-    assert "Speaker 2 (mic):\n[S2] Priya will send the deck by Friday." in prompt
+    assert "[S2] 00:00:04 Speaker 2, mic: Priya will send the deck by Friday." in prompt
     assert str(segment_ids[0]) not in prompt
     with sessions() as session:
         summary = session.get(Summary, summary_id)
@@ -202,7 +202,7 @@ def test_stores_cited_items_and_drops_the_unsupported(
     # The snapshot in the database holds the exact prompt, its sources and the reply.
     assert snapshot.messages == llm.calls[0]
     assert (snapshot.conversation_id, snapshot.status) == (conversation_id, SnapshotStatus.OK)
-    assert (snapshot.template_name, snapshot.template_version) == ("summary.extract", 8)
+    assert (snapshot.template_name, snapshot.template_version) == ("summary.extract", 6)
     assert [c["id"] for c in snapshot.context] == [str(s) for s in segment_ids]
     assert snapshot.output == llm.replies[0]
     assert stored["refs"]["S2"] == str(segment_ids[1])

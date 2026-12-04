@@ -11,6 +11,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape
 
 import pytest
 from sqlalchemy import select
@@ -18,7 +19,6 @@ from sqlalchemy.orm import Session, sessionmaker
 
 import smriti_worker.stages as stages
 from smriti_backend.auth.service import create_local_user
-from smriti_backend.context.compact import compact_transcript
 from smriti_backend.context.models import GlossaryTerm
 from smriti_backend.conversations.models import (
     Conversation,
@@ -53,15 +53,15 @@ LINES = [
 ]
 
 
-def test_with_the_engine_off_the_prompt_is_exactly_summary_extract_v8() -> None:
+def test_with_the_engine_off_the_prompt_is_exactly_summary_extract_v6() -> None:
     gateway, client, _ = fake_gateway([REPLY])
 
     summarize_lines(LINES, gateway, 12_000, "English")  # no builder: the default
 
-    expected = get_prompt("summary.extract", 8).render(
+    expected = get_prompt("summary.extract", 6).render(
         max_points="8",
         language="English",
-        transcript=compact_transcript(line.compact() for line in LINES),
+        transcript="\n".join(escape(line.render()) for line in LINES),
     )
     assert client.calls == [expected.messages]
     sent = json.dumps(client.calls[0], ensure_ascii=False).encode()

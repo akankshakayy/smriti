@@ -129,3 +129,71 @@ def test_a_reply_that_is_not_json_is_retried(world: dict, sessions: sessionmaker
         run(sessions, world["cid"], ScriptedChatClient(["all good"]))
     with sessions() as db:
         assert db.get(Summary, world["summary"]).evaluated_at is None  # type: ignore[union-attr]
+
+
+class FirstEmptyLLM(JudgeLLM):
+    """Replies with no verdicts at all `empty` times, then judges like JudgeLLM."""
+
+    def __init__(self, empty: int) -> None:
+        super().__init__()
+        self.empty = empty
+
+    def complete_json(self, messages: list[Message]) -> ChatResult:
+        if len(self.calls) < self.empty:
+            self.calls.append(messages)
+            return ChatResult(json.dumps({"verdicts": []}), 100, 20, "stop")
+        return super().complete_json(messages)
+
+
+def test_a_reply_with_no_verdicts_is_asked_again_once(
+    world: dict, sessions: sessionmaker[Session]
+) -> None:
+    """Plan 10.34: an empty reply is a failed reply, not a judgement; the items are
+    not hidden because of it unless the second reply is empty too."""
+    llm = FirstEmptyLLM(empty=1)
+    assert run(sessions, world["cid"], llm) == pytest.approx(0.3333, abs=1e-3)
+    assert len(llm.calls) == 2
+    with sessions() as db:
+        assert {i.text: i.verdict for i in db.scalars(select(SummaryItem))}["Launch planning"] == (
+            "supported"
+        )
+
+
+def test_two_empty_replies_leave_every_item_unsupported(
+    world: dict, sessions: sessionmaker[Session]
+) -> None:
+    llm = FirstEmptyLLM(empty=2)
+    assert run(sessions, world["cid"], llm) == 0.0
+    assert len(llm.calls) == 2  # asked again once, not more
+    with sessions() as db:
+        assert {i.verdict for i in db.scalars(select(SummaryItem))} == {"unsupported"}
+
+
+def test_batches_are_checked_side_by_side_with_the_same_verdicts(
+    client: TestClient, make_actor: MakeActor, sessions: sessionmaker[Session]
+) -> None:
+    """More items than one batch, three batches at once: every item gets its own
+    batch's verdict, whatever order the replies come back in."""
+    from smriti_backend.summaries import evaluator
+
+    alice = make_actor("alice")
+    cid = create(client, alice)
+    raw_id, segs = add_version(sessions, cid, TranscriptKind.RAW_ASR)
+    add_summary(sessions, cid, raw_id, segs)
+    llm = JudgeLLM()
+    original = evaluator.BATCH
+    evaluator.BATCH = 1  # three items: three batches
+    try:
+        rate = evaluate_summary(
+            uuid.UUID(cid), sessions, LLMGateway(llm, PostgresSnapshotStore(sessions)), parallel=3
+        )
+    finally:
+        evaluator.BATCH = original
+    # The commitment's batch gets no verdict: asked again once.
+    assert rate == pytest.approx(0.3333, abs=1e-3) and len(llm.calls) == 4
+    with sessions() as db:
+        assert {i.text: i.verdict for i in db.scalars(select(SummaryItem))} == {
+            "Launch planning": "supported",
+            "Launch in March": "partial",
+            "Send the deck": "unsupported",
+        }

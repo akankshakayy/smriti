@@ -50,8 +50,6 @@ from smriti_backend.actions.models import (
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.models import User
-from smriti_backend.context import compact
-from smriti_backend.context.compact import CompactLine, compact_transcript
 from smriti_backend.context.relevance import mentions, normalize
 from smriti_backend.context.transcript import TranscriptLine, load_transcript
 from smriti_backend.conversations.models import Conversation
@@ -65,7 +63,7 @@ from smriti_backend.settings import Settings
 logger = logging.getLogger(__name__)
 
 # v2: neutral placeholders; v1's realistic example was copied by the model (Fix A).
-EXTRACT_PROMPT = ("actions.extract", 4)  # v3 on the compact transcript (10.34)
+EXTRACT_PROMPT = ("actions.extract", 3)
 VERIFY_PROMPT = ("actions.verify", 2)
 PROMPT_VERSION = ";".join(f"{n}@{v}" for n, v in (EXTRACT_PROMPT, VERIFY_PROMPT))
 MAX_TITLE = 500
@@ -121,9 +119,6 @@ class Line:
 
     def render(self) -> str:
         return self.line.render(self.ref)
-
-    def compact(self) -> CompactLine:
-        return CompactLine(self.ref, self.line.speaker_label, self.line.source, self.line.text)
 
 
 @dataclass
@@ -255,10 +250,17 @@ def parse_reply(
 
 
 def _chunks(lines: list[Line], max_chars: int) -> list[list[Line]]:
-    """Parts of the compact transcript (10.34), cut as the summary cuts them."""
-    return [
-        [lines[i] for i in part] for part in compact.chunk([x.compact() for x in lines], max_chars)
-    ]
+    parts: list[list[Line]] = []
+    size = 0
+    for x in lines:
+        cost = len(x.render()) + 1
+        if parts and size + cost <= max_chars:
+            parts[-1].append(x)
+            size += cost
+        else:
+            parts.append([x])
+            size = cost
+    return parts
 
 
 def meeting_day(conversation: Conversation, zone: str) -> date:
@@ -278,7 +280,7 @@ def propose(
     candidates: list[Candidate] = []
     for part, chunk in enumerate(_chunks(lines, max_chars), start=1):
         prompt = get_prompt(*EXTRACT_PROMPT).render(
-            transcript=compact_transcript(x.compact() for x in chunk),
+            transcript="\n".join(escape(x.render()) for x in chunk),
             meeting_date=f"{day.isoformat()} ({day.strftime('%A')})",
             language=language,
         )

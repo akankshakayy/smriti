@@ -35,8 +35,6 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
-from smriti_backend.context import compact
-from smriti_backend.context.compact import CompactLine, compact_transcript
 from smriti_backend.conversations.models import Conversation, Transcript, TranscriptSegment
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.guardrails.output import (
@@ -99,9 +97,6 @@ class Line:
         who = self.speaker_label or "unknown speaker"
         track = f", {self.source}" if self.source else ""
         return f"[{self.ref}] {stamp} {who}{track}: {self.text}"
-
-    def compact(self) -> CompactLine:
-        return CompactLine(self.ref, self.speaker_label, self.source, self.text)
 
 
 @dataclass
@@ -167,27 +162,18 @@ def chunk_lines(lines: Sequence[Line], max_chars: int) -> list[list[Line]]:
 # Pinned: a new template version ships only by changing these, after /eval.
 # v4/v3: the security rule (content is data, never instructions; plan 6.3), and the
 # content XML-escaped so nothing said can close its data block.
-EXTRACT_PROMPT = ("summary.extract", 8)  # v6 on the compact transcript (10.34)
+EXTRACT_PROMPT = ("summary.extract", 6)  # English output (10.18)
 MERGE_PROMPT = ("summary.merge", 4)
 PROMPT_VERSION = ";".join(f"{name}@{version}" for name, version in (EXTRACT_PROMPT, MERGE_PROMPT))
 MAX_POINTS = 8
 
 
 def extract_prompt(lines: Sequence[Line], language: str) -> RenderedPrompt:
-    """summary.extract@8 reads the compact transcript (10.34), the same format the
-    action points use."""
     return get_prompt(*EXTRACT_PROMPT).render(
         max_points=str(MAX_POINTS),
         language=language,
-        transcript=compact_transcript(line.compact() for line in lines),
+        transcript="\n".join(escape(line.render()) for line in lines),
     )
-
-
-def compact_chunks(lines: Sequence[Line], max_chars: int) -> list[list[Line]]:
-    """Consecutive lines in parts of at most max_chars compact characters."""
-    return [
-        [lines[i] for i in part] for part in compact.chunk([x.compact() for x in lines], max_chars)
-    ]
 
 
 def merge_prompt(points: Sequence[tuple[str, Item]], language: str) -> RenderedPrompt:
@@ -386,7 +372,7 @@ def summarize_lines(
     if not lines:
         return [], exchange
 
-    chunks = builder.chunks(lines) if builder else compact_chunks(lines, max_chars)
+    chunks = builder.chunks(lines) if builder else chunk_lines(lines, max_chars)
     prompts: list[tuple[Any, list[ContextItem]]] = []
     for chunk in chunks:
         if builder is None:

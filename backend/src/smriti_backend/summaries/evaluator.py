@@ -13,12 +13,15 @@ from. The verdicts:
 
 Each item stores its verdict, the reason and the evaluator's snapshot. The summary
 stores its pass rate (supported / items) and when it was evaluated. An item the
-evaluator gives no verdict for counts as unsupported (no evidence of support).
+evaluator gives no verdict for counts as unsupported (no evidence of support); a
+reply with no verdict for any item of its batch is asked again once first (10.34).
+Batches of `BATCH` items are checked `parallel` at a time (10.34: time, not tokens).
 Evaluating an already evaluated summary does nothing.
 """
 
 import logging
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 from xml.sax.saxutils import escape, quoteattr
@@ -73,7 +76,10 @@ def _verdicts(reply: str, ids: list[str]) -> dict[str, tuple[str, str]]:
 
 
 def evaluate_summary(
-    conversation_id: uuid.UUID, sessions: sessionmaker[Session], gateway: LLMGateway
+    conversation_id: uuid.UUID,
+    sessions: sessionmaker[Session],
+    gateway: LLMGateway,
+    parallel: int = 1,
 ) -> float | None:
     """Evaluate the current summary's items. Returns the pass rate, or None if there
     is no summary, it has no items, or it was already evaluated."""
@@ -115,9 +121,7 @@ def evaluate_summary(
     if not work:
         return None
 
-    results: dict[uuid.UUID, tuple[str, str, uuid.UUID | None]] = {}
-    for start in range(0, len(work), BATCH):
-        batch = work[start : start + BATCH]
+    def check(batch: list[Any]) -> list[tuple[uuid.UUID, tuple[str, str, uuid.UUID | None]]]:
         ids = [f"I{n}" for n in range(1, len(batch) + 1)]
         blocks = []
         for key, (_, kind, text, owner, due, segs) in zip(ids, batch, strict=True):
@@ -134,18 +138,38 @@ def evaluate_summary(
                 f"<statement>{escape(statement)}</statement>\n"
                 f"<evidence>\n{evidence or '(no lines)'}\n</evidence>\n</item>"
             )
-        completion = gateway.complete_json(
-            get_prompt(*EVALUATE_PROMPT).render(items="\n".join(blocks)),
-            purpose="summary.evaluate",
-            conversation_id=conversation_id,
-            context=[
-                ContextItem("summary_item", str(b[0]), k) for k, b in zip(ids, batch, strict=True)
-            ],
-        )
-        verdicts = _verdicts(completion.text, ids)
-        for key, (item_id, *_rest) in zip(ids, batch, strict=True):
-            verdict, reason = verdicts.get(key, ("unsupported", "the evaluator gave no verdict"))
-            results[item_id] = (verdict, reason, completion.snapshot_id)
+        prompt = get_prompt(*EVALUATE_PROMPT).render(items="\n".join(blocks))
+        context = [
+            ContextItem("summary_item", str(b[0]), k) for k, b in zip(ids, batch, strict=True)
+        ]
+        for _attempt in range(2):
+            completion = gateway.complete_json(
+                prompt,
+                purpose="summary.evaluate",
+                conversation_id=conversation_id,
+                context=context,
+            )
+            verdicts = _verdicts(completion.text, ids)
+            if verdicts:
+                break
+            # No verdict for any item: a failed reply, not a judgement. Asked once more.
+            logger.warning(
+                "conversation %s: evaluator gave no verdicts, asking again", conversation_id
+            )
+        return [
+            (
+                item_id,
+                (*verdicts.get(key, ("unsupported", "the evaluator gave no verdict")),
+                 completion.snapshot_id),
+            )
+            for key, (item_id, *_rest) in zip(ids, batch, strict=True)
+        ]  # fmt: skip
+
+    batches = [work[i : i + BATCH] for i in range(0, len(work), BATCH)]
+    with ThreadPoolExecutor(max_workers=max(1, min(parallel, len(batches)))) as pool:
+        results: dict[uuid.UUID, tuple[str, str, uuid.UUID | None]] = {
+            item_id: result for done in pool.map(check, batches) for item_id, result in done
+        }
 
     with sessions.begin() as db:
         summary = db.get(Summary, summary_id, with_for_update=True)
