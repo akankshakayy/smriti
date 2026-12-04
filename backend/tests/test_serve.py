@@ -32,3 +32,16 @@ def test_without_a_web_build_only_the_api_is_served(tmp_path: Path) -> None:
     client = TestClient(create_served_app(tmp_path / "missing"))
     assert client.get("/").status_code == 404
     assert client.get("/api/auth/me").status_code == 401
+
+
+def test_hashed_assets_are_cached_and_the_page_is_always_revalidated(tmp_path: Path) -> None:
+    """After a deploy phones must load the new page: index.html (and every client
+    route that returns it) is revalidated, hashed assets are cached for a year."""
+    client = TestClient(create_served_app(web_build(tmp_path)))
+    assert client.get("/assets/app.js").headers["cache-control"] == (
+        "public, max-age=31536000, immutable"
+    )
+    for route in ("/", "/index.html", "/conversations/123"):
+        assert client.get(route).headers["cache-control"] == "no-cache", route
+    # A missing asset is not cached as if it were the page (it gets index.html, revalidated).
+    assert client.get("/assets/gone-123.js").headers["cache-control"] == "no-cache"
