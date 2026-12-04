@@ -287,6 +287,7 @@
 
 .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
 }
 
@@ -983,3 +984,13 @@
 .tour-dots span.on {
   background: var(--violet);
 }
+
+/* ---------- Visual check fixes (14.15) ---------- */
+
+/* Search palette: the hint (e.g. the meeting of an action point) gives way first. */
+.palette-hit svg { flex: none; }
+.palette-label { flex: 1 1 auto; }
+.palette-hint { flex: 0 1 auto; min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Dark theme: dim the page behind dialogs and the search palette. */
+:root[data-theme="dark"] .modal-scrim { background: rgba(0, 0, 0, 0.6); }

@@ -76,7 +76,7 @@ export function SearchPage() {
 
       <ErrorAlert error={error} />
       {response?.note && (
-        <div className="alert alert-info" role="status">
+        <div className="alert alert-info" role="status" style={{ marginBottom: 14 }}>
           <Info size={18} /> Meaning-based search is unavailable right now, so these are keyword matches only.
         </div>
       )}
@@ -115,7 +115,7 @@ function ResultGroup({ hits, query, index }: { hits: SearchHit[]; query: string;
         <Link to={`/conversations/${id}`} style={{ fontWeight: 850, fontSize: 17, textDecoration: "none" }}>
           {title}
         </Link>
-        <span className="faint" style={{ fontWeight: 750, fontSize: 13 }}>{formatDate(date)}</span>
+        <span className="faint search-date" style={{ fontWeight: 750, fontSize: 13 }}>{formatDate(date)}</span>
         <div className="spacer" />
         <span className="pill pill-violet">
           {hits.length} {hits.length === 1 ? "match" : "matches"}

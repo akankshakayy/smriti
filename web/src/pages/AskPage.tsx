@@ -250,7 +250,7 @@ function AnswerCard({ question: q }: { question: Question }) {
               </li>
             ))}
           </ol>
-          <div className="row" style={{ marginTop: 12 }}>
+          <div className="row" style={{ marginTop: 12, flexWrap: "wrap" }}>
             <span className="pill pill-mint">
               <Sparkles size={13} /> Every statement checked against its sources
             </span>
@@ -288,7 +288,7 @@ function AnswerCard({ question: q }: { question: Question }) {
 function CitationChip({ n, citation: c }: { n: number; citation: Citation }) {
   return (
     <Link
-      className="cite"
+      className="cite-ref"
       to={`/conversations/${c.conversation_id}?seg=${c.segment_id}`}
       title={`${c.conversation_title} · ${formatTimestamp(c.start_ms)}`}
     >

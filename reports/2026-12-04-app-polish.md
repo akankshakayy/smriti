@@ -10,7 +10,7 @@ Requirements added 03-Dec (plan rows 14.9–14.15). No meeting content in this r
 | 14.12 Live sidebar counts | `feat/sidebar-counts` | 04-Dec (in `feat/app-basics`) |
 | 14.13 Settings area | `feat/settings` | 04-Dec (in `feat/app-basics`) |
 | 14.14 Standard app features | `feat/app-basics` | 04-Dec |
-| 14.15 Visual check of every page | see below | |
+| 14.15 Visual check of every page | `fix/visual-check` | 04-Dec |
 
 14.10–14.14 were built one on top of the other on 03-Dec, against the "one branch per
 feature" rule. They went to `main` as one merge of `feat/app-basics`, which holds each
@@ -80,6 +80,40 @@ was merged only after `feat/meeting-tabs` and had `main` merged into it first.
   admin user actions now ask in an in-app dialog (`useConfirm`).
 - **Tests:** `GlobalSearch.test.tsx` (search groups, keyboard, Escape, toasts, tour, confirm
   runs only after the person confirms). The existing tests now click through the dialog.
+
+## 14.15 Visual check of every page
+
+- **Screenshots:** 138 of them. That is 35 page states (every page, each meeting tab,
+  processing, failed and waiting meetings, each Settings section, the admin pages, login,
+  404, the search palette, the tour and the phone menu), each at 1440 and 390 px, in light
+  and dark. The API was mocked with synthetic data, and a script checked each shot for
+  sideways scrolling, small tap targets and console errors. The harness was a scratch
+  tool and is not in the repo.
+- **Found and fixed:**
+  - Phones showed the meeting's side panels (audio, attendees, sharing, delete) before the
+    transcript; the transcript now comes first.
+  - Four pages scrolled sideways at 390 px: meeting transcript, failed meeting, Ask answer
+    and Inbox. Causes: single-column `.stack` grids grew to their content, the legend
+    pills couldn't wrap, and button rows didn't wrap.
+  - Citation chips were broken because a second `.cite` rule from Ask overrode the first;
+    Ask's chip is now `.cite-ref`.
+  - Status selects stretched across action cards (`.select-sm` now has its own width).
+  - Table dates and numbers broke mid-value; wide tables now show a thin scrollbar.
+  - In the search palette the action point's own title was squeezed out by its meeting
+    name, and the dark theme had no visible scrim.
+  - The inline edit pencil opened large gaps in wrapped text, and the "hear where it was
+    said" icon shrank to a speck.
+  - Text areas had no top padding.
+  - Tab and chip rows hid entries off screen on phones; they now wrap.
+  - Meeting card footers wrapped inside words, the search date wrapped word by word, and
+    the keyword-only note touched the results.
+  - Checkboxes were 13 px; they are now 20 px in the theme colour.
+  - There was a large gap between Details and the tabs.
+- **After the fixes:** no page scrolls sideways at 390 px, there are no console errors,
+  and the main pages were looked at again by eye.
+- **Left as is:** a few small items. Labels sit about 6 px off their inputs on two forms;
+  "Delete my voiceprint" sits between the status lines; the Audio section has no card;
+  links in running text are under 44 px tall on phones.
 
 ## Checks
 
