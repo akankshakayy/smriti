@@ -1,22 +1,26 @@
 import {
   ArrowLeft,
   AudioLines,
+  CheckCircle2,
   CircleSlash,
   CircleStop,
-  Clock3,
   FileText,
   Gauge,
+  Handshake,
+  Info,
+  ListChecks,
   Loader2,
   MessageCircleQuestion,
   MonitorSpeaker,
+  Sparkles,
   Users,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import * as api from "../api/endpoints";
 import { getMeetingMetrics } from "../api/metrics";
-import type { Segment, SpeakerEditorView, StageName, TrackSource } from "../api/types";
+import type { Segment, SpeakerEditorView, StageName, SummaryItem, TrackSource, TranscriptView } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { FallbackBanner } from "../components/FallbackBanner";
 import { PipelineProblems } from "../components/PipelineProblems";
@@ -26,9 +30,10 @@ import { SharePanel } from "../components/SharePanel";
 import { AttendeesPanel } from "../components/AttendeesPanel";
 import { SpeakerEditor } from "../components/SpeakerEditor";
 import { EditSpeakersButton, SPEAKERS_CARD_ID } from "../components/EditSpeakersButton";
-import { SummaryPanel } from "../components/SummaryPanel";
+import { countOf, SummaryPanel, type SummaryTab } from "../components/SummaryPanel";
 import { TrackPlayer } from "../components/TrackPlayer";
 import { Transcript } from "../components/Transcript";
+import { ScriptViewToggle } from "../components/ScriptViewToggle";
 import { Freshness } from "../components/Freshness";
 import { MeetingActionPoints } from "../components/MeetingActionPoints";
 import { MeetingMetricsView } from "../components/MeetingMetrics";
@@ -47,10 +52,15 @@ export function ConversationPage() {
 
   const conversation = useAsync(() => api.getConversation(id), [id]);
   const tracks = useAsync(() => api.listTracks(id), [id]);
-  const segments = useAsync(() => api.listSegments(id), [id]);
+  // Script views (10.29): Roman by default, my last choice for this meeting remembered.
+  const scripts = useAsync(() => api.getScripts(id), [id]);
+  const [picked, setPicked] = useState<TranscriptView>();
+  const view: TranscriptView = picked ?? scripts.data?.choice ?? "roman";
+  const segments = useAsync(() => api.listSegments(id, view), [id, view]);
   const uiSettings = useAsync(() => api.getUiSettings(), []);
   const summary = useAsync(() => api.getSummary(id), [id]);
   const jobs = useAsync(() => api.getStatus(id), [id]);
+  const actionPoints = useAsync(() => api.listActionPoints({ conversation_id: id }), [id]);
   // Who each speaker is, and the attendees (plans 10.11-10.14).
   const speakerEditor = useAsync(() => api.getSpeakerEditor(id), [id]);
   const [speakerEdits, setSpeakerEdits] = useState<SpeakerEditorView>();
@@ -63,8 +73,9 @@ export function ConversationPage() {
     setSpeakerEdits(undefined);
     await Promise.all([
       conversation.reload(), tracks.reload(), segments.reload(), summary.reload(), jobs.reload(), speakerEditor.reload(),
+      actionPoints.reload(),
     ]);
-  }, [conversation, tracks, segments, summary, jobs, speakerEditor]);
+  }, [conversation, tracks, segments, summary, jobs, speakerEditor, actionPoints]);
 
   const retry = useCallback(
     async (stage: StageName, providers?: string[]) => {
@@ -94,6 +105,7 @@ export function ConversationPage() {
       setParams((prev) => {
         const next = new URLSearchParams(prev);
         next.set("seg", segmentId);
+        next.delete("tab"); // citations jump back into the transcript (14.9)
         return next;
       }, { replace: true });
       document.getElementById(`seg-${segmentId}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -105,6 +117,18 @@ export function ConversationPage() {
   // failed or stalled pipeline won't change on its own, so polling stops.
   const running = shouldPoll(jobs.data);
   useInterval(() => void reloadAll(), 5000, running);
+  const translating = scripts.data?.translation === "waiting" || scripts.data?.translation === "running";
+  useInterval(() => void scripts.reload(), 5000, translating);
+  const wasTranslating = useRef(false);
+  useEffect(() => {
+    // The translation just finished: show it.
+    if (wasTranslating.current && !translating && scripts.data?.translation === "ready") setPicked("english");
+    wasTranslating.current = translating;
+  }, [translating, scripts.data?.translation]);
+  const chooseView = useCallback((v: TranscriptView) => {
+    setPicked(v);
+    void api.chooseScript(id, v).catch(() => undefined);
+  }, [id]);
   const failed = (stage: StageName) => stageOf(jobs.data, stage)?.state === "failed";
 
   const player = useTrackAudio(id);
@@ -158,217 +182,235 @@ export function ConversationPage() {
     setSpeakerEdits(next);
     void segments.reload();
   };
-  const tab = isOwner && params.get("tab") === "metrics" ? "metrics" : "meeting";
-  const setTab = (next: "meeting" | "metrics") =>
-    setParams(
-      (prev) => {
-        const out = new URLSearchParams(prev);
-        if (next === "metrics") out.set("tab", "metrics");
-        else out.delete("tab");
-        return out;
-      },
-      { replace: true },
-    );
+  const hasSpeakers = !!speakers?.has_transcript;
+  const textReady = !!status && hasText(status);
+  const points = actionPoints.data ?? [];
+  const summaryActionItems = countOf(summary.data, "action_item");
+  // The tabs this person may see (14.9): the transcript first; Speakers and Metrics
+  // only where they apply.
+  const tabs: { key: MeetingTab; label: string; icon: ReactNode; count?: number }[] = textReady
+    ? [
+        { key: "transcript", label: "Transcript", icon: <FileText size={16} /> },
+        { key: "point", label: "Summary", icon: <Sparkles size={16} />, count: countOf(summary.data, "point") },
+        { key: "decision", label: "Decisions", icon: <CheckCircle2 size={16} />, count: countOf(summary.data, "decision") },
+        { key: "commitment", label: "Commitments", icon: <Handshake size={16} />, count: countOf(summary.data, "commitment") },
+        { key: "actions", label: "Action points", icon: <ListChecks size={16} />, count: points.length || summaryActionItems },
+        ...(hasSpeakers ? [{ key: "speakers" as const, label: "Speakers", icon: <Users size={16} />, count: speakers?.speakers.length }] : []),
+        ...(isOwner ? [{ key: "metrics" as const, label: "Metrics", icon: <Gauge size={16} /> }] : []),
+      ]
+    : isOwner
+      ? [{ key: "transcript", label: "Recording", icon: <AudioLines size={16} /> }, { key: "metrics", label: "Metrics", icon: <Gauge size={16} /> }]
+      : [];
+  const asked = params.get("tab") as MeetingTab | null;
+  const tab: MeetingTab = asked && tabs.some((t) => t.key === asked) ? asked : "transcript";
+  const setTab = (next: MeetingTab) => setParams(
+    (prev) => {
+      const out = new URLSearchParams(prev);
+      if (next === "transcript") out.delete("tab");
+      else out.set("tab", next);
+      return out;
+    },
+    { replace: true },
+  );
   const online = c.meeting_type === "online";
   const trackList = tracks.data ?? [];
+  const summaryProps = {
+    summary: summary.data,
+    segments: segments.data ?? [],
+    pending: status === "summarizing" && running,
+    failed: !summary.data && failed("summarize"),
+    onCite: showSegment,
+    onJump: jumpTo,
+    conversationId: c.id,
+    onEditItem: canEdit ? async (item: SummaryItem, text: string) => {
+      await api.editSummaryItem(c.id, item.id, text);
+      await summary.reload();
+    } : undefined,
+  };
 
   return (
     <>
       <BackLink />
-      <section className="hero clay rise">
-        <div className="row" style={{ alignItems: "flex-start", gap: 18 }}>
-          <div className={`orb ${online ? "orb-sky" : "orb-coral"}`} style={{ width: 60, height: 60, borderRadius: 22 }}>
-            {online ? <MonitorSpeaker size={28} /> : <Users size={28} />}
-          </div>
-          <div style={{ minWidth: 0 }}>
-            <h1 className="page-title" style={{ overflowWrap: "anywhere" }}>{c.title}</h1>
-            <div className="hero-meta">
-              {status && <StatusPill status={displayStatus(status, jobs.data?.state)} />}
-              <span className="pill">{MEETING_LABEL[c.meeting_type]}</span>
-              <span className="pill">
-                <Clock3 size={13} /> {formatDateTime(c.created_at)}
-              </span>
+      <header className="meeting-head">
+        <div className="meeting-title-row">
+          <span className="meeting-icon" aria-hidden>{online ? <MonitorSpeaker size={20} /> : <Users size={20} />}</span>
+          <h1 className="page-title meeting-title">{c.title}</h1>
+        </div>
+        <div className="meeting-meta">
+          {status && <StatusPill status={displayStatus(status, jobs.data?.state)} />}
+          <span>{MEETING_LABEL[c.meeting_type]}</span>
+          <span aria-hidden>·</span>
+          <span>{formatDateTime(c.created_at)}</span>
+          {c.owner_id !== user.id && <span className="pill pill-violet">Shared with you · {c.my_access}</span>}
+          <span className="spacer" />
+          {textReady && (
+            <Link className="btn btn-sm" to={`/ask?conversation=${c.id}`}>
+              <MessageCircleQuestion size={15} /> Ask about this meeting
+            </Link>
+          )}
+        </div>
+        {/* Secondary information, one tap away (14.9). */}
+        <details className="meeting-details">
+          <summary>
+            <Info size={15} /> Details
+          </summary>
+          <div className="meeting-details-body">
+            <PipelineStepper conversation={c} trackCount={trackList.length} jobs={jobs.data} />
+            <div className="meeting-meta">
               <Freshness at={c.processed_at} />
-              {c.owner_id !== user.id && <span className="pill pill-violet">Shared with you · {c.my_access}</span>}
-              {status && hasText(status) && (
-                <Link className="pill pill-sky" to={`/ask?conversation=${c.id}`}>
-                  <MessageCircleQuestion size={13} /> Ask about this meeting
-                </Link>
-              )}
+              {c.transcribed_with && <span className="pill">Transcribed with {c.transcribed_with}</span>}
             </div>
-          </div>
-        </div>
-        <PipelineStepper conversation={c} trackCount={trackList.length} jobs={jobs.data} />
-      </section>
-
-      {isOwner && (
-        <div className="metrics-tabs" role="tablist" aria-label="Meeting views">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "meeting"}
-            className={`btn btn-sm${tab === "meeting" ? " btn-primary" : ""}`}
-            onClick={() => setTab("meeting")}
-          >
-            <FileText size={14} /> Meeting
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === "metrics"}
-            className={`btn btn-sm${tab === "metrics" ? " btn-primary" : ""}`}
-            onClick={() => setTab("metrics")}
-          >
-            <Gauge size={14} /> Metrics
-          </button>
-        </div>
-      )}
-
-      {tab === "metrics" ? (
-        <OwnerMetrics conversationId={c.id} />
-      ) : (
-      <div className="detail">
-        <div className="stack" style={{ gap: 24 }}>
-          <ErrorAlert error={jobs.error ?? stopError} />
-          {running && (c.owner_id === user.id || user.role === "admin") && (
-            <div className="row" style={{ gap: 12 }}>
-              <button className="btn btn-sm" type="button" onClick={() => void stop()} disabled={stopping}>
-                {stopping ? <Loader2 size={14} className="spin" /> : <CircleStop size={14} />} Stop processing
-              </button>
-              <span className="faint" style={{ fontSize: 13, fontWeight: 700 }}>
-                Stops what is running within seconds; what is done so far is kept, and you can start it again later.
-              </span>
-            </div>
-          )}
-          <PipelineProblems status={jobs.data} canRetry={canEdit} onRetry={retry} />
-          <FallbackBanner
-            conversation={c}
-            canRetranscribe={
-              (c.owner_id === user.id || user.role === "admin") &&
-              (uiSettings.data?.cloud_providers ?? []).includes("sarvam")
-            }
-            onQueued={() => void reloadAll()}
-          />
-
-          {status !== "awaiting_audio" && jobs.data?.state === "idle" && status !== "summarized" && (
-            <div className="clay rise">
-              <Empty icon={<CircleSlash size={30} />} tone="orb-sun" title="Processing isn't running">
-                Nothing is queued for this meeting and nothing failed, so it won't finish on its own. An admin
-                can queue it again from the worker (backfill).
-              </Empty>
-            </div>
-          )}
-
-          {status !== "awaiting_audio" && (
-            <ContinueRecording
-              conversation={c}
-              tracks={trackList}
-              isOwner={isOwner}
-              canEdit={canEdit}
-              onChange={reloadAll}
-            />
-          )}
-
-          {status === "awaiting_audio" &&
-            (canEdit ? (
-              <>
-                {trackList.length === 0 && <MeetingRecorder conversation={c} onDone={reloadAll} />}
-                <UploadPanel conversation={c} tracks={trackList} onChange={reloadAll} />
-              </>
-            ) : (
-              <div className="clay">
-                <Empty icon={<AudioLines size={30} />} tone="orb-sun" title="Waiting for audio">
-                  The meeting's audio hasn't been uploaded yet.
-                </Empty>
+            {running && (c.owner_id === user.id || user.role === "admin") && (
+              <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
+                <button className="btn btn-sm" type="button" onClick={() => void stop()} disabled={stopping}>
+                  {stopping ? <Loader2 size={14} className="spin" /> : <CircleStop size={14} />} Stop processing
+                </button>
+                <span className="faint" style={{ fontSize: 13 }}>
+                  Stops what is running within seconds; what is done so far is kept, and you can start it again later.
+                </span>
               </div>
-            ))}
+            )}
+            <FallbackBanner
+              conversation={c}
+              canRetranscribe={
+                (c.owner_id === user.id || user.role === "admin") &&
+                (uiSettings.data?.cloud_providers ?? []).includes("sarvam")
+              }
+              onQueued={() => void reloadAll()}
+            />
+          </div>
+        </details>
+      </header>
 
-          {status === "transcribing" && running && (
-            <div className="clay rise">
-              <Empty icon={<Loader2 size={30} className="spin" />} tone="orb-sky" title="Transcribing…">
-                The worker is turning the audio into text. This page updates by itself when it's done; on a
-                laptop CPU it can take about as long as the meeting itself.
-              </Empty>
-            </div>
-          )}
+      <div className="stack" style={{ gap: 16 }}>
+        <ErrorAlert error={jobs.error ?? stopError} />
+        <PipelineProblems status={jobs.data} canRetry={canEdit} onRetry={retry} />
+        {status !== "awaiting_audio" && jobs.data?.state === "idle" && status !== "summarized" && (
+          <Empty icon={<CircleSlash size={30} />} tone="orb-sun" title="Processing isn't running">
+            Nothing is queued for this meeting and nothing failed, so it won't finish on its own. An admin
+            can queue it again from the worker (backfill).
+          </Empty>
+        )}
+      </div>
 
-          {status && hasText(status) && (
+      {tabs.length > 1 && <MeetingTabs tabs={tabs} current={tab} onChange={setTab} />}
+
+      <div className="detail">
+        <div className="stack" style={{ gap: 20, minWidth: 0 }}>
+          {tab === "transcript" && (
             <>
-              <ErrorAlert error={summary.error} />
-              <SummaryPanel
-                summary={summary.data}
-                segments={segments.data ?? []}
-                pending={status === "summarizing" && running}
-                failed={!summary.data && failed("summarize")}
-                onCite={showSegment}
-                onJump={jumpTo}
-                conversationId={c.id}
-                onEditItem={canEdit ? async (item, text) => {
-                  await api.editSummaryItem(c.id, item.id, text);
-                  await summary.reload();
-                } : undefined}
-              />
-              <MeetingActionPoints conversationId={c.id} />
+              {status !== "awaiting_audio" && (
+                <ContinueRecording conversation={c} tracks={trackList} isOwner={isOwner} canEdit={canEdit} onChange={reloadAll} />
+              )}
+              {status === "awaiting_audio" &&
+                (canEdit ? (
+                  <>
+                    {trackList.length === 0 && <MeetingRecorder conversation={c} onDone={reloadAll} />}
+                    <UploadPanel conversation={c} tracks={trackList} onChange={reloadAll} />
+                  </>
+                ) : (
+                  <Empty icon={<AudioLines size={30} />} tone="orb-sun" title="Waiting for audio">
+                    The meeting's audio hasn't been uploaded yet.
+                  </Empty>
+                ))}
+              {status === "transcribing" && running && (
+                <Empty icon={<Loader2 size={30} className="spin" />} tone="orb-sky" title="Transcribing…">
+                  The worker is turning the audio into text. This page updates by itself when it's done.
+                </Empty>
+              )}
+              {textReady && (
+                <section className="card" aria-label="Transcript">
+                  <div className="tab-toolbar">
+                    <ScriptViewToggle view={view} scripts={scripts.data} onChoose={chooseView}
+                                      onTranslate={async () => {
+                                        await api.requestTranslation(id);
+                                        await scripts.reload();
+                                      }} />
+                    <span className="spacer" />
+                    <EditSpeakersButton canEdit={canEdit} hasSpeakers={hasSpeakers && (speakers?.speakers.length ?? 0) > 0}
+                                        onOpen={() => setTab("speakers")} />
+                  </div>
+                  {status === "finding_speakers" && running && (
+                    <p className="faint" style={{ margin: "0 0 12px", fontSize: 13 }}>
+                      <Loader2 size={13} className="spin" style={{ verticalAlign: "-2px" }} /> Finding who spoke when.
+                      Speaker labels appear here when that's done.
+                    </p>
+                  )}
+                  <ErrorAlert error={segments.error ?? player.error} />
+                  {segments.data?.length ? (
+                    <>
+                      <p className="faint tab-hint">{segments.data.length} lines · tap a line to play it</p>
+                      <Transcript
+                        segments={segments.data}
+                        activeId={activeId}
+                        focusId={params.get("seg")}
+                        onPlay={(s: Segment) => void player.playAt(s.source ?? "mic", s.start_ms)}
+                        lowConfidenceThreshold={uiSettings.data?.low_confidence_threshold}
+                        canEdit={canEdit}
+                        loadEditable={async (s) => (await api.getEditableLine(c.id, s.id)).text}
+                        onCorrect={async (s, text) => {
+                          await api.correctLine(c.id, s.id, text);
+                          await segments.reload();
+                        }}
+                        speakerNames={speakerNames}
+                        speakerChoices={canEdit && speakers ? speakers.speakers.filter((x) => x.state !== "me").map((x) => ({ label: x.label, source: x.source })) : undefined}
+                        onMoveSpeaker={async (s, to) => onSpeakers(await api.moveLine(c.id, s.id, to))}
+                      />
+                    </>
+                  ) : segments.data ? (
+                    <Empty icon={<FileText size={30} />} title="No speech found">
+                      The recognizer didn't find any speech in this recording.
+                    </Empty>
+                  ) : (
+                    <Loading label="Loading the transcript" />
+                  )}
+                </section>
+              )}
             </>
           )}
 
-          {speakers?.has_transcript && (
-            <section className="clay card rise" aria-label="Speakers" id={SPEAKERS_CARD_ID} tabIndex={-1}>
-              <h2 className="card-title">
-                <Users size={20} /> Speakers
-              </h2>
-              <ErrorAlert error={speakerEditor.error} />
-              <SpeakerEditor conversationId={c.id} view={speakers} canEdit={canEdit} onChange={onSpeakers} ownerName={ownerName}
-                             lines={segments.data ?? []} onReidentify={() => void reloadAll()} />
+          {(tab === "point" || tab === "decision" || tab === "commitment") && (
+            <section className="card">
+              <ErrorAlert error={summary.error} />
+              <SummaryPanel kind={tab} {...summaryProps} />
             </section>
           )}
 
-          {status && hasText(status) && (
-            <section className="clay card rise">
-              <h2 className="card-title">
-                <FileText size={20} /> Transcript
-                <span className="spacer" />
-                <EditSpeakersButton canEdit={canEdit} hasSpeakers={!!speakers?.has_transcript && speakers.speakers.length > 0} />
-                <span className="faint" style={{ fontSize: 13, fontWeight: 750 }}>
-                  {segments.data?.length ?? 0} segments · click a line to play it
-                </span>
-              </h2>
-              {status === "finding_speakers" && running && (
-                <p className="faint" style={{ margin: "0 0 12px", fontSize: 13, fontWeight: 700 }}>
-                  <Loader2 size={13} className="spin" style={{ verticalAlign: "-2px" }} /> Finding who spoke when.
-                  Speaker labels appear here when that's done.
-                </p>
-              )}
-              <ErrorAlert error={segments.error ?? player.error} />
-              {segments.data?.length ? (
-                <Transcript
-                  segments={segments.data}
-                  activeId={activeId}
-                  focusId={params.get("seg")}
-                  onPlay={(s: Segment) => void player.playAt(s.source ?? "mic", s.start_ms)}
-                  lowConfidenceThreshold={uiSettings.data?.low_confidence_threshold}
-                  canEdit={canEdit}
-                  loadEditable={async (s) => (await api.getEditableLine(c.id, s.id)).text}
-                  onCorrect={async (s, text) => {
-                    await api.correctLine(c.id, s.id, text);
-                    await segments.reload();
-                  }}
-                  speakerNames={speakerNames}
-                  speakerChoices={canEdit && speakers ? speakers.speakers.filter((x) => x.state !== "me").map((x) => ({ label: x.label, source: x.source })) : undefined}
-                  onMoveSpeaker={async (s, to) => onSpeakers(await api.moveLine(c.id, s.id, to))}
-                />
-              ) : (
-                <Empty icon={<FileText size={30} />} title="No speech found">
-                  The recognizer didn't find any speech in this recording.
+          {tab === "actions" && (
+            <section className="card">
+              <ErrorAlert error={actionPoints.error} />
+              {points.length > 0 ? (
+                <MeetingActionPoints conversationId={c.id} />
+              ) : summaryActionItems > 0 ? (
+                <SummaryPanel kind="action_item" {...summaryProps} />
+              ) : actionPoints.data ? (
+                <Empty icon={<ListChecks size={30} />} title="No action points">
+                  Nothing in this meeting was found to be a task for someone.
                 </Empty>
+              ) : (
+                <Loading label="Loading action points" />
               )}
             </section>
           )}
+
+          {tab === "speakers" && speakers && (
+            <>
+              <section className="card" aria-label="Speakers" id={SPEAKERS_CARD_ID} tabIndex={-1}>
+                <ErrorAlert error={speakerEditor.error} />
+                <SpeakerEditor conversationId={c.id} view={speakers} canEdit={canEdit} onChange={onSpeakers} ownerName={ownerName}
+                               lines={segments.data ?? []} onReidentify={() => void reloadAll()} />
+              </section>
+              <AttendeesPanel conversationId={c.id} attendees={speakers.attendees} canEdit={canEdit}
+                              onChange={(attendees) => setSpeakerEdits({ ...speakers, attendees })} />
+            </>
+          )}
+
+          {tab === "metrics" && isOwner && <OwnerMetrics conversationId={c.id} />}
         </div>
 
         <aside className="detail-side">
           {trackList.length > 0 && (
-            <section className="clay card">
+            <section className="card">
               <h2 className="card-title">
                 <AudioLines size={19} /> Audio
               </h2>
@@ -388,7 +430,7 @@ export function ConversationPage() {
               </div>
             </section>
           )}
-          {speakers && (
+          {speakers && tab !== "speakers" && (
             <AttendeesPanel conversationId={c.id} attendees={speakers.attendees} canEdit={canEdit}
                             onChange={(attendees) => setSpeakerEdits({ ...speakers, attendees })} />
           )}
@@ -396,8 +438,54 @@ export function ConversationPage() {
           {c.owner_id === user.id && <DeleteMeetingPanel conversationId={c.id} title={c.title} />}
         </aside>
       </div>
-      )}
     </>
+  );
+}
+
+type MeetingTab = "transcript" | SummaryTab | "actions" | "speakers" | "metrics";
+
+/** The meeting page's views (14.9), as an ARIA tab list: arrow keys move between tabs. */
+function MeetingTabs({
+  tabs, current, onChange,
+}: {
+  tabs: { key: MeetingTab; label: string; icon: ReactNode; count?: number }[];
+  current: MeetingTab;
+  onChange: (tab: MeetingTab) => void;
+}) {
+  const refs = useRef<Partial<Record<MeetingTab, HTMLButtonElement | null>>>({});
+  const move = (delta: number) => {
+    const i = tabs.findIndex((t) => t.key === current);
+    const next = tabs[(i + delta + tabs.length) % tabs.length].key;
+    onChange(next);
+    refs.current[next]?.focus();
+  };
+  return (
+    <div
+      className="meeting-tabs"
+      role="tablist"
+      aria-label="Meeting views"
+      onKeyDown={(e) => {
+        if (e.key === "ArrowRight") { e.preventDefault(); move(1); }
+        if (e.key === "ArrowLeft") { e.preventDefault(); move(-1); }
+      }}
+    >
+      {tabs.map((t) => (
+        <button
+          key={t.key}
+          ref={(el) => { refs.current[t.key] = el; }}
+          type="button"
+          role="tab"
+          aria-selected={current === t.key}
+          tabIndex={current === t.key ? 0 : -1}
+          className={`meeting-tab${current === t.key ? " active" : ""}`}
+          onClick={() => onChange(t.key)}
+        >
+          {t.icon}
+          <span>{t.label}</span>
+          {t.count !== undefined && <span className="tab-count" aria-label={`${t.count} items`}>{t.count}</span>}
+        </button>
+      ))}
+    </div>
   );
 }
 

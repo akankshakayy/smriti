@@ -40,7 +40,7 @@ for a customer). Everything else is permissive.
 
 Weights Smriti can load (licences from `licenses/models.toml`).
 
-13 entries: 10 ok, 1 unknown, 2 restricts service
+15 entries: 12 ok, 1 unknown, 2 restricts service
 
 | Name | Id | Licence | Flag | Used in | Note |
 |---|---|---|---|---|---|
@@ -57,6 +57,8 @@ Weights Smriti can load (licences from `licenses/models.toml`).
 | [IndicConformer multilingual 600M](https://huggingface.co/ai4bharat/indic-conformer-600m-multilingual) | `ai4bharat/indic-conformer-600m-multilingual` | MIT | ok | eval only: speech-to-text candidate (plan 4.13) | Gated on Hugging Face |
 | [Tara](https://huggingface.co/Trelis/tara) | `Trelis/tara` | Apache-2.0 | ok | eval only: speech-to-text candidate (plan 4.13) | Whisper large-v3 fine-tune |
 | [Tiron](https://huggingface.co/Trelis/tiron) | `Trelis/tiron` | Apache-2.0 | ok | eval only: diarization candidate (plan 4.13) |  |
+| [IndicXlit (AI4Bharat), Indic to Roman](https://github.com/AI4Bharat/IndicXlit) | `ai4bharat-transliteration==1.1.3` | MIT | ok | R730 host: the transcript's Roman view (plan 10.29), in its own Python 3.9 environment with fairseq (MIT) | Code and models MIT (AI4Bharat); never in the deployed image |
+| [SCOWL English word list (data)](http://wordlist.aspell.net/) | `scowl-2020.12.07 sizes 10-35` | MIT | ok | backend: which romanized words are English in the Roman view (plan 10.29) | SCOWL's own MIT-like permission notice, kept in licenses/SCOWL.txt |
 
 ## Cloud services (development only)
 

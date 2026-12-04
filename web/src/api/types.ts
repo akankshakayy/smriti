@@ -138,6 +138,19 @@ export interface Segment {
   low_audio?: boolean;
   /** A person corrected this line (plan 14.3). */
   edited?: boolean;
+  /** The script this line is shown in: original, roman, or english (machine translation). */
+  script?: "original" | "roman" | "english";
+}
+
+/** Transcript views (plan 10.29): derived text; the recognizer's output is unchanged. */
+export type TranscriptView = "roman" | "original" | "english";
+
+export interface TranscriptScripts {
+  lines: number;
+  roman: { lines: number; converter: string | null };
+  english: { lines: number; converter: string | null };
+  translation: "none" | "waiting" | "running" | "ready" | "failed";
+  choice: TranscriptView;
 }
 
 export interface Track {

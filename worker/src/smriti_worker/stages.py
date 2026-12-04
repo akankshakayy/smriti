@@ -416,6 +416,37 @@ def learn_voice(payload: dict[str, Any]) -> None:
         raise PermanentError(str(exc)) from exc
 
 
+def romanize(payload: dict[str, Any]) -> None:
+    """The Roman view (10.29): rules now, IndicXlit candidates from the Indic worker
+    when it is alive."""
+    from smriti_backend.conversations.models import Conversation
+    from smriti_backend.remote_asr.service import TRANSLIT_STAGE, worker_alive
+    from smriti_worker.scripts import romanize_rules
+
+    cid = _conversation_id(payload)
+    sessions = get_sessionmaker()
+    romanize_rules(cid, sessions, get_job_queue())
+    settings = get_settings()
+    if not settings.transliteration_worker:
+        return
+    with sessions.begin() as db:
+        conversation = db.get(Conversation, cid)
+        if conversation is None or not worker_alive(db, conversation.organization_id, settings):
+            return
+        get_job_queue().enqueue(TRANSLIT_STAGE, {"conversation_id": str(cid)}, session=db)
+
+
+def translate_transcript(payload: dict[str, Any]) -> None:
+    """The English view (10.29), only when a person asked for it."""
+    from smriti_worker.scripts import translate_transcript as run
+
+    try:
+        run(_conversation_id(payload), get_sessionmaker(), get_gateway(),
+            get_settings().summary_chunk_chars, get_job_queue())  # fmt: skip
+    except (LLMConfigError, PromptError) as exc:
+        raise PermanentError(str(exc)) from exc
+
+
 HANDLERS: dict[str, Handler] = {
     "ping": ping,
     "llm_compare": llm_compare,
@@ -436,4 +467,6 @@ HANDLERS: dict[str, Handler] = {
     "identify_speakers": identify_speakers,
     "enroll_voice": enroll_voice,
     "learn_voice": learn_voice,
+    "romanize": romanize,
+    "translate_transcript": translate_transcript,
 }

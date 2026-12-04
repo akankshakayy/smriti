@@ -33,6 +33,8 @@ from smriti_backend.guardrails.service import flagged_segments
 from smriti_backend.pii.detect import PiiKind
 from smriti_backend.pii.service import can_see_raw, redacted_texts
 from smriti_backend.pipeline.status import PipelineState, pipeline_states, processed_at
+from smriti_backend.scripts_view.models import Script
+from smriti_backend.scripts_view.service import script_texts
 from smriti_backend.speaker_id.attendees import AttendeeError, AttendeeIn, add_initial
 from smriti_backend.speaker_id.labels import overridden_labels
 from smriti_backend.summaries.models import Summary
@@ -109,6 +111,9 @@ class SegmentOut(BaseModel):
     confidence_known: bool = False
     # A person corrected this line (plan 14.3); `text` is the corrected text.
     edited: bool = False
+    # Which script `text` is in (10.29): "original", "roman" or "english" (machine
+    # translation). A line not converted yet stays "original".
+    script: str = "original"
     # How loud the line was (dBFS) and whether it is quiet enough to check (10.21).
     level_dbfs: float | None = None
     low_audio: bool = False
@@ -268,10 +273,13 @@ def list_segments(
     settings: AppSettings,
     request: Request,
     view: Literal["redacted", "raw"] = "redacted",
+    script: Literal["original", "roman", "english"] = "original",
 ) -> list[SegmentOut]:
     """The current transcript version. PII (Aadhaar, PAN, account, card, phone) is
     redacted unless `view=raw`, which only the owner and editors may ask for (403
-    otherwise, audited)."""
+    otherwise, audited). `script` (10.29): the Roman view or the English machine
+    translation where made (derived from the redacted text; the raw view is always
+    the original); the same line ids in every script."""
     if view == "raw" and not can_see_raw(db, user, conversation.id):
         record_now(
             factory,
@@ -305,6 +313,7 @@ def list_segments(
             "transcript_ids": sorted({str(s.transcript_id) for s in segments}),
             "segment_count": len(segments),
             "view": view,
+            "script": script,
         },
         request=request,
     )
@@ -337,6 +346,7 @@ def list_segments(
             confidence(out)
         return raw
     texts = redacted_texts(db, segments)
+    converted = script_texts(db, segments, Script(script), texts) if script != "original" else {}
     outs = []
     for s in segments:
         out = SegmentOut.model_validate(s)
@@ -344,7 +354,11 @@ def list_segments(
         out.text = texts[s.id]
         out.edited = s.id in corrected
         out.redacted = [k.value for k in PiiKind if f"[{k.value.upper()}]" in out.text]
-        outs.append(confidence(out))
+        out = confidence(out)
+        if s.id in converted:  # word spans belong to the original text
+            out.text, out.script = converted[s.id][0], script
+            out.low_confidence, out.confidence_known = [], False
+        outs.append(out)
     return outs
 
 

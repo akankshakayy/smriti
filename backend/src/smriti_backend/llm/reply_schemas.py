@@ -26,6 +26,7 @@ _MODELS: dict[str, str] = {
     "actions.verify": "smriti_backend.guardrails.output:VerdictReply",
     "actions.follow_up": "smriti_backend.actions.follow_up:FollowUpReply",
     "actions.follow_up_verify": "smriti_backend.guardrails.output:VerdictReply",
+    "transcript.translate": "smriti_backend.guardrails.output:TranslationReply",
 }
 
 # Replies checked by their caller without a model of their own.

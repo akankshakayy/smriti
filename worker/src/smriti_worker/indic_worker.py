@@ -111,6 +111,19 @@ class Client:
         r.raise_for_status()
         return Job(r.json())
 
+    def words(self, job: Job) -> list[str]:
+        """A transliteration job's words (10.29)."""
+        r = self._http.get(f"{API}/jobs/{job.id}/words", headers={"X-Lease-Token": job.lease})
+        r.raise_for_status()
+        return list(r.json()["words"])
+
+    def transliteration(self, job: Job, model: str, candidates: dict[str, list[str]]) -> None:
+        r = self._http.post(
+            f"{API}/jobs/{job.id}/transliteration",
+            json={"lease_token": job.lease, "model": model, "candidates": candidates},
+        )
+        r.raise_for_status()
+
     def download(self, job: Job, track_id: str, to: Path) -> None:
         with self._http.stream(
             "GET", f"{API}/jobs/{job.id}/tracks/{track_id}", headers={"X-Lease-Token": job.lease}
@@ -514,6 +527,37 @@ def run_job(job: Job, client: Client, engines: Engines) -> str:
         shutil.rmtree(folder, ignore_errors=True)
 
 
+_xlit: Any = None
+
+
+def transliterate(client: Client, settings: Settings) -> bool:
+    """Claim and run one transliteration job; False when there is none."""
+    global _xlit
+    from smriti_worker.xlit import XlitChild, run_transliteration
+
+    try:
+        job = client.claim("transliterate")
+    except httpx.HTTPError as exc:
+        logger.warning("claim failed (%s)", exc)
+        return False
+    if job is None:
+        return False
+    try:
+        if _xlit is None:
+            _xlit = XlitChild(settings.xlit_python)
+        logger.info(
+            "transliteration job %s: %s", job.id, run_transliteration(job, client, settings, _xlit)
+        )
+    except Exception as exc:  # noqa: BLE001 - reported to the app, the worker goes on
+        logger.exception("transliteration job %s failed", job.id)
+        if _xlit is not None:
+            _xlit.close()
+            _xlit = None
+        with contextlib.suppress(httpx.HTTPError):
+            client.fail(job, type(exc).__name__, retryable=True)
+    return True
+
+
 def main(once: bool = False, evaluate: bool = False) -> int:
     """Claim and run jobs; with `evaluate`, only enhancement-trial jobs (10.21)."""
     logging.basicConfig(
@@ -539,6 +583,8 @@ def main(once: bool = False, evaluate: bool = False) -> int:
                 )
             else:
                 run_job(job, client, engines)
+        elif not evaluate and settings.xlit_python and transliterate(client, settings):
+            continue  # the Roman view (10.29), between meetings
         elif once:
             return 0
         if once and job is not None:

@@ -57,6 +57,15 @@ class PointsReply(_Lenient):
     points: list[CitedText | Any]
 
 
+class TranslatedLine(_Lenient):
+    ref: str | int | None = None
+    text: str | None = None
+
+
+class TranslationReply(_Lenient):
+    lines: list[TranslatedLine | Any]
+
+
 class PlannedSearch(_Lenient):
     query: Any = None
     date_from: Any = None
