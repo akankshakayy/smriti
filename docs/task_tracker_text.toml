@@ -20,6 +20,7 @@ p0 = [
   "10.18", "10.19", "10.20", "10.21",               # fixes from the 1/12/26 meeting
   "10.22", "10.23", "10.24", "10.25", "10.26", "10.27",  # live, on-prem LLM, faster, eval
   "10.28", "10.29", "10.30", "10.31", "10.32",  # Indic default, script views, matching, attendees, cloud from a date
+  "10.33", "10.34", "10.35", "17.9",            # language options, fewer tokens, cloud summaries for all meetings, fresh web app on phones
   "4.11",                                           # transcription fallback
   "4.12", "4.13", "4.14", "4.15", "4.16", "4.17",   # open-source speech-to-text plan, speaker identification
   "5.8",                                            # development-only cloud providers
@@ -229,6 +230,9 @@ p0 = [
 "10.30" = { outcome = "Meetings transcribed on premises with Indic-Transcribe, and stoppable", name = "Suggest speakers' names even when a meeting has no attendee list", notes = "reports/2026-12-04-scripts-and-attendees.md" }
 "10.31" = { outcome = "Meetings transcribed on premises with Indic-Transcribe, and stoppable", name = "Pick attendees with a tap when starting a recording or upload", notes = "reports/2026-12-04-scripts-and-attendees.md" }
 "10.32" = { outcome = "Meetings transcribed on premises with Indic-Transcribe, and stoppable", name = "Let new meetings (from 2 Dec) use Claude and Sarvam during development", notes = "reports/2026-12-04-scripts-and-attendees.md" }
+"10.33" = { outcome = "Transcripts readable in Hindi, Hinglish or English, on premises", name = "Choose Hindi, Hinglish or English next to every transcript", notes = "reports/2026-12-04-deploy-languages-tokens-cloud.md" }
+"10.34" = { outcome = "Meetings summarized with fewer tokens and in less time", name = "Use fewer tokens and less time per meeting, with the same checks", notes = "reports/2026-12-04-deploy-languages-tokens-cloud.md" }
+"10.35" = { outcome = "Every Eko meeting gets a summary until the on-prem LLM worker exists", name = "Let Claude summarize all of an organization's meetings (temporary, development only)", notes = "reports/2026-12-04-deploy-languages-tokens-cloud.md" }
 
 # Phase 11
 "11.1" = { name = "Question-answering assistant built on the recorded AI steps", notes = "reports/2026-11-22-qa-agent.md" }
@@ -302,6 +306,7 @@ p0 = [
 "17.6" = { name = "Start the internal pilot", needs = "approve the pilot start" }
 "17.7" = { name = "Add browser security protections (security headers, HTTPS only)", notes = "reports/2026-11-30-enrollment-accounts-headers.md" }
 "17.8" = { name = "Let admins create colleagues' accounts with a one-time link to set their own password", notes = "reports/2026-11-30-enrollment-accounts-headers.md" }
+"17.9" = { outcome = "Smriti runs on the server for the pilot", name = "Make phones load the newest app after every deploy", notes = "reports/2026-12-04-deploy-languages-tokens-cloud.md" }
 
 # Phase 18
 "18.1" = { name = "Teams bot set up securely", needs = "Azure registration and secure relay" }
