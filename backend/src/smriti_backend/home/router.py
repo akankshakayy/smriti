@@ -2,9 +2,10 @@
 preferences. Every read and change is audited (rule 5)."""
 
 from datetime import time
+from zoneinfo import available_timezones
 
 from fastapi import APIRouter, HTTPException, Request, status
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
 
 from smriti_backend.access.break_glass import audit_reads
 from smriti_backend.api.deps import DbSession
@@ -19,10 +20,11 @@ from smriti_backend.home.models import (
 )
 from smriti_backend.home.preferences import get_preferences, preferences_of
 from smriti_backend.home.service import Counts, HomeOut, build_counts, build_home, shown_meeting_ids
+from smriti_backend.notifications.kinds import MUTABLE
 
 router = APIRouter(prefix="/me", tags=["my smriti"])
 # Fields a null clears (back to the organization's default / no digest).
-NULLABLE = {"summary_language", "digest_time"}
+NULLABLE = {"summary_language", "digest_time", "time_zone"}
 
 
 @router.get("/home", response_model=HomeOut)
@@ -51,7 +53,7 @@ def my_home(user: CurrentUser, db: DbSession, request: Request) -> HomeOut:
 
 @router.get("/counts", response_model=Counts)
 def my_counts(user: CurrentUser, db: DbSession, request: Request) -> Counts:
-    """The sidebar's numbers: overdue action points, things to confirm."""
+    """The sidebar's numbers: overdue, to confirm, deadlines to accept, inbox (14.12)."""
     result = build_counts(db, user)
     record(
         db,
@@ -66,6 +68,12 @@ def my_counts(user: CurrentUser, db: DbSession, request: Request) -> Counts:
     return result
 
 
+class NotificationKindOut(BaseModel):
+    kind: str
+    label: str
+    audience: str
+
+
 class PreferencesOut(BaseModel):
     # None: the organization's default (SUMMARY_LANGUAGE).
     summary_language: SummaryLanguage | None
@@ -77,6 +85,12 @@ class PreferencesOut(BaseModel):
     delivery_available: list[NotificationChannel] = [NotificationChannel.IN_APP]
     digest_available: bool = False
     default_summary_language: str
+    # Plan 14.13: None = the organization's LOCAL_TIMEZONE (default_time_zone).
+    time_zone: str | None = None
+    default_time_zone: str
+    muted_notifications: list[str] = []
+    # Kinds that can be turned off, with their labels and audience (everyone / admins).
+    notification_kinds: list[NotificationKindOut] = []
 
 
 class PreferencesIn(BaseModel):
@@ -87,6 +101,25 @@ class PreferencesIn(BaseModel):
     digest_time: time | None = None
     home_page: HomePage | None = None
     action_board_view: ActionBoardView | None = None
+    time_zone: str | None = None
+    muted_notifications: list[str] | None = None
+
+    @field_validator("time_zone")
+    @classmethod
+    def _known_zone(cls, value: str | None) -> str | None:
+        if value is not None and value not in available_timezones():
+            raise ValueError("unknown time zone")
+        return value
+
+    @field_validator("muted_notifications")
+    @classmethod
+    def _mutable_only(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None:
+            unknown = sorted(set(value) - set(MUTABLE))
+            if unknown:
+                raise ValueError(f"these notifications cannot be turned off: {', '.join(unknown)}")
+            return sorted(set(value))
+        return value
 
 
 @router.get("/preferences", response_model=PreferencesOut)
@@ -101,7 +134,7 @@ def read_preferences(user: CurrentUser, db: DbSession, request: Request) -> Pref
         request=request,
     )
     db.commit()
-    return PreferencesOut(**out)
+    return _prefs_out(out)
 
 
 @router.put("/preferences", response_model=PreferencesOut)
@@ -134,7 +167,17 @@ def save_preferences(
         request=request,
     )
     db.commit()
-    return PreferencesOut(**after)
+    return _prefs_out(after)
+
+
+def _prefs_out(values: dict[str, object]) -> PreferencesOut:
+    return PreferencesOut(
+        **values,
+        notification_kinds=[
+            NotificationKindOut(kind=k, label=label, audience=audience)
+            for k, (label, audience) in MUTABLE.items()
+        ],
+    )
 
 
 def _plain(value: object) -> object:

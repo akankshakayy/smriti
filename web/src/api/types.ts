@@ -20,6 +20,8 @@ export interface User {
   is_active: boolean;
   auth_provider: string;
   ui_theme?: "light" | "dark" | "system";
+  /** A profile photo is set (GET /me/photo), 14.13. */
+  has_photo?: boolean;
 }
 
 /** The admin's people list: e-mail and whether the person still has to set a password. */
@@ -508,6 +510,10 @@ export interface MyMeeting {
 export interface MyCounts {
   overdue: number;
   to_confirm: number;
+  /** Smriti-set deadlines on my action points waiting for my acceptance (14.12). */
+  awaiting_acceptance?: number;
+  /** Tool approvals and proposals I may decide, plus unread notifications (14.12). */
+  inbox?: number;
 }
 
 export interface MyHome {
@@ -533,6 +539,70 @@ export interface MyHome {
 
 export type NotificationChannel = "in_app" | "email" | "teams";
 
+export interface NotificationKind {
+  kind: string;
+  label: string;
+  audience: "everyone" | "admins";
+}
+
+export interface SessionInfo {
+  id: string;
+  device: string | null;
+  started_at: string | null;
+  last_active_at: string;
+  ends_at: string;
+  current: boolean;
+}
+
+export interface MeetingShares {
+  conversation_id: string;
+  title: string;
+  created_at: string;
+  shared_with: { user_id: string; name: string; level: string; since: string }[];
+}
+
+export interface ConfigValue {
+  group: string;
+  label: string;
+  value: string;
+  env: string;
+}
+
+export interface AboutInfo {
+  version: string;
+  release: string | null;
+  environment: string;
+}
+
+export interface GlossaryTerm {
+  id: string;
+  term: string;
+  aliases: string[];
+  expansion: string;
+  notes: string | null;
+  updated_at: string;
+}
+
+export interface DirectoryPerson {
+  id: string;
+  name: string;
+  aliases: string[];
+  role: string | null;
+  team: string | null;
+  notes: string | null;
+  updated_at: string;
+}
+
+export interface ServiceTokenInfo {
+  id: string;
+  name: string;
+  scope: string;
+  created_at: string;
+  last_seen_at: string | null;
+  revoked_at: string | null;
+  alive: boolean;
+}
+
 export interface MyPreferences {
   /** null: the organization's default (default_summary_language). */
   summary_language: "English" | "Hindi" | null;
@@ -541,6 +611,11 @@ export interface MyPreferences {
   digest_time: string | null;
   home_page: "my_smriti" | "conversations";
   action_board_view: "mine" | "all" | "meeting";
+  /** IANA zone; null = the organization's (default_time_zone). 14.13 */
+  time_zone?: string | null;
+  default_time_zone?: string;
+  muted_notifications?: string[];
+  notification_kinds?: NotificationKind[];
   delivery_available: NotificationChannel[];
   digest_available: boolean;
   default_summary_language: string;

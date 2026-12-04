@@ -50,11 +50,15 @@ export function ErrorAlert({ error }: { error: Error | string | undefined }) {
   );
 }
 
-export function Loading({ label = "Loading" }: { label?: string }) {
+/** A loading skeleton (14.14): grey bars in the shape of what is coming, with the
+ *  label for screen readers. `lines` sets how many bars. */
+export function Loading({ label = "Loading", lines = 3 }: { label?: string; lines?: number }) {
   return (
-    <div className="row muted" style={{ padding: 24, justifyContent: "center" }}>
-      <div className="spinner" />
-      <span style={{ fontWeight: 750 }}>{label}…</span>
+    <div className="skeleton" aria-busy="true">
+      <span className="sr-only">{label}…</span>
+      {Array.from({ length: lines }, (_, i) => (
+        <span key={i} className="skeleton-bar" aria-hidden style={{ width: `${[92, 76, 84, 60, 70][i % 5]}%` }} />
+      ))}
     </div>
   );
 }

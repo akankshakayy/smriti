@@ -18,11 +18,19 @@ export function formatBytes(bytes: number): string {
   return `${value < 10 && unit > 0 ? value.toFixed(1) : Math.round(value)} ${units[unit]}`;
 }
 
+/** The time zone dates are shown in (Settings > Profile, 14.13); undefined = the browser's. */
+let displayZone: string | undefined;
+
+export function setDisplayTimeZone(zone: string | null | undefined): void {
+  displayZone = zone || undefined;
+}
+
 export function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, {
     day: "numeric",
     month: "short",
     year: "numeric",
+    timeZone: displayZone,
   });
 }
 
@@ -32,6 +40,7 @@ export function formatDateTime(iso: string): string {
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: displayZone,
   });
 }
 

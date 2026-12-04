@@ -217,9 +217,27 @@ def test_to_confirm_speakers_notices_and_counts(client: TestClient, world: dict)
         "deletion_pending",
     ]
     assert confirm["proposals"] == [] and confirm["approvals"] == []
-    assert body["counts"] == {"overdue": 1, "to_confirm": 3}
+    # Inbox: no approvals or proposals, one unread notification (14.12).
+    assert body["counts"] == {"overdue": 1, "to_confirm": 3, "awaiting_acceptance": 1, "inbox": 1}
     counts = client.get("/me/counts", headers=world["alice"].headers)
     assert counts.status_code == 200 and counts.json() == body["counts"]
+
+
+def test_the_inbox_count_follows_unread_notifications(
+    client: TestClient, world: dict, sessions: sessionmaker[Session]
+) -> None:
+    def inbox() -> int:
+        return client.get("/me/counts", headers=world["alice"].headers).json()["inbox"]
+
+    assert inbox() == 1
+    with sessions.begin() as db:
+        db.add(Notification(user_id=world["alice"].id, kind="assignment_changed", payload={}))
+    assert inbox() == 2
+    for n in client.get("/notifications", headers=world["alice"].headers).json():
+        client.post(f"/notifications/{n['id']}/read", headers=world["alice"].headers)
+    assert inbox() == 0
+    # Someone else's notifications never count.
+    assert client.get("/me/counts", headers=world["bob"].headers).json()["inbox"] == 1
 
 
 def test_meetings_i_own_or_attended_and_can_open(client: TestClient, world: dict) -> None:
@@ -272,7 +290,7 @@ def test_a_user_never_sees_another_users_items(client: TestClient, world: dict) 
 
 def test_a_new_user_gets_empty_sections(client: TestClient, world: dict) -> None:
     body = home(client, world["carol"])
-    assert body["counts"] == {"overdue": 0, "to_confirm": 0}
+    assert body["counts"] == {"overdue": 0, "to_confirm": 0, "awaiting_acceptance": 0, "inbox": 0}
     assert body["meetings"] == [] and body["commitments"] == []
     assert all(v == [] for k, v in body["my_day"].items() if k not in ("today", "week_ends"))
     assert body["blockers"] == {"blocking_me": [], "waiting_on_me": []}

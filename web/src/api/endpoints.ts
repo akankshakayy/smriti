@@ -49,6 +49,13 @@ import type {
   VoiceEnrollmentOverview,
   EnrollmentKind,
   VoiceStatus,
+  AboutInfo,
+  ConfigValue,
+  DirectoryPerson,
+  GlossaryTerm,
+  MeetingShares,
+  ServiceTokenInfo,
+  SessionInfo,
 } from "./types";
 
 export async function login(username: string, password: string): Promise<void> {
@@ -406,7 +413,12 @@ export const getMyPreferences = () => request<MyPreferences>("/me/preferences");
 
 /** Only the fields given change; null clears summary_language or digest_time. */
 export const saveMyPreferences = (
-  prefs: Partial<Pick<MyPreferences, "summary_language" | "notification_channel" | "digest_time" | "home_page" | "action_board_view">>,
+  prefs: Partial<
+    Pick<
+      MyPreferences,
+      "summary_language" | "notification_channel" | "digest_time" | "home_page" | "action_board_view" | "time_zone" | "muted_notifications"
+    >
+  >,
 ) => request<MyPreferences>("/me/preferences", { method: "PUT", json: prefs });
 
 // --- Speaker identification (plans 10.11-10.15) -----------------------------------------
@@ -497,3 +509,63 @@ export function adminUploadLogo(file: File): Promise<Branding> {
 }
 
 export const adminDeleteLogo = () => request<void>("/admin/organization/logo", { method: "DELETE" });
+
+// --- Settings (plan 14.13) -------------------------------------------------------
+
+export const saveProfile = (display_name: string) =>
+  request<{ display_name: string; has_photo: boolean }>("/me/profile", { method: "PUT", json: { display_name } });
+
+export async function myPhotoUrl(): Promise<string> {
+  const response = await rawRequest("/me/photo");
+  return URL.createObjectURL(await response.blob());
+}
+
+export function uploadMyPhoto(file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return upload<{ display_name: string; has_photo: boolean }>("/me/photo", form, () => undefined);
+}
+
+export const deleteMyPhoto = () => request<void>("/me/photo", { method: "DELETE" });
+
+export const listMySessions = () => request<SessionInfo[]>("/me/sessions");
+
+export const signOutSession = (id: string) => request<void>(`/me/sessions/${id}/sign-out`, { method: "POST" });
+
+export const signOutEverywhere = () => request<void>("/me/sessions/sign-out-all", { method: "POST" });
+
+export const listMyShares = () => request<MeetingShares[]>("/me/shares");
+
+/** Downloads my data as a JSON file (Settings > Privacy and data). */
+export async function downloadMyData(): Promise<{ url: string; filename: string }> {
+  const response = await rawRequest("/me/export");
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "smriti-my-data.json";
+  return { url: URL.createObjectURL(await response.blob()), filename };
+}
+
+export const sendFeedback = (message: string, page?: string) =>
+  request<{ admins: number }>("/feedback", { method: "POST", json: { message, page } });
+
+export const adminProviderSettings = () => request<ConfigValue[]>("/admin/settings/providers");
+
+export const getAbout = () => request<AboutInfo>("/about");
+
+export const adminListGlossary = () => request<GlossaryTerm[]>("/admin/glossary");
+
+export const adminAddGlossary = (body: { term: string; aliases: string[]; expansion: string }) =>
+  request<GlossaryTerm>("/admin/glossary", { method: "POST", json: body });
+
+export const adminDeleteGlossary = (id: string) => request<void>(`/admin/glossary/${id}`, { method: "DELETE" });
+
+export const adminListPeople = () => request<DirectoryPerson[]>("/admin/people");
+
+export const adminAddPerson = (body: { name: string; aliases: string[]; role?: string | null; team?: string | null }) =>
+  request<DirectoryPerson>("/admin/people", { method: "POST", json: body });
+
+export const adminDeletePerson = (id: string) => request<void>(`/admin/people/${id}`, { method: "DELETE" });
+
+export const adminListServiceTokens = () => request<ServiceTokenInfo[]>("/admin/service-tokens");
+
+export const adminRevokeServiceToken = (id: string) =>
+  request<ServiceTokenInfo>(`/admin/service-tokens/${id}/revoke`, { method: "POST" });

@@ -88,6 +88,8 @@ describe("AttendeesPanel", () => {
     await waitFor(() => expect(calls.at(-1)!.method).toBe("POST"));
     expect(JSON.parse(calls.at(-1)!.body!)).toEqual([{ display_name: "Bank auditor" }]);
     await userEvent.click(screen.getByRole("button", { name: "Remove Visitor" }));
+    expect(calls.at(-1)).not.toMatchObject({ method: "DELETE" }); // asks first
+    await userEvent.click(within(screen.getByRole("dialog", { name: "Remove Visitor?" })).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(calls.at(-1)).toMatchObject({ method: "DELETE" }));
     expect(calls.at(-1)!.url).toMatch(/\/attendees\/a2$/);
   });

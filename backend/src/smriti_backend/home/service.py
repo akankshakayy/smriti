@@ -45,6 +45,7 @@ from smriti_backend.conversations.models import Conversation, MeetingType, Speak
 from smriti_backend.conversations.router import _has_summary
 from smriti_backend.governance.models import ApprovalRequest, RequestStatus
 from smriti_backend.guardrails.output import scrub_text
+from smriti_backend.notifications.kinds import shown
 from smriti_backend.notifications.models import Notification
 from smriti_backend.pipeline.status import PipelineState, pipeline_states
 
@@ -156,8 +157,14 @@ class MeetingOut(BaseModel):
 
 
 class Counts(BaseModel):
+    """The sidebar's numbers (14.12). Numbers only."""
+
     overdue: int
     to_confirm: int
+    # Smriti-set deadlines on my action points that wait for my acceptance.
+    awaiting_acceptance: int = 0
+    # Inbox: tool approvals and status proposals I may decide, unread notifications.
+    inbox: int = 0
 
 
 class HomeOut(BaseModel):
@@ -577,8 +584,28 @@ def commitments(outs: list[ActionPointOut]) -> list[ActionPointOut]:
     return open_ + closed
 
 
-def counts(day: MyDay, confirm: ToConfirm) -> Counts:
-    return Counts(overdue=len(day.overdue), to_confirm=confirm.count)
+def unread_notifications(db: Session, user: User) -> int:
+    return (
+        db.scalar(
+            select(func.count())
+            .select_from(Notification)
+            .where(
+                Notification.user_id == user.id,
+                Notification.read_at.is_(None),
+                shown(db, user.id),  # muted kinds are not counted (14.13)
+            )
+        )
+        or 0
+    )
+
+
+def counts(day: MyDay, confirm: ToConfirm, unread: int) -> Counts:
+    return Counts(
+        overdue=len(day.overdue),
+        to_confirm=confirm.count,
+        awaiting_acceptance=len(day.awaiting_acceptance),
+        inbox=len(confirm.approvals) + len(confirm.proposals) + unread,
+    )
 
 
 def build_home(db: Session, user: User, today: date | None = None) -> HomeOut:
@@ -592,13 +619,17 @@ def build_home(db: Session, user: User, today: date | None = None) -> HomeOut:
         to_confirm=confirm,
         meetings=meetings(db, user, outs),
         commitments=commitments(outs),
-        counts=counts(day, confirm),
+        counts=counts(day, confirm, unread_notifications(db, user)),
     )
 
 
 def build_counts(db: Session, user: User, today: date | None = None) -> Counts:
     outs = my_action_points(db, user)
-    return counts(my_day(outs, user, today or local_today()), to_confirm(db, user))
+    return counts(
+        my_day(outs, user, today or local_today()),
+        to_confirm(db, user),
+        unread_notifications(db, user),
+    )
 
 
 def shown_meeting_ids(home: HomeOut) -> set[uuid.UUID]:

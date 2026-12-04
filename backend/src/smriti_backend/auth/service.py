@@ -77,12 +77,17 @@ def issue_tokens(
     settings: Settings,
     *,
     session_expires_at: datetime | None = None,
+    session_id: uuid.UUID | None = None,
+    session_started_at: datetime | None = None,
+    user_agent: str | None = None,
 ) -> TokenPair:
     """Start a session for an authenticated user (any identity provider). A new
     sign-in ends SESSION_MAX_HOURS from now; a refresh passes on its session's end,
-    so neither token ever outlives the sign-in."""
+    so neither token ever outlives the sign-in. A refresh also passes on the session's
+    id, start and device (plan 14.13)."""
     now = datetime.now(UTC)
     ends = session_expires_at or now + timedelta(hours=settings.session_max_hours)
+    session_id = session_id or uuid.uuid4()
     ttl = min(timedelta(minutes=settings.access_token_ttl_minutes), ends - now)
     refresh = new_refresh_token()
     session.add(
@@ -91,9 +96,14 @@ def issue_tokens(
             token_hash=hash_refresh_token(refresh),
             expires_at=min(now + timedelta(days=settings.refresh_token_ttl_days), ends),
             session_expires_at=ends,
+            session_id=session_id,
+            session_started_at=session_started_at or now,
+            user_agent=(user_agent or "")[:300] or None,
         )
     )
-    access = create_access_token(user.id, settings.jwt_secret.get_secret_value(), ttl)
+    access = create_access_token(
+        user.id, settings.jwt_secret.get_secret_value(), ttl, session_id=session_id
+    )
     return TokenPair(access, refresh, max(int(ttl.total_seconds()), 0))
 
 
@@ -114,6 +124,11 @@ def rotate_refresh_token(
         raise InvalidRefreshTokenError("unknown refresh token")
     now = datetime.now(UTC)
     if stored.revoked_at is not None:
+        # A token of a session that was signed out (14.13: one device, or everywhere)
+        # just stops working. A rotated token presented again while its session still
+        # lives on means it was likely stolen: every session of the user ends.
+        if stored.session_id is not None and not session_is_live(session, stored.session_id):
+            raise InvalidRefreshTokenError("session signed out; sign in again")
         revoke_all_refresh_tokens(session, stored.user_id)
         raise InvalidRefreshTokenError("refresh token reuse detected; all sessions revoked")
     if stored.expires_at <= now or stored.session_expires_at <= now:
@@ -123,7 +138,32 @@ def rotate_refresh_token(
         raise InvalidRefreshTokenError("user is inactive")
 
     stored.revoked_at = now
-    return user, issue_tokens(session, user, settings, session_expires_at=stored.session_expires_at)
+    return user, issue_tokens(
+        session,
+        user,
+        settings,
+        session_expires_at=stored.session_expires_at,
+        session_id=stored.session_id,
+        session_started_at=stored.session_started_at,
+        user_agent=stored.user_agent,
+    )
+
+
+def session_is_live(session: Session, session_id: uuid.UUID) -> bool:
+    """A sign-in session lasts while one of its refresh tokens is unrevoked (rotation
+    revokes the old one only as it issues the next) and the sign-in has not ended."""
+    return (
+        session.scalar(
+            select(RefreshToken.id)
+            .where(
+                RefreshToken.session_id == session_id,
+                RefreshToken.revoked_at.is_(None),
+                RefreshToken.session_expires_at > datetime.now(UTC),
+            )
+            .limit(1)
+        )
+        is not None
+    )
 
 
 def revoke_all_refresh_tokens(session: Session, user_id: uuid.UUID) -> None:

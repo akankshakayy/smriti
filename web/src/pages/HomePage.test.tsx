@@ -208,16 +208,10 @@ describe("HomePage", () => {
     expect(document.body.textContent).not.toMatch(/score|rank|%/i);
   });
 
-  it("saves preferences and says what is not delivered yet", async () => {
-    const calls = serve();
+  it("points to Settings for preferences", async () => {
+    serve();
     await renderHome();
     const prefs = await screen.findByRole("region", { name: "My preferences" });
-    const language = await within(prefs).findByLabelText("Summary language");
-    await userEvent.selectOptions(language, "Hindi");
-    await waitFor(() => expect(calls.some((c) => c.method === "PUT")).toBe(true));
-    expect(JSON.parse(calls.find((c) => c.method === "PUT")!.body!)).toEqual({ summary_language: "Hindi" });
-    expect(within(prefs).getByText(/the digest is coming soon/)).toBeInTheDocument();
-    await userEvent.selectOptions(within(prefs).getByLabelText("Notification channel"), "email");
-    expect(JSON.parse(calls.filter((c) => c.method === "PUT").at(-1)!.body!)).toEqual({ notification_channel: "email" });
+    expect(within(prefs).getByRole("link", { name: "Settings" })).toHaveAttribute("href", "/settings");
   });
 });

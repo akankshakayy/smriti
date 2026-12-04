@@ -1,26 +1,43 @@
-import { Activity, AudioLines, Building2, Gauge, Home, Inbox, Mic2, LayoutGrid, ListChecks, LogOut, MessageCircleQuestion, Search, ShieldCheck } from "lucide-react";
+import { Home, Inbox, LayoutGrid, ListChecks, LogOut, Menu, MessageCircleQuestion, Search, Settings, X } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, NavLink, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import * as api from "../api/endpoints";
 import { useAsync, useInterval } from "../lib/useAsync";
 
 import { useAuth, useUser } from "../auth/AuthContext";
-import { initials } from "../lib/format";
+import { initials, setDisplayTimeZone } from "../lib/format";
+import { useShortcuts } from "../lib/useShortcuts";
 import { CloudBadge } from "./CloudBadge";
+import { GlobalSearch } from "./GlobalSearch";
+import { Toaster } from "./Toaster";
+import { tourKey, WelcomeTour } from "./WelcomeTour";
 import { ThemeToggle } from "./ThemeToggle";
 import { Logo } from "./ui";
 
 export function Layout() {
   const user = useUser();
   const { signOut } = useAuth();
-  // Sidebar numbers (plan 14.8): refreshed on load, after changes, and every 2 minutes.
+  // Sidebar numbers (14.8, 14.12): refreshed on load, after any change (several
+  // changes at once are one refresh), when the window comes back, and every minute.
   const counts = useAsync(() => api.getMyCounts(), []);
-  useInterval(() => void counts.reload(), 120_000, true);
+  useInterval(() => void counts.reload(), 60_000, true);
   useEffect(() => {
-    const refresh = () => void counts.reload();
+    let timer: number | undefined;
+    const refresh = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void counts.reload(), 400);
+    };
+    const onVisible = () => document.visibilityState === "visible" && refresh();
     window.addEventListener("smriti:counts", refresh);
-    return () => window.removeEventListener("smriti:counts", refresh);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("smriti:counts", refresh);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [counts.reload]);
   // The organization's name and logo (plan 22.2); "Smriti" until it loads.
   const branding = useAsync(() => api.getBranding(), []);
@@ -40,13 +57,93 @@ export function Layout() {
     };
   }, [branding.data?.has_logo]);
   const brandName = branding.data?.brand_name ?? "Smriti";
-  const operator = branding.data?.is_operator ?? false;
+  // My photo (14.13), refreshed when it changes in Settings.
+  const [photo, setPhoto] = useState<string>();
+  useEffect(() => {
+    if (!user.has_photo) {
+      setPhoto(undefined);
+      return;
+    }
+    let url: string | undefined;
+    api.myPhotoUrl().then((u) => { url = u; setPhoto(u); }, () => undefined);
+    return () => { if (url) URL.revokeObjectURL(url); };
+  }, [user.has_photo]);
+  // Times in my time zone (14.13).
+  useEffect(() => {
+    api.getMyPreferences().then((p) => setDisplayTimeZone(p.time_zone ?? p.default_time_zone), () => undefined);
+  }, []);
+  useShortcuts();
+  // Global search (14.14): the sidebar box, "/" and Ctrl/⌘+K.
+  const [searchOpen, setSearchOpen] = useState(false);
+  useEffect(() => {
+    const open = () => setSearchOpen(true);
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+    window.addEventListener("smriti:search", open);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("smriti:search", open);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+  // First-run tour (14.14): once per person on this browser; Settings > Help reopens it.
+  const [tour, setTour] = useState(() => !localStorage.getItem(tourKey(user.id)));
+  useEffect(() => {
+    const open = () => setTour(true);
+    window.addEventListener("smriti:tour", open);
+    return () => window.removeEventListener("smriti:tour", open);
+  }, []);
+  const closeTour = () => {
+    localStorage.setItem(tourKey(user.id), "seen");
+    setTour(false);
+  };
+  // Phones (14.10): the sidebar is a drawer opened from the top bar; it closes on
+  // navigation and with Escape.
+  const [menuOpen, setMenuOpen] = useState(false);
+  const location = useLocation();
+  useEffect(() => setMenuOpen(false), [location.pathname]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMenuOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
   const overdue = counts.data?.overdue ?? 0;
   const toConfirm = counts.data?.to_confirm ?? 0;
+  const toAccept = counts.data?.awaiting_acceptance ?? 0;
+  const inbox = counts.data?.inbox ?? 0;
 
   return (
     <div className="shell">
-      <aside className="sidebar clay">
+      <header className="topbar">
+        <Link to="/" className="brand">
+          {logoUrl ? <img className="brand-logo" src={logoUrl} alt="" width={36} height={36} /> : <Logo size={36} />}
+          <span className="brand-name">{brandName}</span>
+        </Link>
+        <span className="spacer" />
+        <button type="button" className="btn btn-icon btn-ghost" aria-label="Search" onClick={() => setSearchOpen(true)}>
+          <Search size={21} />
+        </button>
+        <button
+          type="button"
+          className="btn btn-icon btn-ghost"
+          aria-label="Open menu"
+          aria-expanded={menuOpen}
+          aria-controls="main-sidebar"
+          onClick={() => setMenuOpen(true)}
+        >
+          <Menu size={22} />
+        </button>
+      </header>
+      {menuOpen && <div className="drawer-scrim" aria-hidden onClick={() => setMenuOpen(false)} />}
+      <aside id="main-sidebar" className={`sidebar clay${menuOpen ? " open" : ""}`}>
+        <button type="button" className="btn btn-icon btn-ghost drawer-close" aria-label="Close menu" onClick={() => setMenuOpen(false)}>
+          <X size={22} />
+        </button>
         <Link to="/" className="brand">
           {logoUrl ? (
             <img className="brand-logo" src={logoUrl} alt="" width={46} height={46} />
@@ -61,21 +158,14 @@ export function Layout() {
 
         <CloudBadge />
 
+        <button type="button" className="search-trigger" onClick={() => setSearchOpen(true)} aria-label="Search meetings, action points and people">
+          <Search size={17} aria-hidden /> Search… <kbd>/</kbd>
+        </button>
+
         <nav className="nav" aria-label="Main">
           <NavLink to="/" end>
             <Home size={19} /> My Smriti
-            <span className="nav-counts">
-              {overdue > 0 && (
-                <span className="pill pill-danger nav-count" title="Overdue action points" aria-label={`${overdue} overdue`}>
-                  {overdue}
-                </span>
-              )}
-              {toConfirm > 0 && (
-                <span className="pill pill-sun nav-count" title="Things to confirm" aria-label={`${toConfirm} to confirm`}>
-                  {toConfirm}
-                </span>
-              )}
-            </span>
+            <span className="nav-counts">{toConfirm > 0 && <Count n={toConfirm} tone="sun" label="to confirm" />}</span>
           </NavLink>
           <NavLink to="/conversations">
             <LayoutGrid size={19} /> Conversations
@@ -88,38 +178,18 @@ export function Layout() {
           </NavLink>
           <NavLink to="/actions">
             <ListChecks size={19} /> Action points
+            <span className="nav-counts">
+              {overdue > 0 && <Count n={overdue} tone="danger" label="overdue" />}
+              {toAccept > 0 && <Count n={toAccept} tone="sun" label="deadlines to accept" />}
+            </span>
           </NavLink>
           <NavLink to="/inbox">
             <Inbox size={19} /> Inbox
+            <span className="nav-counts">{inbox > 0 && <Count n={inbox} tone="violet" label="in your inbox" />}</span>
           </NavLink>
-          <NavLink to="/voice">
-            <Mic2 size={19} /> My voice
+          <NavLink to="/settings">
+            <Settings size={19} /> Settings
           </NavLink>
-          {user.role === "admin" && (
-            <NavLink to="/admin/users">
-              <ShieldCheck size={19} /> Users
-            </NavLink>
-          )}
-          {user.role === "admin" && (
-            <NavLink to="/admin/voice-enrollment">
-              <AudioLines size={19} /> Voice enrollment
-            </NavLink>
-          )}
-          {user.role === "admin" && (
-            <NavLink to="/admin/organization">
-              <Building2 size={19} /> Organization
-            </NavLink>
-          )}
-          {user.role === "admin" && operator && (
-            <NavLink to="/admin/status">
-              <Activity size={19} /> Status
-            </NavLink>
-          )}
-          {user.role === "admin" && (
-            <NavLink to="/admin/performance">
-              <Gauge size={19} /> Performance
-            </NavLink>
-          )}
         </nav>
 
         <div className="spacer" />
@@ -127,7 +197,9 @@ export function Layout() {
         <ThemeToggle />
 
         <div className="user-chip clay-sunken">
-          <div className="avatar">{initials(user.display_name || user.username)}</div>
+          <Link to="/settings" className="avatar" aria-label="Your profile and settings">
+            {photo ? <img src={photo} alt="" width={40} height={40} /> : initials(user.display_name || user.username)}
+          </Link>
           <div className="user-chip-meta" style={{ minWidth: 0, flex: 1 }}>
             <div className="user-chip-name">{user.display_name || user.username}</div>
             <div className="faint" style={{ fontSize: 12, fontWeight: 750 }}>
@@ -143,6 +215,46 @@ export function Layout() {
       <main className="main">
         <Outlet />
       </main>
+
+      <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <Toaster />
+      {tour && <WelcomeTour onClose={closeTour} />}
+
+      {/* Phones (14.10): the main pages one thumb away; everything else in the menu. */}
+      <nav className="bottombar" aria-label="Quick">
+        <NavLink to="/" end>
+          <Home size={21} />
+          <span>Home</span>
+          {toConfirm > 0 && <span className="bottombar-dot" aria-label={`Home: ${toConfirm} to confirm`} />}
+        </NavLink>
+        <NavLink to="/conversations">
+          <LayoutGrid size={21} />
+          <span>Meetings</span>
+        </NavLink>
+        <NavLink to="/ask">
+          <MessageCircleQuestion size={21} />
+          <span>Ask</span>
+        </NavLink>
+        <NavLink to="/actions">
+          <ListChecks size={21} />
+          <span>Actions</span>
+          {overdue + toAccept > 0 && <span className="bottombar-dot" aria-label={`Actions: ${overdue + toAccept} need you`} />}
+        </NavLink>
+        <button type="button" onClick={() => setMenuOpen(true)} aria-label="More pages">
+          <Menu size={21} />
+          <span>More</span>
+          {inbox > 0 && <span className="bottombar-dot" aria-label={`More: ${inbox} in your inbox`} />}
+        </button>
+      </nav>
     </div>
+  );
+}
+
+/** A sidebar count (14.12): the number, and what it counts for screen readers. */
+function Count({ n, tone, label }: { n: number; tone: "danger" | "sun" | "violet"; label: string }) {
+  return (
+    <span className={`pill pill-${tone} nav-count`} title={`${n} ${label}`} aria-label={`${n} ${label}`}>
+      {n > 99 ? "99+" : n}
+    </span>
   );
 }

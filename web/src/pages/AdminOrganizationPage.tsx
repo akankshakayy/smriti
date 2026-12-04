@@ -1,6 +1,7 @@
 import { Building2, ImagePlus, Save, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 
+import { useConfirm } from "../components/ConfirmDialog";
 import * as api from "../api/endpoints";
 import type { OrganizationSettings, OrgSetting } from "../api/types";
 import { ErrorAlert, Loading } from "../components/ui";
@@ -192,6 +193,7 @@ function OrganizationForm({ org, onSaved }: { org: OrganizationSettings; onSaved
 
 function LogoEditor({ hasLogo, onChanged }: { hasLogo: boolean; onChanged: () => void }) {
   const [error, setError] = useState<string>();
+  const [confirmDialog, ask] = useConfirm();
   async function upload(file: File | undefined) {
     if (!file) return;
     setError(undefined);
@@ -213,6 +215,7 @@ function LogoEditor({ hasLogo, onChanged }: { hasLogo: boolean; onChanged: () =>
   }
   return (
     <div className="field">
+      {confirmDialog}
       <span className="field-label">Logo (PNG, JPEG or WebP, at most 256 KB)</span>
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <label className="btn btn-sm">
@@ -226,7 +229,12 @@ function LogoEditor({ hasLogo, onChanged }: { hasLogo: boolean; onChanged: () =>
           />
         </label>
         {hasLogo && (
-          <button type="button" className="btn btn-sm" onClick={() => void remove()}>
+          <button type="button" className="btn btn-sm" onClick={() => ask({
+            title: "Remove the logo?",
+            message: "Everyone sees the Smriti mark instead. You can upload a logo again later.",
+            confirmLabel: "Remove logo",
+            onConfirm: remove,
+          })}>
             <Trash2 size={14} /> Remove logo
           </button>
         )}

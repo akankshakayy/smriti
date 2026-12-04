@@ -1,6 +1,7 @@
 import { Mic2, Plus, Users, X } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useConfirm } from "./ConfirmDialog";
 import * as api from "../api/endpoints";
 import type { Attendee, AttendeeInput, DirectoryUser, SuggestedUser } from "../api/types";
 import { ErrorAlert } from "./ui";
@@ -85,6 +86,7 @@ export function AttendeesPanel({ conversationId, attendees, canEdit, onChange }:
   conversationId: string; attendees: Attendee[]; canEdit: boolean; onChange: (next: Attendee[]) => void;
 }) {
   const [error, setError] = useState<string>();
+  const [confirmDialog, ask] = useConfirm();
 
   async function run(action: () => Promise<Attendee[]>) {
     setError(undefined);
@@ -97,6 +99,7 @@ export function AttendeesPanel({ conversationId, attendees, canEdit, onChange }:
 
   return (
     <section className="clay card" aria-label="Attendees">
+      {confirmDialog}
       <h2 className="card-title"><Users size={19} /> Attendees</h2>
       <ErrorAlert error={error} />
       {attendees.length === 0 && <p className="faint inbox-none">Nobody listed yet.</p>}
@@ -108,7 +111,12 @@ export function AttendeesPanel({ conversationId, attendees, canEdit, onChange }:
             {a.enrolled && <span className="pill pill-mint" title="Enrolled their voice: can be suggested as a speaker"><Mic2 size={12} /> voice</span>}
             {canEdit && (
               <button className="btn btn-icon btn-sm btn-ghost" type="button" aria-label={`Remove ${a.display_name}`}
-                      onClick={() => run(() => api.removeAttendee(conversationId, a.id))}>
+                      onClick={() => ask({
+                        title: `Remove ${a.display_name}?`,
+                        message: "They are no longer listed as an attendee; speaker matching is checked again.",
+                        confirmLabel: "Remove",
+                        onConfirm: () => run(() => api.removeAttendee(conversationId, a.id)),
+                      })}>
                 <X size={13} />
               </button>
             )}
