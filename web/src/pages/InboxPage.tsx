@@ -93,7 +93,7 @@ export function InboxPage() {
         <ul className="inbox-list">
           {notes.map((n) => (
             <li key={n.id} className={`inbox-item${n.read_at ? " is-read" : ""}`} aria-label={notificationText(n)}>
-              <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ minWidth: 0, flex: "1 1 260px" }}>
                 <div className="inbox-text">{notificationText(n)}</div>
                 <div className="faint inbox-meta">
                   {formatDateTime(n.created_at)}
@@ -141,7 +141,7 @@ function ApprovalRow({ approval: a, run }: { approval: ToolApproval; run: Run })
 
   return (
     <li className="inbox-item" aria-label={`Tool ${a.tool_name}`}>
-      <div style={{ minWidth: 0, flex: 1 }}>
+      <div style={{ minWidth: 0, flex: "1 1 260px" }}>
         <div className="inbox-text">
           <strong>{a.tool_name}</strong> <span className={`pill ${a.risk === "external" ? "pill-danger" : "pill-sun"}`}>{a.risk}</span>
         </div>
@@ -161,7 +161,7 @@ function ApprovalRow({ approval: a, run }: { approval: ToolApproval; run: Run })
         )}
         <div className="faint inbox-meta">Requested {formatDateTime(a.created_at)}</div>
       </div>
-      <div className="row" style={{ gap: 6 }}>
+      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
         {editing ? (
           <>
             <button type="button" className="btn btn-sm btn-primary" onClick={approveEdited}>
@@ -194,7 +194,7 @@ function ApprovalRow({ approval: a, run }: { approval: ToolApproval; run: Run })
 function ProposalRow({ proposal: p, run }: { proposal: PendingProposal; run: Run }) {
   return (
     <li className="inbox-item" aria-label={`Proposal for ${p.action_point_title}`}>
-      <div style={{ minWidth: 0, flex: 1 }}>
+      <div style={{ minWidth: 0, flex: "1 1 260px" }}>
         <div className="inbox-text">
           <strong>{p.action_point_title}</strong>
           {p.assignee_name && <span className="faint"> · {p.assignee_name}</span>}: mark as{" "}
@@ -207,7 +207,7 @@ function ProposalRow({ proposal: p, run }: { proposal: PendingProposal; run: Run
           </Link>
         </div>
       </div>
-      <div className="row" style={{ gap: 6 }}>
+      <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
         <button type="button" className="btn btn-sm btn-primary" onClick={() => run(p.id, () => api.decideProposal(p.id, "confirm"))}>
           <Check size={14} /> Confirm
         </button>

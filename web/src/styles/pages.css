@@ -566,7 +566,6 @@ mark {
   }
   .detail-side {
     position: static;
-    order: -1;
   }
 }
 
@@ -797,7 +796,7 @@ mark {
   overflow-wrap: anywhere;
 }
 
-.cite {
+.cite-ref {
   display: inline-grid;
   place-items: center;
   min-width: 22px;
@@ -1496,4 +1495,49 @@ kbd {
   .detail-side {
     position: static;
   }
+}
+
+/* ---------- Visual check fixes (14.15) ---------- */
+
+/* Pills in the transcript legend wrap instead of widening the page. */
+.legend .pill { white-space: normal; max-width: 100%; }
+
+/* A small select keeps its own width (status on action cards, "Move to…"). */
+.select-sm { width: auto; max-width: 100%; }
+
+/* Numbers and dates in tables never break mid-value; wide tables scroll with a visible bar. */
+.data-table td { white-space: nowrap; }
+.table-wrap,
+.table-scroll { scrollbar-width: thin; }
+.table td { white-space: nowrap; }
+
+/* The inline edit pencil sits in running text without stretching the line. */
+.btn-sm.inline-edit-btn { width: 24px; min-height: 24px; height: 24px; padding: 0; }
+
+/* "From …: hear where it was said": the icon keeps its size when the text wraps. */
+.action-source { display: inline; }
+.action-source svg { flex: none; vertical-align: -2px; margin-right: 4px; }
+
+/* Text areas have room above the first line. */
+textarea.input { padding-top: 12px; padding-bottom: 12px; }
+
+/* Meeting cards: the footer wraps between items, never inside one. */
+.meeting-card-foot { flex-wrap: wrap; }
+.meeting-card-foot > span { white-space: nowrap; }
+
+/* Search: dates stay on one line. */
+.search-date { white-space: nowrap; }
+
+/* Less empty space between Details and the tab bar. */
+.meeting-tabs { margin-top: 6px; }
+
+/* Checkboxes big enough to tap, in the theme's colour. */
+input[type="checkbox"] { width: 20px; height: 20px; flex: none; accent-color: var(--violet); }
+
+@media (max-width: 600px) {
+  /* Tab and chip rows wrap on phones instead of hiding what is off screen. */
+  .meeting-tabs,
+  .settings-nav { flex-wrap: wrap; overflow-x: visible; }
+  .chips { display: flex; flex-wrap: wrap; overflow-x: visible; border-radius: var(--radius-md); }
+  .cite { min-height: 32px; }
 }
