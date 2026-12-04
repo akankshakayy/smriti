@@ -149,6 +149,11 @@ class Settings(BaseSettings):
     # the app stores only its SHA-256 as the operator organization's service token.
     indic_worker_token: SecretStr | None = None
     # The worker counts as alive while it called in within this many seconds.
+    # The Roman view (10.29): ask the Indic worker for IndicXlit candidates (its host
+    # needs the separate IndicXlit environment, `scripts/indic_worker_host.py xlit`).
+    transliteration_worker: bool = False
+    # On the host: the Python of the IndicXlit environment (empty: no transliteration).
+    xlit_python: str = ""
     indic_worker_alive_seconds: float = Field(default=120.0, gt=0)
     # A remote job nobody claimed for this long while no worker is alive goes to the
     # fallback providers (worker_down).

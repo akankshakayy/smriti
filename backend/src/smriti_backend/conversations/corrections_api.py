@@ -18,6 +18,7 @@ from smriti_backend.conversations.models import TranscriptSegment
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.pii.service import redacted_texts
+from smriti_backend.scripts_view.queue import request_romanize
 from smriti_backend.search.reindex import request_reindex
 from smriti_backend.telemetry import Event, EventType
 from smriti_backend.telemetry.router import Telemetry
@@ -132,6 +133,7 @@ def correct_line(
             request=request,
         )
         request_reindex(db, get_job_queue(), conversation.id)  # search sees the new words
+        request_romanize(db, get_job_queue(), conversation.id)  # and the Roman view (10.29)
     after_shown = redacted_texts(db, [segment])[segment.id]
     db.commit()
     if row is not None:

@@ -29,7 +29,9 @@ from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.llm import ContextItem
 from smriti_backend.llm.embeddings import EmbeddingGateway
 from smriti_backend.pii.service import redacted_texts
-from smriti_backend.search.chunks import SegmentRow, build_chunks
+from smriti_backend.scripts_view.models import Script
+from smriti_backend.scripts_view.service import script_texts
+from smriti_backend.search.chunks import SegmentRow, build_chunks, search_text
 from smriti_backend.search.models import SearchChunk
 from smriti_backend.search.reindex import INDEX_STAGE
 from smriti_backend.settings import Settings
@@ -72,6 +74,11 @@ def index_conversation(
         # The redacted view: PII is never indexed, embedded or shown in results (6.2).
         texts = redacted_texts(session, segments)
         labels = effective_labels(session, segments)  # speakers as corrected (10.14)
+        # The Roman view and the English translation are searchable too (10.29).
+        views: dict[str, list[str]] = {}
+        for script in (Script.ROMAN, Script.ENGLISH):
+            for sid, (text, _) in script_texts(session, segments, script, texts).items():
+                views.setdefault(str(sid), []).append(text)
         rows = [
             SegmentRow(
                 str(s.id),
@@ -140,7 +147,10 @@ def index_conversation(
                 speaker_labels=c.speaker_labels,
                 segment_ids=c.segment_ids,
                 text=c.text,
-                search_text=c.search_text,
+                search_text=" ".join(
+                    [c.search_text]
+                    + [search_text(v) for sid in c.segment_ids for v in views.get(sid, [])]
+                ),
                 embedding=vector,
                 embedding_model=model,
                 meeting_date=meeting_date,

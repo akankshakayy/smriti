@@ -121,6 +121,16 @@ def run_one_shot(delay: float) -> None:
             logger.info("ops run stages: %s", outcome)
     except Exception:
         logger.exception("ops retranscribe failed")
+    try:  # after the delay too: the previous release's worker has no romanize stage
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.jobs import get_job_queue
+        from smriti_backend.scripts_view.queue import backfill_romanize
+
+        with get_sessionmaker().begin() as db:
+            queued = backfill_romanize(db, get_job_queue())
+        logger.info("ROMAN VIEW backfill: queued for %d meeting(s)", queued)
+    except Exception:
+        logger.exception("roman view backfill failed")
 
 
 def backfill_metrics() -> None:
@@ -300,10 +310,9 @@ def main() -> int:
     threading.Thread(target=backfill_metrics, name="backfill-metrics", daemon=True).start()
     threading.Thread(target=log_asr_mix, name="asr-mix", daemon=True).start()
     threading.Thread(target=log_voice_profiles, name="voice-profiles", daemon=True).start()
-    if settings.ops_retranscribe or settings.ops_run_stages:
-        threading.Thread(
-            target=run_one_shot, args=(settings.ops_delay_seconds,), name="ops", daemon=True
-        ).start()
+    threading.Thread(
+        target=run_one_shot, args=(settings.ops_delay_seconds,), name="ops", daemon=True
+    ).start()
 
     children = {
         "api": subprocess.Popen(

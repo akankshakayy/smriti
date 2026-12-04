@@ -155,7 +155,7 @@ def claim(
     db: DbSession,
     queue: AppJobQueue,
     settings: AppSettings,
-    stage: Literal["transcribe_indic", "transcribe_indic_eval"] = REMOTE_STAGE,
+    stage: Literal["transcribe_indic", "transcribe_indic_eval", "transliterate"] = REMOTE_STAGE,
 ) -> ClaimOut | Response:
     claimed = queue.claim_next(only_stages=[stage], organization_id=token.organization_id)
     if claimed is None:
@@ -541,3 +541,70 @@ def fail(
     _audit(db, token, AuditAction.EDIT, "remote_job", job_id, event="failed", outcome=final)
     db.commit()
     return {"status": final}
+
+
+# --- The Roman view (10.29): IndicXlit candidates for a meeting's words -----------------
+
+
+class WordsOut(BaseModel):
+    words: list[str]
+
+
+@router.get("/jobs/{job_id}/words", response_model=WordsOut)
+def transliteration_words(
+    job_id: uuid.UUID, token: Token, db: DbSession, x_lease_token: Annotated[str, Header()]
+) -> WordsOut:
+    """The distinct Devanagari words of the meeting's current redacted lines: words
+    only, no lines, no order."""
+    from smriti_backend.pii.service import redacted_texts
+    from smriti_backend.remote_asr.service import TRANSLIT_STAGE
+    from smriti_backend.scripts_view.romanize import devanagari_words
+    from smriti_backend.scripts_view.service import current_segments
+
+    job = _held_job(db, token, job_id, x_lease_token)
+    if job.stage != TRANSLIT_STAGE:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="not a transliteration job")
+    segments = current_segments(db, uuid.UUID(job.payload["conversation_id"]))
+    words = devanagari_words(redacted_texts(db, segments).values())
+    _audit(db, token, AuditAction.READ, "transcript_words", job.conversation_id,
+           job_id=str(job.id), words=len(words))  # fmt: skip
+    db.commit()
+    return WordsOut(words=words)
+
+
+class TransliterationIn(BaseModel):
+    lease_token: str
+    model: str = Field(max_length=120)
+    # word -> candidates, best first (IndicXlit's top-k)
+    candidates: dict[str, list[str]]
+
+
+@router.post("/jobs/{job_id}/transliteration", status_code=status.HTTP_202_ACCEPTED)
+def transliteration(
+    job_id: uuid.UUID, body: TransliterationIn, token: Token, db: DbSession, queue: AppJobQueue
+) -> dict[str, Any]:
+    """Make the Roman view again with the worker's candidates and finish the job."""
+    from smriti_backend.remote_asr.service import TRANSLIT_STAGE
+    from smriti_backend.scripts_view.romanize import VERSION
+    from smriti_backend.scripts_view.service import save_roman
+
+    job = _held_job(db, token, job_id, body.lease_token)
+    if job.stage != TRANSLIT_STAGE:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="not a transliteration job")
+    candidates = {
+        w: [c for c in cands[:8] if isinstance(c, str) and len(c) <= 80]
+        for w, cands in list(body.candidates.items())[:50_000]
+    }
+    counts = save_roman(db, uuid.UUID(job.payload["conversation_id"]), candidates,
+                        f"{body.model}+{VERSION}")  # fmt: skip
+    job.transition(JobStatus.SUCCEEDED)
+    job.finished_at = datetime.now(UTC)
+    job.last_error = None
+    job.lease_token = job.lease_expires_at = None
+    _audit(db, token, AuditAction.CREATE, "segment_scripts", job.conversation_id,
+           job_id=str(job.id), script="roman", model=body.model, **counts)  # fmt: skip
+    from smriti_backend.search.reindex import request_reindex
+
+    request_reindex(db, queue, uuid.UUID(job.payload["conversation_id"]))
+    db.commit()
+    return {"status": "accepted", **counts}

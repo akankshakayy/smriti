@@ -34,6 +34,7 @@ from smriti_backend.recordings.chunks import router as chunks_router
 from smriti_backend.recordings.router import router as recordings_router
 from smriti_backend.remote_asr.admin_api import router as service_tokens_router
 from smriti_backend.remote_asr.api import router as remote_worker_router
+from smriti_backend.scripts_view.router import router as scripts_router
 from smriti_backend.search.router import router as search_router
 from smriti_backend.security_headers import SecurityHeaders
 from smriti_backend.settings import get_settings
@@ -94,6 +95,7 @@ def create_app() -> FastAPI:
     app.include_router(approvals_router)
     app.include_router(context_admin_router)
     app.include_router(workspaces_router)
+    app.include_router(scripts_router)
     app.add_middleware(SecurityHeaders, hsts_seconds=get_settings().security_hsts_seconds)
     return app
 

@@ -16,6 +16,7 @@ AI_STAGES = frozenset(
         "extract_actions",
         "follow_up",
         "llm_compare",
+        "translate_transcript",
     }
 )
 

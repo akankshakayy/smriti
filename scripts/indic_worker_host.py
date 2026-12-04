@@ -5,6 +5,7 @@ as `eko_deploy.py`.
     python scripts/indic_worker_host.py token     # make INDIC_WORKER_TOKEN in .env (once)
     python scripts/indic_worker_host.py upload    # committed HEAD -> ~/<REMOTE>
     python scripts/indic_worker_host.py setup     # Python env (same versions as the 4.13 run)
+    python scripts/indic_worker_host.py xlit      # IndicXlit's own Python 3.9 env (10.29)
     python scripts/indic_worker_host.py configure # the host's .env (secrets through stdin)
     python scripts/indic_worker_host.py install   # the user service, enabled and started
     python scripts/indic_worker_host.py status | logs | restart | stop
@@ -29,6 +30,8 @@ CANDIDATES = "conversational_intelligence/stt-candidates"
 SERVICE = "smriti-indic-worker"
 APP_URL = "https://indev.eko.in/smriti"
 UV = "$HOME/.local/bin/uv"
+XLIT = "conversational_intelligence/xlit"
+XLIT_VERSION = "1.1.3"  # ai4bharat-transliteration (IndicXlit, MIT), pinned
 # The host is shared: at most this many threads (the 4.13 runs measured 8-16).
 THREADS = 16
 
@@ -74,6 +77,18 @@ def setup() -> int:
     )
 
 
+def xlit() -> int:
+    """IndicXlit needs Python 3.9 and fairseq: its own environment, used by the worker
+    as a child process (`XLIT_PYTHON`). The model downloads on first use."""
+    return _run(
+        f"set -e; mkdir -p ~/{XLIT}; cd ~/{XLIT}; "
+        f"( [ -x .venv/bin/python ] || {UV} venv -q -p 3.9 .venv ); "
+        f"HF_HUB_DISABLE_XET=1 {UV} pip install -q -p .venv/bin/python "
+        f"ai4bharat-transliteration=={XLIT_VERSION}; "
+        ".venv/bin/python -c 'import ai4bharat.transliteration; print(\"IndicXlit ready\")'"
+    )
+
+
 def configure() -> int:
     values = env_values()
     if not values.get("INDIC_WORKER_TOKEN"):
@@ -104,6 +119,7 @@ def configure() -> int:
         f"DIARIZATION_SEGMENTATION_MODEL={diarization}/"
         "sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
         f"DIARIZATION_EMBEDDING_MODEL={diarization}/wespeaker_en_voxceleb_resnet34_LM.onnx",
+        f"XLIT_PYTHON=$HOME/{XLIT}/.venv/bin/python",
     ]
     # Model paths need the host's $HOME (expanded there by the shell); the rest comes
     # through stdin, so the token is never on a command line or printed.
@@ -149,8 +165,8 @@ def main(argv: list[str]) -> int:
     }
     if command in simple:
         return _run(simple[command])
-    actions = {"token": token, "upload": upload, "setup": setup, "configure": configure,
-               "install": install}  # fmt: skip
+    actions = {"token": token, "upload": upload, "setup": setup, "xlit": xlit,
+               "configure": configure, "install": install}  # fmt: skip
     if command not in actions:
         print(__doc__)
         return 2
