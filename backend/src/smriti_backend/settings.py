@@ -13,6 +13,17 @@ from typing import Annotated, Literal
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+# LLM_CLAUDE_MODEL_<STAGE> (plan 10.34): setting suffix -> LLM purpose prefix it routes.
+CLAUDE_MODEL_STAGES = {
+    "summarize": "summarize.",
+    "summary_evaluate": "summary.evaluate",
+    "actions_extract": "actions.extract",
+    "actions_verify": "actions.verify",
+    "follow_up": "actions.follow_up",
+    "follow_up_verify": "actions.follow_up_verify",
+    "qa": "qa.",
+}
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
@@ -372,6 +383,16 @@ class Settings(BaseSettings):
     # faster model on the verification steps. The longest matching prefix wins; other
     # purposes use LLM_PROVIDER. Rule 1 applies to every route (llm.routes).
     llm_routes: str = ""
+    # A Claude model per stage (plan 10.34), e.g. LLM_CLAUDE_MODEL_SUMMARY_EVALUATE=haiku:
+    # shorthand for an LLM_ROUTES entry "<purpose>=claude_cli:<model>" (it wins over an
+    # LLM_ROUTES entry for the same purpose). Empty = LLM_CLAUDE_MODEL / LLM_ROUTES.
+    llm_claude_model_summarize: str = ""
+    llm_claude_model_summary_evaluate: str = ""
+    llm_claude_model_actions_extract: str = ""
+    llm_claude_model_actions_verify: str = ""
+    llm_claude_model_follow_up: str = ""
+    llm_claude_model_follow_up_verify: str = ""
+    llm_claude_model_qa: str = ""
     # On-prem LLM for meetings a cloud LLM may not see (plan 10.24). With a cloud
     # LLM_PROVIDER, a call whose meetings are not all allowed goes here instead of being
     # refused: "ollama_relay" = the relay on the host (the containers cannot reach
@@ -551,6 +572,25 @@ class Settings(BaseSettings):
         if self.password_login_enabled is not None:
             return self.password_login_enabled
         return not self.google_configured
+
+    @model_validator(mode="after")
+    def _claude_models_per_stage(self) -> "Settings":
+        """LLM_CLAUDE_MODEL_<STAGE> become LLM_ROUTES entries (10.34), before rule 1 is
+        checked on the routes."""
+        per_stage = {
+            purpose: getattr(self, f"llm_claude_model_{field}").strip()
+            for field, purpose in CLAUDE_MODEL_STAGES.items()
+        }
+        per_stage = {p: m for p, m in per_stage.items() if m}
+        if per_stage:
+            kept = [
+                e.strip()
+                for e in self.llm_routes.split(",")
+                if e.strip() and e.split("=", 1)[0].strip() not in per_stage
+            ]
+            added = [f"{p}=claude_cli:{m}" for p, m in per_stage.items()]
+            self.llm_routes = ",".join(added + kept)
+        return self
 
     @model_validator(mode="after")
     def _cloud_providers_only_in_development(self) -> "Settings":
