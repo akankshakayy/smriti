@@ -763,6 +763,8 @@ export interface OrganizationSettings {
   summary_language?: OrgSetting<string>;
   retention_enforced: boolean;
   cloud_allowed_recordings: OrgSetting<string[]>;
+  /** 10.35: Claude may run every meeting's AI steps (development only; transcription stays on premises). */
+  cloud_llm_all_meetings?: OrgSetting<boolean>;
   operator_only: string[];
 }
 
@@ -774,4 +776,5 @@ export interface OrganizationUpdate {
   summary_language?: "English" | "Hindi" | null;
   sign_in_domain?: string | null;
   cloud_allowed_recordings?: string[] | null;
+  cloud_llm_all_meetings?: boolean | null;
 }

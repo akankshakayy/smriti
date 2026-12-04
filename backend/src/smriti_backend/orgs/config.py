@@ -7,6 +7,7 @@ itself: nothing falls through from the operator (fail closed).
 | sign_in_domain             | GOOGLE_ALLOWED_DOMAIN         |
 | admin_emails               | INITIAL_ADMIN_EMAILS          |
 | cloud_allowed_recordings   | CLOUD_ALLOWED_RECORDINGS (+ CLOUD_ALLOWED_FROM) |
+| cloud_llm_all_meetings     | CLOUD_LLM_ALL_MEETINGS (LLM steps only, 10.35) |
 | brand_name                 | "Smriti"                      |
 | retention_days             | none (keep everything)        |
 
@@ -46,6 +47,19 @@ def cloud_allowed(org: Organization, settings: Settings) -> frozenset[uuid.UUID]
     if org.cloud_allowed_recordings is not None:
         return frozenset(org.cloud_allowed_recordings)
     return settings.cloud_allowed_recordings if org.is_operator else frozenset()
+
+
+def cloud_llm_all_meetings(org: Organization, settings: Settings) -> bool:
+    """10.35: whether Claude may run the LLM steps of every meeting of this organization
+    (development only; checked again in `cloud`). Speech-to-text never follows it."""
+    if org.cloud_llm_all_meetings is not None:
+        return org.cloud_llm_all_meetings
+    return settings.cloud_llm_all_meetings if org.is_operator else False
+
+
+def llm_all_meetings_orgs(db: Session, settings: Settings) -> list[uuid.UUID]:
+    """The organizations whose every meeting the cloud LLM may process (10.35)."""
+    return [o.id for o in db.scalars(select(Organization)) if cloud_llm_all_meetings(o, settings)]
 
 
 def summary_language(org: Organization | None, settings: Settings) -> str:
@@ -96,3 +110,45 @@ def all_cloud_allowed(db: Session, settings: Settings) -> frozenset[uuid.UUID]:
         ).scalars()
         allowed.update(own)
     return frozenset(allowed)
+
+
+def audit_install_default(db: Session, settings: Settings) -> list[uuid.UUID]:
+    """10.35: when the install's CLOUD_LLM_ALL_MEETINGS turns the switch on (or off)
+    for the operator, write it to the audit log once per change (no actor: the install's
+    configuration), so the audit shows when Claude was allowed for every meeting. The
+    caller commits. Returns the organizations recorded."""
+    from smriti_backend.audit.logger import record
+    from smriti_backend.audit.models import AuditAction, AuditLog
+
+    recorded: list[uuid.UUID] = []
+    for org in db.scalars(select(Organization).where(Organization.is_operator)):
+        if org.cloud_llm_all_meetings is not None:
+            continue  # set on the Organization page: audited there
+        effective = settings.cloud_llm_all_meetings and settings.environment == "development"
+        last = db.scalar(
+            select(AuditLog.details)
+            .where(
+                AuditLog.resource_type == "organization",
+                AuditLog.resource_id == str(org.id),
+                AuditLog.details.has_key("cloud_llm_all_meetings"),
+            )
+            .order_by(AuditLog.id.desc())
+            .limit(1)
+        )
+        before = bool(last and last["cloud_llm_all_meetings"].get("to"))
+        if last is None and not effective:
+            continue
+        if before == effective:
+            continue
+        record(
+            db,
+            actor_id=None,
+            action=AuditAction.EDIT,
+            resource_type="organization",
+            resource_id=org.id,
+            details={
+                "cloud_llm_all_meetings": {"from": before, "to": effective, "source": "install"}
+            },
+        )
+        recorded.append(org.id)
+    return recorded

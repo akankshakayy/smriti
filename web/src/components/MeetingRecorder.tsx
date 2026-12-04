@@ -9,6 +9,8 @@ import { ErrorAlert } from "./ui";
 
 /** The recording notice; its version is stored with the consent. */
 export const NOTICE_VERSION = "web-recorder-1";
+/** 10.35: the notice when summaries use a cloud AI service (Claude). */
+export const CLOUD_NOTICE_VERSION = "web-recorder-2-cloud-summaries";
 export const CHUNK_MS = 10_000;
 export const SILENCE_MS = 60_000;
 const SILENCE_LEVEL = 0.01;
@@ -55,6 +57,11 @@ function InRoomRecorder({ conversation, onDone }: Props) {
   const [silent, setSilent] = useState(false);
   const [informed, setInformed] = useState(false);
   const [consented, setConsented] = useState(Boolean(conversation.recording_consent_at));
+  // 10.35: say in the notice when summaries use a cloud AI service.
+  const [cloudSummaries, setCloudSummaries] = useState(false);
+  useEffect(() => {
+    api.getUiSettings().then((s) => setCloudSummaries(Boolean(s.cloud_summaries)), () => undefined);
+  }, []);
   const [upload, setUpload] = useState<UploaderState>({ uploaded: 0, pending: 0 });
   const [recovered, setRecovered] = useState<ReceivedChunks>();
   const [error, setError] = useState<string>();
@@ -134,7 +141,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
 
   async function confirmNotice() {
     try {
-      await api.confirmRecordingConsent(id, NOTICE_VERSION);
+      await api.confirmRecordingConsent(id, cloudSummaries ? CLOUD_NOTICE_VERSION : NOTICE_VERSION);
       setConsented(true);
       await start();
     } catch (err) {
@@ -300,11 +307,21 @@ function InRoomRecorder({ conversation, onDone }: Props) {
       {phase === "notice" && (
         <div className="notice clay-sunken" role="dialog" aria-label="Recording notice">
           <h3 style={{ marginTop: 0 }}>Before you record</h3>
-          <p>
-            This meeting will be recorded and transcribed by Smriti, Eko's on-premises meeting assistant. Everyone
-            present must be told before recording starts, and anyone may ask for it to be stopped. The recording is
-            stored on Eko's servers and is visible only to people it is shared with.
-          </p>
+          {cloudSummaries ? (
+            <p>
+              This meeting will be recorded and transcribed by Smriti, Eko's meeting assistant. The audio and the
+              transcript stay on Eko's servers. <strong>The summary and action points are written by a cloud AI service
+              (Claude)</strong>, which receives the transcript text. Everyone present must be told before recording
+              starts, and anyone may ask for it to be stopped. The recording is visible only to people it is shared
+              with.
+            </p>
+          ) : (
+            <p>
+              This meeting will be recorded and transcribed by Smriti, Eko's on-premises meeting assistant. Everyone
+              present must be told before recording starts, and anyone may ask for it to be stopped. The recording is
+              stored on Eko's servers and is visible only to people it is shared with.
+            </p>
+          )}
           <label className="row" style={{ gap: 8, fontWeight: 750 }}>
             <input type="checkbox" checked={informed} onChange={(e) => setInformed(e.target.checked)} />
             I have told everyone in the room that this meeting is being recorded.

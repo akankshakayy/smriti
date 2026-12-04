@@ -71,13 +71,44 @@ def allowed_meetings(db: Session, settings: Settings) -> frozenset[uuid.UUID]:
     return all_cloud_allowed(db, settings)
 
 
+def llm_allowed_meetings(db: Session, settings: Settings) -> frozenset[uuid.UUID]:
+    """Every meeting the cloud LLM may process (never speech-to-text): the allow-lists,
+    plus every meeting of an organization with "cloud LLM for all meetings" on (10.35,
+    the product owner's temporary decision); none outside development."""
+    if not is_development(settings):
+        return frozenset()
+    from smriti_backend.orgs.config import llm_all_meetings_orgs
+
+    allowed = set(allowed_meetings(db, settings))
+    orgs = llm_all_meetings_orgs(db, settings)
+    if orgs:
+        allowed.update(
+            db.execute(
+                text("SELECT id FROM conversations WHERE organization_id = ANY(:orgs)"),
+                {"orgs": orgs},
+            ).scalars()
+        )
+    return frozenset(allowed)
+
+
+def cloud_summaries_for(db: Session, settings: Settings, organization_id: uuid.UUID) -> bool:
+    """Whether this organization's meetings go to the cloud LLM without being listed
+    (10.35): what the recording notice must say."""
+    if not (is_development(settings) and llm_is_cloud(settings)):
+        return False
+    from smriti_backend.orgs.config import llm_all_meetings_orgs
+
+    return organization_id in llm_all_meetings_orgs(db, settings)
+
+
 def llm_cloud_scope(settings: Settings, db: Session) -> frozenset[uuid.UUID] | None:
     """None when the LLM runs on premises (no restriction). Otherwise the meetings
-    the cloud LLM may see: the allow-lists in development, none anywhere else."""
+    the cloud LLM may see: the allow-lists (and 10.35's whole organizations) in
+    development, none anywhere else."""
     if not llm_is_cloud(settings) or settings.llm_onprem_provider:
         # On premises, or an on-prem LLM takes what the cloud may not see (10.24).
         return None
-    return allowed_meetings(db, settings)
+    return llm_allowed_meetings(db, settings)
 
 
 def active_cloud_providers(settings: Settings) -> list[str]:

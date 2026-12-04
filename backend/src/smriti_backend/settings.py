@@ -39,6 +39,12 @@ class Settings(BaseSettings):
     # meeting created at or after this time (ISO 8601 with offset), as approved by the
     # project lead. Unset = only the listed ids.
     cloud_allowed_from: datetime | None = None
+    # The operator organization's default for "cloud LLM for all meetings" (10.35,
+    # development only, the product owner's temporary decision until the on-prem LLM
+    # worker exists): Claude may run the LLM steps of every meeting of the organization
+    # without listing each one. Speech-to-text is not affected (on premises).
+    # Operator admins change it per organization on the Organization page.
+    cloud_llm_all_meetings: bool = False
     log_level: str = "INFO"
 
     postgres_host: str = "localhost"

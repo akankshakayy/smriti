@@ -58,11 +58,13 @@ function OrganizationForm({ org, onSaved }: { org: OrganizationSettings; onSaved
   const [language, setLanguage] = useState(org.summary_language?.source === "organization" ? (org.summary_language.value ?? "") : "");
   const [domain, setDomain] = useState(org.sign_in_domain.source === "organization" ? (org.sign_in_domain.value ?? "") : "");
   const [cloud, setCloud] = useState((org.cloud_allowed_recordings.source === "organization" ? org.cloud_allowed_recordings.value ?? [] : []).join("\n"));
+  const allLlmNow = Boolean(org.cloud_llm_all_meetings?.value);
+  const [allLlm, setAllLlm] = useState(allLlmNow);
   const [error, setError] = useState<string>();
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => setSaved(false), [name, brand, admins, retention, language, domain, cloud]);
+  useEffect(() => setSaved(false), [name, brand, admins, retention, language, domain, cloud, allLlm]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -76,6 +78,7 @@ function OrganizationForm({ org, onSaved }: { org: OrganizationSettings; onSaved
         retention_days: retention ? Number(retention) : null,
         summary_language: language ? (language as "English" | "Hindi") : null,
         ...(operator ? { sign_in_domain: domain.trim() || null, cloud_allowed_recordings: parseList(cloud) } : {}),
+        ...(operator && allLlm !== allLlmNow ? { cloud_llm_all_meetings: allLlm } : {}),
       });
       setSaved(true);
       onSaved();
@@ -174,6 +177,22 @@ function OrganizationForm({ org, onSaved }: { org: OrganizationSettings; onSaved
             </p>
           )}
         </div>
+        {org.cloud_llm_all_meetings && (
+          <div className="field">
+            <span className="field-label">
+              Cloud AI for every meeting (development only, temporary) <Source setting={org.cloud_llm_all_meetings} />
+            </span>
+            {operator ? (
+              <label className="row" style={{ gap: 8, fontWeight: 700 }}>
+                <input type="checkbox" checked={allLlm} onChange={(e) => setAllLlm(e.target.checked)} />
+                Claude (a cloud AI service) writes the summaries and action points of every meeting, without listing each one.
+                Audio and transcription stay on Eko&apos;s servers.
+              </label>
+            ) : (
+              <p className="muted" style={{ margin: 0 }}>{allLlmNow ? "On" : "Off"} · set by the operator of this install</p>
+            )}
+          </div>
+        )}
       </section>
 
       <ErrorAlert error={error} />

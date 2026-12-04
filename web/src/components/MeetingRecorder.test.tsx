@@ -1,8 +1,8 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import type { Conversation } from "../api/types";
-import { CHUNK_MS, MeetingRecorder, NOTICE_VERSION, inRoomAudio } from "./MeetingRecorder";
+import { CHUNK_MS, CLOUD_NOTICE_VERSION, MeetingRecorder, NOTICE_VERSION, inRoomAudio } from "./MeetingRecorder";
 
 const base: Conversation = {
   id: "c1", title: "Room meeting", owner_id: "u1", meeting_type: "in_room", created_at: "2026-11-23T10:00:00Z",
@@ -43,7 +43,7 @@ class FakeAudioContext {
 
 type Call = { url: string; method: string; headers: Record<string, string>; body?: unknown };
 
-function mockBrowser(chunks: unknown = { chunks: [], total_bytes: 0, next_index: 0, finalized: false }) {
+function mockBrowser(chunks: unknown = { chunks: [], total_bytes: 0, next_index: 0, finalized: false }, ui: unknown = {}) {
   const calls: Call[] = [];
   vi.stubGlobal(
     "fetch",
@@ -51,7 +51,7 @@ function mockBrowser(chunks: unknown = { chunks: [], total_bytes: 0, next_index:
       const url = String(input);
       calls.push({ url, method: init?.method ?? "GET", headers: (init?.headers ?? {}) as Record<string, string>,
                    body: init?.body });  // prettier-ignore
-      const body = url.endsWith("/chunks") ? chunks : {};
+      const body = url.endsWith("/chunks") ? chunks : url.endsWith("/settings/ui") ? ui : {};
       return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
     }),
   );
@@ -101,6 +101,20 @@ describe("MeetingRecorder", () => {
     expect(JSON.parse(String(consent.body))).toEqual({ participants_informed: true, notice_version: NOTICE_VERSION });
     expect(await screen.findByText(/Recording ·/)).toBeInTheDocument();
     expect(FakeRecorder.last.timeslice).toBe(CHUNK_MS);
+  });
+
+  it("says in the notice when summaries use a cloud AI service, and records that notice version (10.35)", async () => {
+    const calls = mockBrowser(undefined, { low_confidence_threshold: 0.5, cloud_summaries: true });
+    render(<MeetingRecorder conversation={base} onDone={() => {}} />);
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/settings/ui"))).toBe(true));
+    await userEvent.click(screen.getByRole("button", { name: /Record meeting/ }));
+    const notice = screen.getByRole("dialog", { name: "Recording notice" });
+    expect(await within(notice).findByText(/written by a cloud AI service/)).toBeInTheDocument();
+    expect(notice).toHaveTextContent("The audio and the transcript stay on Eko's servers.");
+    await userEvent.click(screen.getByLabelText(/told everyone in the room/));
+    await userEvent.click(screen.getByRole("button", { name: "Start recording" }));
+    const consent = calls.find((c) => c.url.endsWith("/conversations/c1/recording/consent"))!;
+    expect(JSON.parse(String(consent.body)).notice_version).toBe(CLOUD_NOTICE_VERSION);
   });
 
   it("uploads each chunk with its checksum while recording, then finalizes and starts the pipeline", async () => {

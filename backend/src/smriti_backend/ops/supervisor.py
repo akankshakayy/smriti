@@ -181,6 +181,26 @@ def log_asr_mix() -> None:
         logger.exception("asr mix failed")
 
 
+def record_cloud_llm_default() -> None:
+    """10.35: audit the install's CLOUD_LLM_ALL_MEETINGS for the operator when it changes,
+    and say in the log whether Claude may run every meeting's LLM steps."""
+    try:
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.orgs.config import audit_install_default, llm_all_meetings_orgs
+        from smriti_backend.settings import get_settings
+
+        settings = get_settings()
+        with get_sessionmaker()() as db:
+            changed = audit_install_default(db, settings)
+            db.commit()
+            dev = settings.environment == "development"
+            on = len(llm_all_meetings_orgs(db, settings)) if dev else 0
+        note = " (audited)" if changed else ""
+        logger.info("CLOUD LLM ALL MEETINGS on for %d organization(s)%s", on, note)
+    except Exception:
+        logger.exception("cloud LLM default audit failed")
+
+
 def log_voice_profiles() -> None:
     """How many people are enrolled (10.30): one number per organization, no ids."""
     try:
@@ -310,6 +330,7 @@ def main() -> int:
     threading.Thread(target=backfill_metrics, name="backfill-metrics", daemon=True).start()
     threading.Thread(target=log_asr_mix, name="asr-mix", daemon=True).start()
     threading.Thread(target=log_voice_profiles, name="voice-profiles", daemon=True).start()
+    record_cloud_llm_default()
     threading.Thread(
         target=run_one_shot, args=(settings.ops_delay_seconds,), name="ops", daemon=True
     ).start()
