@@ -20,6 +20,11 @@ const VIEW: SpeakerEditorView = {
       suggestion: null, merge_with: [] },
     { label: "Speaker 3", source: "mic", lines: 1, seconds: 4, state: "unknown", name: null, user_id: null,
       suggestion: null, merge_with: ["Speaker 1"] },
+    { label: "Speaker 4", source: "mic", lines: 4, seconds: 30, state: "unconfirmed", name: null, user_id: null,
+      suggestion: null, merge_with: [],
+      match: { outcome: "unknown", reason: "ambiguous", message: "Unknown: could be Asha or Ravi", score: 0.62,
+               second_score: 0.58, could_be: ["Asha", "Ravi"], threshold: 0.5, margin: 0.1, consistency: null,
+               clean_seconds: 28, total_seconds: 30 } },
   ],
 };  // prettier-ignore
 
@@ -35,6 +40,15 @@ function serve() {
 
 describe("SpeakerEditor", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("shows why an unknown speaker was not suggested, with the scores", () => {
+    serve();
+    render(<SpeakerEditor conversationId="c1" view={VIEW} canEdit onChange={vi.fn()} ownerName="Owner" />);
+    const row = screen.getByRole("listitem", { name: "Speaker 4" });
+    expect(row).toHaveTextContent("Unknown: could be Asha or Ravi");
+    expect(row).toHaveTextContent("best match 62%, next 58%, needs 50%");
+    expect(row).toHaveTextContent("28 s of clear speech");
+  });
 
   it("shows the suggestion with its score and the merge hint, and sends each edit", async () => {
     const calls = serve();

@@ -333,8 +333,23 @@ class Settings(BaseSettings):
     speaker_match_threshold_no_attendees: float = Field(default=0.65, gt=0, le=1)
     # Speech used per speaker for matching and learning (all of it, up to this cap).
     speaker_match_max_seconds: float = Field(default=600, ge=5)
-    # Less speech than this: no suggestion ("unknown").
+    # Less speech than this: not embedded at all (the Indic worker's per-speaker cut).
     speaker_match_min_seconds: float = Field(default=3, ge=0.5)
+    # Suggest only when clear (10.36): unknown is better than wrong.
+    # The best enrolled person must beat the second best by at least this much [decide].
+    speaker_match_margin: float = Field(default=0.1, ge=0, le=1)
+    # Clean speech needed for a suggestion: low-audio and overlapping lines (and, from
+    # 10.37, unclear lines) do not count.
+    speaker_match_min_speech: float = Field(default=10, ge=1)
+    # The speech is checked in sub-segments of this length: each is matched on its own.
+    speaker_match_piece_seconds: float = Field(default=4, ge=1)
+    # At most this many sub-segments per speaker (spread over the speech).
+    speaker_match_max_pieces: int = Field(default=24, ge=2)
+    # A sub-segment agrees when its best person is the suggested one at or above this
+    # score (short pieces score lower than all the speech together) [decide].
+    speaker_match_piece_min_score: float = Field(default=0.3, ge=0, le=1)
+    # Share of the sub-segments' speech that must agree; less = "mixed voices" [decide].
+    speaker_match_consistency: float = Field(default=0.8, gt=0, le=1)
     # An enrollment recording is free speech: it must hold at least this much detected
     # speech (voice activity detection; silences and noise do not count), and people
     # are asked to aim for the target. Recordings are cut at the maximum.

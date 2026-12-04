@@ -29,6 +29,7 @@ from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import Conversation
 from smriti_backend.settings import Settings
 from smriti_backend.speaker_id import crypto
+from smriti_backend.speaker_id.decision import Rules
 from smriti_backend.speaker_id.models import MeetingAttendee, VoiceProfile
 
 ATTENDEES = "attendees"
@@ -87,6 +88,17 @@ def threshold_for(scope: str, settings: Settings) -> float:
     if scope == ORGANIZATION:
         return settings.speaker_match_threshold_no_attendees
     return settings.speaker_match_threshold
+
+
+def rules_for(db: Session, conversation_id: uuid.UUID, scope: str, settings: Settings) -> Rules:
+    """The bars a suggestion must clear for this meeting (10.36)."""
+    return Rules(
+        threshold=threshold_for(scope, settings),
+        margin=settings.speaker_match_margin,
+        min_speech=settings.speaker_match_min_speech,
+        piece_min_score=settings.speaker_match_piece_min_score,
+        consistency=settings.speaker_match_consistency,
+    )
 
 
 def score_speakers(

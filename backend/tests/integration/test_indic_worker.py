@@ -9,7 +9,8 @@
   and sends results; the embeddings are used for voice matching and never stored;
   the result becomes a raw version (provider indic_worker, peak memory, threads),
   diarize reuses its turns and normalizes the text (raw untouched), and
-  identify_speakers suggests from the stored scores without audio.
+  identify_speakers never suggests from the worker's per-speaker scores (10.36: they
+  cannot leave out faint or overlapping lines); it decides from the audio.
 - Hand-over to the fallback when the worker is down, and the time limit of remote jobs.
 - The one-time start-up action finds exactly one meeting by title and owner.
 """
@@ -30,6 +31,7 @@ from smriti_backend.audit.models import AuditLog, AuditOutcome
 from smriti_backend.auth.models import Role
 from smriti_backend.auth.service import create_local_user
 from smriti_backend.context.models import GlossaryTerm
+from smriti_backend.conversations.levels import SegmentLevel
 from smriti_backend.conversations.models import (
     Conversation,
     MeetingType,
@@ -54,7 +56,12 @@ from smriti_backend.remote_asr.service import (
 )
 from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id import crypto
-from smriti_backend.speaker_id.models import MeetingAttendee, SpeakerSuggestion, VoiceProfile
+from smriti_backend.speaker_id.models import (
+    MeetingAttendee,
+    SpeakerMatchResult,
+    SpeakerSuggestion,
+    VoiceProfile,
+)
 from smriti_backend.storage import LocalFileStorage
 from smriti_worker.diarize import diarize_conversation
 from smriti_worker.ingest import ingest_transcription
@@ -370,12 +377,16 @@ def test_the_indic_worker_transcribes_and_the_pipeline_follows(
     assert record["normalization"]["changes"] == {"glossary": 1}
     assert set(record["speaker_matches"]["labels"]) == {"Speaker 1", "Speaker 2"}
 
+    with sessions.begin() as db:  # what measure_levels stores (the test audio is not real)
+        for line in lines:
+            db.add(SegmentLevel(segment_id=line.id, conversation_id=cid, level_dbfs=-20.0))
+    # A few seconds per speaker: the stored scores are not used, so nothing is suggested.
     made = identify_speakers(cid, sessions, storage, get_settings(), Refuses())  # type: ignore[arg-type]
-    assert made == 1
+    assert made == 0
     with sessions() as db:
-        [suggestion] = db.scalars(select(SpeakerSuggestion)).all()
-        assert (suggestion.speaker_label, suggestion.user_id) == ("Speaker 1", world["asha"].id)
-        assert suggestion.score > 0.99 and suggestion.model == EMB_MODEL
+        assert db.scalars(select(SpeakerSuggestion)).all() == []
+        results = db.scalars(select(SpeakerMatchResult)).all()
+        assert results and {r.outcome for r in results} == {"unknown"}
         m = meeting_metrics(db, [cid], Rates.of(get_settings()))[cid]
     assert m["transcription"]["provider"] == "indic_worker"
     assert m["speed"]["peak_memory_mb"] == 9216.5 and m["speed"]["threads"] == 16

@@ -109,8 +109,10 @@ export function SpeakerEditor({
         ))}
       </ul>
       <p className="faint my-hint" style={{ marginTop: 10 }}>
-        Suggestions come only from attendees who chose to enroll their voice, and only above the
-        match threshold. A suggestion never assigns anything until a person confirms it.
+        Suggestions come only from attendees who chose to enroll their voice, and only when the
+        match is clear: enough clear speech, above the threshold, well ahead of anyone else, and
+        the same voice throughout. Otherwise the speaker stays unknown, with the reason. A
+        suggestion never assigns anything until a person confirms it.
       </p>
     </div>
   );
@@ -161,6 +163,17 @@ function SpeakerRow({ s, view, canEdit, busy, ownerName, run, conversationId, li
                 </button>
               </span>
             )}
+          </div>
+        )}
+        {!s.suggestion && s.match?.outcome === "unknown" && s.match.message && (
+          <div className="faint inbox-meta speaker-match-reason">
+            <HelpCircle size={13} /> {s.match.message}
+            {s.match.score !== null && (
+              <> (best match {Math.round(s.match.score * 100)}%
+                {s.match.second_score !== null && <>, next {Math.round(s.match.second_score * 100)}%</>}
+                {s.match.threshold !== null && <>, needs {Math.round(s.match.threshold * 100)}%</>})</>
+            )}
+            {" · "}{Math.round(s.match.clean_seconds)} s of clear speech
           </div>
         )}
         {s.merge_with.length > 0 && s.state !== "me" && (
