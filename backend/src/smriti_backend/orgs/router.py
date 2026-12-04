@@ -91,6 +91,9 @@ class Setting(BaseModel):
     source: str
 
 
+OPERATOR_FIELDS = ("sign_in_domain", "cloud_allowed_recordings", "cloud_llm_all_meetings")
+
+
 class OrganizationOut(BaseModel):
     id: uuid.UUID
     slug: str
@@ -104,8 +107,11 @@ class OrganizationOut(BaseModel):
     summary_language: Setting
     retention_enforced: bool = False  # nothing deletes by age yet
     cloud_allowed_recordings: Setting
+    # 10.35: Claude may run the LLM steps of every meeting (development only; the
+    # product owner's temporary decision); speech-to-text stays on premises.
+    cloud_llm_all_meetings: Setting
     # Fields only operator admins may change.
-    operator_only: list[str] = ["sign_in_domain", "cloud_allowed_recordings"]
+    operator_only: list[str] = list(OPERATOR_FIELDS)
 
 
 def _setting(own: object, effective: object, operator: bool) -> Setting:
@@ -135,6 +141,12 @@ def _out(org: Organization, settings: AppSettings) -> OrganizationOut:
             org.cloud_allowed_recordings,
             sorted(str(c) for c in config.cloud_allowed(org, settings)),
             op,
+        ),
+        cloud_llm_all_meetings=Setting(
+            value=config.cloud_llm_all_meetings(org, settings),
+            source="organization"
+            if org.cloud_llm_all_meetings is not None
+            else ("install" if op else "none"),
         ),
     )
 
@@ -167,6 +179,8 @@ class OrganizationUpdate(BaseModel):
     summary_language: Literal["English", "Hindi"] | None = None
     sign_in_domain: str | None = Field(default=None, max_length=253)
     cloud_allowed_recordings: list[uuid.UUID] | None = Field(default=None, max_length=10000)
+    # 10.35; null = the install's default (CLOUD_LLM_ALL_MEETINGS, operator only).
+    cloud_llm_all_meetings: bool | None = None
 
     @field_validator("admin_emails")
     @classmethod
@@ -207,7 +221,7 @@ def update_organization(
     org = db.get(Organization, admin.organization_id)
     assert org is not None
     fields = body.model_fields_set
-    operator_fields = fields & {"sign_in_domain", "cloud_allowed_recordings"}
+    operator_fields = fields & set(OPERATOR_FIELDS)
     if operator_fields and config.operator(db).id != org.id:
         record_now(
             factory,
@@ -221,7 +235,7 @@ def update_organization(
         )
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
-            detail="the sign-in domain and the cloud allow-list are set by the operator",
+            detail="the sign-in domain and the cloud settings are set by the operator",
         )
     if "name" in fields and body.name is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="a name is needed")
@@ -276,6 +290,15 @@ def update_organization(
             None if org.cloud_allowed_recordings is None else len(org.cloud_allowed_recordings)
         )
         changes["cloud_allowed_recordings"] = {"from": before_n, "to": after_n}
+    if "cloud_llm_all_meetings" in fields:
+        before_on = config.cloud_llm_all_meetings(org, settings)
+        org.cloud_llm_all_meetings = body.cloud_llm_all_meetings
+        after_on = config.cloud_llm_all_meetings(org, settings)
+        changes["cloud_llm_all_meetings"] = {
+            "from": before_on,
+            "to": after_on,
+            "source": "organization" if body.cloud_llm_all_meetings is not None else "install",
+        }
     if changes:
         record(
             db,
