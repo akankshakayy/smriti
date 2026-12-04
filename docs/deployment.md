@@ -164,6 +164,25 @@ newer schema: check the migration before rolling back across one).
 
 Best done **before** pressing *Start processing*: then nothing has to be retried.
 
+## Claude for every Eko meeting (plan 10.35, temporary)
+
+The product owner decided on 04-Dec that, until the on-prem LLM worker exists, Claude
+writes the summaries and action points of **every** meeting of the operator
+organization (Eko), without listing each one. Speech-to-text stays on the R730.
+
+- On for Eko through `CLOUD_LLM_ALL_MEETINGS = "true"` in `eko-deploy.toml` (the
+  install default for the operator organization; still needs `ENVIRONMENT=development`).
+  The supervisor audits the change once and logs `CLOUD LLM ALL MEETINGS on for 1
+  organization(s)` at every start.
+- An operator admin can turn it off (or on) on **Admin › Organization** ("Cloud AI for
+  every meeting"); the organization's own value then wins over the install default, and
+  every change is audited with from/to.
+- The web recorder's notice then says the summary and action points are written by a
+  cloud AI service while the audio and transcript stay on Eko's servers (notice version
+  `web-recorder-2-cloud-summaries` is stored with each meeting).
+- To end it: set `CLOUD_LLM_ALL_MEETINGS = "false"` (or switch it off on the
+  Organization page) and deploy; the listed ids and `CLOUD_ALLOWED_FROM` keep working.
+
 ## Transcription fallback and the Sarvam credit meter (plan 4.11)
 
 `ASR_PROVIDERS="sarvam,faster_whisper"`: Sarvam first; **Whisper on the app's own CPU**
