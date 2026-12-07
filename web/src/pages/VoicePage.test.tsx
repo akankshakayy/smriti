@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import type { VoiceConsent, VoiceStatus } from "../api/types";
+import type { VoiceConsent, VoiceStatus, VoiceVersion } from "../api/types";
 import { VoicePage } from "./VoicePage";
 
 const PROMPT = "Tell us your name, your team, what you do and what you're working on these days.";
@@ -197,5 +197,31 @@ describe("VoicePage", () => {
     serve({ ...NONE, enabled: false }, { ...CONSENT, enabled: false });
     render(<VoicePage />);
     expect(await screen.findByText(/not switched on/)).toBeInTheDocument();
+  });
+
+  it("lists the voiceprint's versions and goes back to one after asking (10.38)", async () => {
+    const versions: VoiceVersion[] = [
+      { version: 2, change: "learned", created_at: "2026-12-05T10:00:00Z", current: true, restored_version: null, samples: 2, recordings: 1 },
+      { version: 1, change: "enrolled", created_at: "2026-11-27T10:01:00Z", current: false, restored_version: null, samples: 1, recordings: 1 },
+    ];  // prettier-ignore
+    const calls: { url: string; method: string; body?: BodyInit | null }[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method ?? "GET", body: init?.body });
+      const body = url.endsWith("/consent") ? CONSENT : url.endsWith("/versions") ? versions
+        : url.endsWith("/rollback") ? { ...ENROLLED, version: 3 } : { ...ENROLLED, version: 2 };
+      return Promise.resolve(new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } }));
+    }));  // prettier-ignore
+    render(<VoicePage />);
+    const history = await screen.findByRole("region", { name: "History" });
+    expect(within(history).getByText(/Refined from a meeting where your name was confirmed/)).toBeInTheDocument();
+    expect(within(history).getByText("Current")).toBeInTheDocument();
+    await userEvent.click(within(history).getByRole("button", { name: /Go back to this version/ }));
+    // Nothing happens until the person confirms.
+    expect(calls.some((c) => c.url.endsWith("/rollback"))).toBe(false);
+    await userEvent.click(await screen.findByRole("button", { name: "Go back" }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/rollback") && c.method === "POST")).toBe(true));
+    const sent = calls.find((c) => c.url.endsWith("/rollback"));
+    expect(JSON.parse(String(sent?.body))).toEqual({ version: 1 });
   });
 });

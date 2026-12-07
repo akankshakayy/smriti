@@ -29,8 +29,10 @@ from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import Conversation
 from smriti_backend.settings import Settings
 from smriti_backend.speaker_id import crypto
+from smriti_backend.speaker_id.calibration import current_threshold, scope_offset
 from smriti_backend.speaker_id.decision import Rules
 from smriti_backend.speaker_id.models import MeetingAttendee, VoiceProfile
+from smriti_backend.speaker_id.negatives import learned_bars
 
 ATTENDEES = "attendees"
 ORGANIZATION = "organization"
@@ -84,20 +86,32 @@ def candidates(db: Session, conversation_id: uuid.UUID) -> tuple[list[uuid.UUID]
     return sorted(people, key=str), ORGANIZATION
 
 
-def threshold_for(scope: str, settings: Settings) -> float:
+def threshold_for(scope: str, settings: Settings, base: float | None = None) -> float:
+    """`base`: the organization's calibrated threshold (10.38), else the setting; a
+    meeting compared with the whole organization keeps the stricter bar's offset."""
+    base = settings.speaker_match_threshold if base is None else base
     if scope == ORGANIZATION:
-        return settings.speaker_match_threshold_no_attendees
-    return settings.speaker_match_threshold
+        return min(1.0, base + scope_offset(settings))
+    return base
 
 
 def rules_for(db: Session, conversation_id: uuid.UUID, scope: str, settings: Settings) -> Rules:
-    """The bars a suggestion must clear for this meeting (10.36)."""
+    """The bars a suggestion must clear for this meeting (10.36), with what the
+    organization learned (10.38): its weekly calibrated threshold, and stricter bars
+    for people and pairs that were wrongly suggested before."""
+    conversation = db.get(Conversation, conversation_id)
+    base, people, pairs = None, {}, {}
+    if conversation is not None:
+        base = current_threshold(db, conversation.organization_id, settings)
+        people, pairs = learned_bars(db, conversation.organization_id, settings)
     return Rules(
-        threshold=threshold_for(scope, settings),
+        threshold=threshold_for(scope, settings, base),
         margin=settings.speaker_match_margin,
         min_speech=settings.speaker_match_min_speech,
         piece_min_score=settings.speaker_match_piece_min_score,
         consistency=settings.speaker_match_consistency,
+        threshold_for=people,
+        margin_for=pairs,
     )
 
 

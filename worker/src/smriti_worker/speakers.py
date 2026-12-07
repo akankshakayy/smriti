@@ -21,9 +21,11 @@ who did not enroll.
   its numbers are kept on the enrollment, an event is recorded, and the admins of the
   person's organization are notified of a new enrollment or re-recording. An optional second
   recording on another device is averaged into it (weighted by speech seconds).
-- learn_voice: a person confirmed that a speaker is an enrolled user: that speaker's
-  speech in this meeting refines the voiceprint (running average). Once per meeting
-  and speaker; skipped if the name was changed since.
+- learn_voice: a person (owner or editor) confirmed that a speaker is an enrolled
+  user: that speaker's CLEAN speech in this meeting refines the voiceprint, weighted
+  so one meeting cannot dominate, with the enrollment as the anchor; speech far from
+  the voiceprint is left out (10.38). Every change is a new voiceprint version (rollback
+  by the person). Once per meeting and speaker; skipped if the name was changed since.
 """
 
 import logging
@@ -51,7 +53,7 @@ from smriti_backend.conversations.models import (
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.recordings.parts import current_audio
 from smriti_backend.settings import Settings
-from smriti_backend.speaker_id import crypto
+from smriti_backend.speaker_id import crypto, learning
 from smriti_backend.speaker_id.decision import (
     Decision,
     Outcome,
@@ -67,12 +69,14 @@ from smriti_backend.speaker_id.matching import candidates, rules_for
 from smriti_backend.speaker_id.models import (
     EnrollmentKind,
     EnrollmentStatus,
+    LearnSkip,
     MeetingAttendee,
     SpeakerEdit,
     SpeakerEditKind,
     SpeakerMatchResult,
     SpeakerSuggestion,
     SuggestionStatus,
+    VoiceChange,
     VoiceEnrollment,
     VoiceEventKind,
     VoiceProfile,
@@ -465,38 +469,41 @@ def enroll_voice(
             vector, error = None, "Your voiceprint was made with another model; record again."
         existed = db.get(VoiceProfile, user_id) is not None
         if vector is not None and adding and profile is not None:
-            # Another device: averaged with the voiceprint, weighted by speech seconds.
-            old = crypto.decrypt_vector(profile.embedding_encrypted, user_id, settings)
+            # Another device: averaged into the enrollment anchor by speech seconds;
+            # what meetings taught is kept (10.38).
+            old = learning.anchor_of(profile, settings)
             merged = average([old, vector], [profile.enrolled_seconds, seconds])
-            profile.embedding_encrypted = crypto.encrypt_vector(merged, user_id, settings)
+            learning.set_anchor(profile, merged, settings)
             profile.samples += 1
             profile.recordings += 1
             profile.enrolled_seconds += seconds
+            learning.record_version(db, profile, VoiceChange.DEVICE_ADDED)
         elif vector is not None:
             blob = crypto.encrypt_vector(vector, user_id, settings)
             if profile is None:
-                db.add(
-                    VoiceProfile(
-                        user_id=user_id,
-                        embedding_encrypted=blob,
-                        model=extractor.model_name,
-                        dimension=len(vector),
-                        samples=1,
-                        recordings=1,
-                        enrolled_seconds=seconds,
-                        consent_version=consent_version,
-                        consent_at=consent_at,
-                    )
+                profile = VoiceProfile(
+                    user_id=user_id,
+                    embedding_encrypted=blob,
+                    anchor_encrypted=blob,
+                    learned_weight=0.0,
+                    learned_max_weight=0.0,
+                    model=extractor.model_name,
+                    dimension=len(vector),
+                    samples=1,
+                    recordings=1,
+                    enrolled_seconds=seconds,
+                    consent_version=consent_version,
+                    consent_at=consent_at,
                 )
-            else:  # re-recorded: the new recording replaces the voiceprint
+                db.add(profile)
+                learning.record_version(db, profile, VoiceChange.ENROLLED, first=True)
+            else:  # re-recorded: the new recording replaces the voiceprint and its history
                 profile.embedding_encrypted, profile.model = blob, extractor.model_name
                 profile.dimension, profile.samples = len(vector), 1
                 profile.enrolled_seconds, profile.recordings = seconds, 1
                 profile.consent_version, profile.consent_at = consent_version, consent_at
-                for update in db.scalars(
-                    select(VoiceProfileUpdate).where(VoiceProfileUpdate.user_id == user_id)
-                ):
-                    db.delete(update)
+                learning.start_afresh(db, profile)
+                learning.record_version(db, profile, VoiceChange.RE_RECORDED)
         row.status = EnrollmentStatus.DONE if vector is not None else EnrollmentStatus.FAILED
         row.error, row.seconds = error, round(seconds, 1)
         if vector is None and quality == VoiceQuality.ACCEPTED.value:
@@ -543,6 +550,45 @@ def enroll_voice(
     return status
 
 
+def _skip(
+    db: Session,
+    user_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    label: str,
+    seconds: float,
+    reason: LearnSkip,
+    taught_by: uuid.UUID | None,
+    score: float | None = None,
+) -> None:
+    db.add(
+        VoiceProfileUpdate(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            speaker_label=label,
+            seconds=round(seconds, 1),
+            applied=False,
+            reason=reason.value,
+            score=round(score, 4) if score is not None else None,
+            taught_by=taught_by,
+        )
+    )
+    record(
+        db,
+        actor_id=None,
+        action=AuditAction.READ,
+        resource_type="voice_profile",
+        resource_id=user_id,
+        details={
+            "learned_from": str(conversation_id),
+            "applied": False,
+            "reason": reason.value,
+            "clean_seconds": round(seconds, 1),
+            "score": round(score, 4) if score is not None else None,
+            "taught_by": str(taught_by) if taught_by else None,
+        },
+    )
+
+
 def learn_voice(
     conversation_id: uuid.UUID,
     label: str,
@@ -551,9 +597,15 @@ def learn_voice(
     storage: Storage,
     settings: Settings,
     extractor: VoiceprintExtractor,
+    taught_by: uuid.UUID | None = None,
 ) -> bool:
     """Refine an ENROLLED person's voiceprint from a meeting where people confirmed
-    they were `label`. Returns whether it was updated."""
+    they were `label` (10.38): only its clean speech counts (no low-audio, overlapping
+    or unclear lines; at least SPEAKER_MATCH_MIN_SPEECH), weighted by its seconds up
+    to VOICE_LEARN_SECONDS_CAP, with the enrollment as the anchor
+    (`speaker_id.learning`); speech far from the voiceprint (below
+    VOICE_LEARN_MIN_SCORE) is not learned from. Every change is a new voiceprint
+    version. Once per meeting and speaker (a skip counts). Returns whether it learned."""
     with sessions() as db:
         profile = db.get(VoiceProfile, user_id)
         named = db.get(SpeakerName, (conversation_id, label))
@@ -566,35 +618,52 @@ def learn_voice(
                 VoiceProfileUpdate.speaker_label == label,
             )
         ).first()
-        base = _current(db, conversation_id)
+        base, segments, labels = _speaker_lines(db, conversation_id)
         if done is not None or base is None:
             return False
-        segments = list(
-            db.scalars(select(TranscriptSegment).where(TranscriptSegment.transcript_id == base.id))
-        )
-        labels = effective_labels(db, segments)
-        lines = [s for s in segments if labels[s.id] == label]
         audio = SpeakerAudio(db, storage, conversation_id)
-    pcm, seconds = audio.speech(lines, settings.speaker_match_max_seconds)
-    if pcm is None or seconds < settings.speaker_match_min_seconds:
-        return False
-    voice = extractor.embed(pcm)
-    if voice is None:
-        return False
+        heard = clean_speech_by_label(db, segments, labels, audio, settings).get(label) or Speech()
+        other_model = profile.model != extractor.model_name
+    seconds = heard.clean_seconds
+    reason: LearnSkip | None = None
+    voice: list[float] | None = None
+    if other_model:
+        reason = LearnSkip.OTHER_MODEL
+    elif seconds < settings.speaker_match_min_speech:
+        reason = LearnSkip.NOT_ENOUGH_SPEECH
+    else:
+        pcm, _ = audio.speech(heard.clean, settings.speaker_match_max_seconds)
+        voice = extractor.embed(pcm) if pcm is not None else None
+        if voice is None:
+            reason = LearnSkip.NOT_ENOUGH_SPEECH
     with sessions.begin() as db:
         profile = db.get(VoiceProfile, user_id, with_for_update=True)
         if profile is None:
             return False  # deleted meanwhile
-        old = crypto.decrypt_vector(profile.embedding_encrypted, user_id, settings)
-        new = average([old, voice], [float(profile.samples), 1.0])
-        profile.embedding_encrypted = crypto.encrypt_vector(new, user_id, settings)
-        profile.samples += 1
+        if reason is not None or voice is None:
+            _skip(db, user_id, conversation_id, label, seconds,
+                  reason or LearnSkip.NOT_ENOUGH_SPEECH, taught_by)  # fmt: skip
+            return False
+        before = crypto.decrypt_vector(profile.embedding_encrypted, user_id, settings)
+        score = learning.cosine(before, voice)
+        if score < settings.voice_learn_min_score:
+            _skip(db, user_id, conversation_id, label, seconds, LearnSkip.TOO_DIFFERENT,
+                  taught_by, score)  # fmt: skip
+            return False
+        weight = learning.meeting_weight(seconds, settings)
+        learning.learn(profile, voice, weight, settings)
+        version = learning.record_version(db, profile, VoiceChange.LEARNED, taught_by)
         db.add(
             VoiceProfileUpdate(
                 user_id=user_id,
                 conversation_id=conversation_id,
                 speaker_label=label,
                 seconds=round(seconds, 1),
+                applied=True,
+                weight=round(weight, 1),
+                score=round(score, 4),
+                version=version.version,
+                taught_by=taught_by,
             )
         )
         record(
@@ -605,8 +674,19 @@ def learn_voice(
             resource_id=user_id,
             details={
                 "learned_from": str(conversation_id),
-                "seconds": round(seconds, 1),
+                "applied": True,
+                "clean_seconds": round(seconds, 1),
+                "weight": round(weight, 1),
+                "score": round(score, 4),
+                "learned_share": round(
+                    learning.learned_share(
+                        profile.learned_weight, profile.learned_max_weight, settings
+                    ),
+                    4,
+                ),
                 "samples": profile.samples,
+                "version": version.version,
+                "taught_by": str(taught_by) if taught_by else None,
             },
         )
     return True

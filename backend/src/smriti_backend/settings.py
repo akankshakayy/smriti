@@ -373,6 +373,30 @@ class Settings(BaseSettings):
     voice_quality_min_snr_db: float = Field(default=15.0, ge=0)
     # Version of the consent text the person agreed to [decide: compliance].
     voice_consent_version: str = "2026-11-draft"
+    # Learning from every meeting (10.38). A confirmed meeting refines an enrolled
+    # person's voiceprint only from clean speech (at least SPEAKER_MATCH_MIN_SPEECH),
+    # weighted by its seconds up to this cap, so a long meeting counts like a short one.
+    voice_learn_seconds_cap: float = Field(default=60, ge=5)
+    # The enrollment recordings stay at least this share of the voiceprint (the
+    # anchor), and no single meeting gets more than VOICE_LEARN_MAX_MEETING_SHARE [decide].
+    voice_anchor_min_share: float = Field(default=0.5, ge=0.1, le=1)
+    voice_learn_max_meeting_share: float = Field(default=0.2, gt=0, le=0.5)
+    # A meeting whose speech scores below this against the voiceprint is not learned
+    # from (probably a wrong name) [decide].
+    voice_learn_min_score: float = Field(default=0.3, ge=0, le=1)
+    # A wrong suggestion raises the bar: the suggested person's threshold (nobody else
+    # named) or the margin for the pair (someone else named) goes this far beyond the
+    # wrong score, up to the caps [decide].
+    voice_negative_step: float = Field(default=0.05, gt=0, le=0.5)
+    voice_negative_max_threshold: float = Field(default=0.85, gt=0, le=1)
+    voice_negative_max_margin: float = Field(default=0.3, ge=0, le=1)
+    # Weekly recalibration: the lowest threshold whose suggestions would have been
+    # right at least this often, from at least this many settled speakers, within
+    # these bounds [decide].
+    voice_target_precision: float = Field(default=0.98, gt=0.5, le=1)
+    voice_calibration_min_examples: int = Field(default=20, ge=1)
+    voice_calibration_min_threshold: float = Field(default=0.4, gt=0, le=1)
+    voice_calibration_max_threshold: float = Field(default=0.9, gt=0, le=1)
     # Someone named in this many meetings without a voiceprint is invited to enroll.
     enroll_invite_after_meetings: int = Field(default=3, ge=1)
 

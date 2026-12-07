@@ -1,15 +1,24 @@
-import { CheckCircle2, Circle, Laptop, Mic2, Plus, RotateCcw, ShieldCheck, Square, Trash2 } from "lucide-react";
+import { CheckCircle2, Circle, History, Laptop, Mic2, Plus, RotateCcw, ShieldCheck, Square, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useConfirm } from "../components/ConfirmDialog";
 import * as api from "../api/endpoints";
-import type { EnrollmentKind, VoiceQuality, VoiceStatus } from "../api/types";
+import type { EnrollmentKind, VoiceQuality, VoiceStatus, VoiceVersion } from "../api/types";
 import { Empty, ErrorAlert, Loading } from "../components/ui";
 import { formatDateTime } from "../lib/format";
 import { SpeechMeter, rms } from "../lib/speech";
 import { useAsync, useInterval } from "../lib/useAsync";
 
 const TICK_MS = 100;
+
+/** What made each version of the voiceprint (10.38). */
+const CHANGE: Record<VoiceVersion["change"], string> = {
+  enrolled: "First recording",
+  re_recorded: "Recorded again",
+  device_added: "Recording on another device added",
+  learned: "Refined from a meeting where your name was confirmed",
+  rolled_back: "Went back to an earlier version",
+};
 
 /** The quality check's verdict, for the person (the reason in words comes from the server). */
 const VERDICT: Record<VoiceQuality, string> = {
@@ -54,6 +63,8 @@ export function VoicePage() {
   const clipUrl = useMemo(() => (clip ? URL.createObjectURL(clip.blob) : undefined), [clip]);
   useEffect(() => () => { if (clipUrl) URL.revokeObjectURL?.(clipUrl); }, [clipUrl]);  // prettier-ignore
   const last = me?.last_enrollment;
+  // Reloaded whenever the voiceprint changes version (10.38).
+  const versions = useAsync(() => (me?.enrolled ? api.getMyVoiceVersions() : Promise.resolve([])), [me?.enrolled, me?.version]);
 
   // From the clock, not by counting ticks (ticks drift in a busy or background tab).
   useInterval(() => setElapsed(Math.floor((Date.now() - startedAt.current) / 1000)), 250, !!recording);
@@ -141,6 +152,25 @@ export function VoicePage() {
       message: "It is deleted at once. Smriti stops suggesting your name from your voice; names already confirmed stay.",
       confirmLabel: "Delete voiceprint",
       onConfirm: removeNow,
+    });
+  }
+
+  function rollback(v: VoiceVersion) {
+    ask({
+      title: `Go back to version ${v.version}?`,
+      message:
+        "Your voiceprint becomes what it was then. What meetings taught it since is left out (you can come back to this version later).",
+      confirmLabel: "Go back",
+      onConfirm: async () => {
+        setBusy(true);
+        try {
+          setCurrent(await api.rollbackMyVoice(v.version));
+        } catch (err) {
+          setError((err as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      },
     });
   }
 
@@ -243,6 +273,33 @@ export function VoicePage() {
           </p>
         )}
       </section>
+
+      {me?.enrolled && (versions.data?.length ?? 0) > 1 && (
+        <section className="clay card" aria-label="History" style={{ marginBottom: 20 }}>
+          <h2 className="card-title"><History size={19} /> History</h2>
+          <p className="faint my-hint">
+            Each change to your voiceprint is kept as a version. If your name was suggested wrongly after a meeting, you can go back to an
+            earlier one.
+          </p>
+          <ul className="voice-versions">
+            {versions.data!.map((v) => (
+              <li key={v.version} className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <span>
+                  <strong>Version {v.version}</strong> · {CHANGE[v.change]}
+                  {v.restored_version != null ? ` (version ${v.restored_version})` : ""} · {formatDateTime(v.created_at)}
+                </span>
+                {v.current ? (
+                  <span className="faint">Current</span>
+                ) : (
+                  <button className="btn btn-sm btn-ghost" type="button" disabled={busy} onClick={() => rollback(v)}>
+                    <RotateCcw size={14} /> Go back to this version
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="clay card" aria-label="Consent" style={{ marginBottom: 20 }}>
         <h2 className="card-title">Before you record</h2>

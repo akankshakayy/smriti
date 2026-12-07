@@ -31,6 +31,7 @@ from smriti_backend.jobs import get_job_queue
 from smriti_backend.killswitch.service import AI_STAGES, ai_enabled
 from smriti_backend.remote_asr.service import REMOTE_STAGES, hand_over_stale
 from smriti_backend.settings import get_settings
+from smriti_backend.speaker_id.calibration import ensure_weekly_job as ensure_weekly_calibration
 from smriti_backend.speaker_id.enrollment_admin import ensure_daily_digest
 from smriti_backend.telemetry.direct import DirectTelemetry
 from smriti_worker import actions, diarize, index, screen, summarize
@@ -71,13 +72,15 @@ def _run() -> None:
             last_handover[0] = now
             with sessions.begin() as db:
                 hand_over_stale(db, get_job_queue(), settings)
-        # Once per IST day: queue the overdue check (plan 10.7) and the voice
-        # enrollment summary for admins (10.12 follow-up).
+        # Once per IST day: queue the overdue check (plan 10.7), the voice
+        # enrollment summary for admins (10.12 follow-up) and, once per ISO week, the
+        # voice matching recalibration (10.38).
         today = local_today().isoformat()
         if last_day[-1:] != [today]:
             with sessions.begin() as db:
                 ensure_daily_job(db, get_job_queue())
                 ensure_daily_digest(db, get_job_queue(), local_today())
+                ensure_weekly_calibration(db, get_job_queue(), local_today())
             last_day.append(today)
 
     run_forever(
