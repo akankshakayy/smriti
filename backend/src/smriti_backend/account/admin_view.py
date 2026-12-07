@@ -7,8 +7,10 @@ change, reviewed like code. No endpoints, secrets or meeting data are shown.
     GET /about                      anyone signed in: version and release
 """
 
+import json
 import os
 from importlib import metadata
+from pathlib import Path
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
@@ -112,6 +114,20 @@ class AboutOut(BaseModel):
     version: str
     release: str | None
     environment: str
+    # The web build this server serves (version.json, written by the web build; None in
+    # development, where Vite serves the app). An open app whose own build differs offers
+    # "A new version is available – Reload" (14.17).
+    web_build: str | None = None
+
+
+def web_build(web_dir: Path | None) -> str | None:
+    if web_dir is None:
+        return None
+    try:
+        build = json.loads((web_dir / "version.json").read_text()).get("build")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return build if isinstance(build, str) and build else None
 
 
 @router.get("/about", response_model=AboutOut)
@@ -121,5 +137,8 @@ def about(user: CurrentUser, settings: AppSettings) -> AboutOut:
     except metadata.PackageNotFoundError:
         version = "unknown"
     return AboutOut(
-        version=version, release=os.environ.get("EKO_RELEASE"), environment=settings.environment
+        version=version,
+        release=os.environ.get("EKO_RELEASE"),
+        environment=settings.environment,
+        web_build=web_build(settings.web_dist_dir),
     )

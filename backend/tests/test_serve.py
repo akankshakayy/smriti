@@ -12,6 +12,7 @@ def web_build(tmp_path: Path) -> Path:
     (tmp_path / "assets").mkdir()
     (tmp_path / "index.html").write_text("<html>smriti app</html>")
     (tmp_path / "assets" / "app.js").write_text("console.log('ok')")
+    (tmp_path / "version.json").write_text('{"build": "b1"}')
     return tmp_path
 
 
@@ -34,14 +35,29 @@ def test_without_a_web_build_only_the_api_is_served(tmp_path: Path) -> None:
     assert client.get("/api/auth/me").status_code == 401
 
 
-def test_hashed_assets_are_cached_and_the_page_is_always_revalidated(tmp_path: Path) -> None:
+def test_hashed_assets_are_cached_and_the_page_is_never_stored(tmp_path: Path) -> None:
     """After a deploy phones must load the new page: index.html (and every client
-    route that returns it) is revalidated, hashed assets are cached for a year."""
+    route that returns it) is never stored (14.17), hashed assets are cached for a
+    year, other files are revalidated."""
     client = TestClient(create_served_app(web_build(tmp_path)))
     assert client.get("/assets/app.js").headers["cache-control"] == (
         "public, max-age=31536000, immutable"
     )
     for route in ("/", "/index.html", "/conversations/123"):
-        assert client.get(route).headers["cache-control"] == "no-cache", route
-    # A missing asset is not cached as if it were the page (it gets index.html, revalidated).
-    assert client.get("/assets/gone-123.js").headers["cache-control"] == "no-cache"
+        assert client.get(route).headers["cache-control"] == "no-store", route
+    # A missing asset is not cached as if it were the page (it gets index.html, not stored).
+    assert client.get("/assets/gone-123.js").headers["cache-control"] == "no-store"
+    assert client.get("/version.json").headers["cache-control"] == "no-cache"
+
+
+def test_about_names_the_web_build_the_server_serves(tmp_path: Path) -> None:
+    """/about's web_build (14.17) comes from the build's version.json; an open app
+    compares it with its own and offers a reload when they differ."""
+    from smriti_backend.account.admin_view import web_build as served_build
+
+    assert served_build(web_build(tmp_path)) == "b1"
+    assert served_build(None) is None  # development: Vite serves the app
+    (tmp_path / "version.json").write_text("not json")
+    assert served_build(tmp_path) is None
+    (tmp_path / "version.json").unlink()
+    assert served_build(tmp_path) is None

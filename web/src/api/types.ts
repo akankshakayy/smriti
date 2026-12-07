@@ -580,6 +580,8 @@ export interface AboutInfo {
   version: string;
   release: string | null;
   environment: string;
+  /** The web build the server serves (null in development), 14.17. */
+  web_build?: string | null;
 }
 
 export interface GlossaryTerm {
