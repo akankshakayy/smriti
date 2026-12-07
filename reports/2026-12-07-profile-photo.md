@@ -104,6 +104,26 @@ Playwright (`qa/photo_check.py`).
 - `make tracker` and `make tracker-check` pass.
 - Merge gate: lint, integration tests, web tests and web build.
 
-## Live after deploying
+## Live after deploying: release **r0036**
 
-(Added after the deploy, below.)
+- Deployed 3744e74 as **r0036** (live, `DEPLOY_OK_VERIFIED`; snapshot sha256 2b1dd00225ca;
+  rollback target r0035).
+- Checked on https://indev.eko.in/smriti/ **without signing in**: at the user's choice no
+  test member was used on live, so the signed-in steps above were run on a local copy of
+  the same code, not on live.
+
+| Check | Before (r0035) | After (r0036) |
+|---|---|---|
+| `PUT /api/me/photo`, not signed in | 401 | 401 (the route the app now uses) |
+| What the app sends | POST, which got 405 | PUT (seen in the live bundle) |
+| Picker accepts | `image/png,image/jpeg,image/webp` | `image/*,.heic,.heif` |
+| HEIC converter file `assets/heic-to-*.js` | none | served (200, 3.2 MB, loaded only for HEIC) |
+| CSP | `script-src 'self' <hash>` | adds `'wasm-unsafe-eval'` and `worker-src 'self' blob:` |
+
+`POST /api/me/photo` still returns 405; the app no longer sends POST.
+
+**Still to do:** a signed-in pass on live with a test member account:
+
+```
+QA_USERNAME=… QA_PASSWORD=… make qa-photo-check QA_BASE_URL=https://indev.eko.in/smriti
+```
