@@ -175,11 +175,12 @@ export function upload<T>(
   path: string,
   form: FormData,
   onProgress: (fraction: number) => void,
+  method: "POST" | "PUT" = "POST",
 ): Promise<T> {
   const attempt = (): Promise<{ status: number; body: unknown }> =>
     new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
-      xhr.open("POST", buildUrl(path));
+      xhr.open(method, buildUrl(path));
       if (tokens.accessToken) xhr.setRequestHeader("Authorization", `Bearer ${tokens.accessToken}`);
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable) onProgress(event.loaded / event.total);

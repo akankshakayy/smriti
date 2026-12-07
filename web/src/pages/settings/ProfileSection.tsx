@@ -1,4 +1,4 @@
-import { Camera, Trash2 } from "lucide-react";
+import { Camera, Loader2, Trash2 } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 
 import * as api from "../../api/endpoints";
@@ -6,8 +6,11 @@ import type { MyPreferences } from "../../api/types";
 import { useAuth, useUser } from "../../auth/AuthContext";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ThemeToggle } from "../../components/ThemeToggle";
+import { PhotoCropper } from "../../components/PhotoCropper";
 import { ErrorAlert } from "../../components/ui";
 import { initials, setDisplayTimeZone } from "../../lib/format";
+import { PHOTO_ACCEPT, type Picture, exportPhoto, readPhoto } from "../../lib/photo";
+import { useMyPhoto } from "../../lib/useMyPhoto";
 
 /** Common zones first; the browser's own list (when it has one) after them. */
 function timeZones(): string[] {
@@ -25,19 +28,25 @@ export function ProfileSection({ prefs, onSave }: {
   const [name, setName] = useState(user.display_name);
   const [error, setError] = useState<string>();
   const [saved, setSaved] = useState<string>();
-  const [photo, setPhoto] = useState<string>();
+  const photo = useMyPhoto(user);
   const [confirmRemove, setConfirmRemove] = useState(false);
-  const [photoVersion, setPhotoVersion] = useState(0);
+  // 14.16: the picked photo, read in the browser, waiting for its crop.
+  const [picked, setPicked] = useState<Picture>();
+  const [reading, setReading] = useState(false);
+  useEffect(() => () => picked?.close(), [picked]);
 
-  useEffect(() => {
-    if (!user.has_photo) {
-      setPhoto(undefined);
-      return;
+  async function pick(file: File) {
+    setError(undefined);
+    setSaved(undefined);
+    setReading(true);
+    try {
+      setPicked(await readPhoto(file));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setReading(false);
     }
-    let url: string | undefined;
-    api.myPhotoUrl().then((u) => { url = u; setPhoto(u); }, () => undefined);
-    return () => { if (url) URL.revokeObjectURL(url); };
-  }, [user.has_photo, photoVersion]);
+  }
 
   async function run(work: () => Promise<void>, done: string) {
     setError(undefined);
@@ -69,31 +78,32 @@ export function ProfileSection({ prefs, onSave }: {
             {photo ? <img src={photo} alt="Your photo" width={72} height={72} /> : <span aria-hidden>{initials(user.display_name || user.username)}</span>}
           </div>
           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-            <label className="btn">
-              <Camera size={16} /> {user.has_photo ? "Change photo" : "Add a photo"}
+            <label className={`btn${reading ? " is-busy" : ""}`} aria-busy={reading}>
+              {reading ? <Loader2 size={16} className="spin" /> : <Camera size={16} />}{" "}
+              {reading ? "Opening photo…" : user.has_photo ? "Change photo" : "Add a photo"}
               <input
                 type="file"
-                accept="image/png,image/jpeg,image/webp"
+                accept={PHOTO_ACCEPT}
                 className="sr-only"
                 aria-label="Choose a photo"
+                disabled={reading}
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   e.target.value = "";
-                  if (file) void run(async () => {
-                    await api.uploadMyPhoto(file);
-                    updateUser({ ...user, has_photo: true });
-                    setPhotoVersion((v) => v + 1);
-                  }, "Photo saved.");
+                  if (file) void pick(file);
                 }}
               />
             </label>
             {user.has_photo && (
               <button type="button" className="btn btn-ghost" onClick={() => setConfirmRemove(true)}>
-                <Trash2 size={16} /> Remove
+                <Trash2 size={16} /> Remove photo
               </button>
             )}
           </div>
-          <p className="faint settings-hint">PNG, JPEG or WebP, up to 256 KB. Shown next to your name.</p>
+          <p className="faint settings-hint">
+            Any photo from your phone or computer (JPEG, PNG, WebP or HEIC). You choose the square; it is saved small
+            (512 × 512). Shown next to your name.
+          </p>
         </div>
         <form className="settings-grid" onSubmit={(e) => void saveName(e)}>
           <label className="field">
@@ -159,6 +169,18 @@ export function ProfileSection({ prefs, onSave }: {
         </div>
       </section>
 
+      {picked && (
+        <PhotoCropper
+          picture={picked}
+          onClose={() => setPicked(undefined)}
+          onSave={async (crop) => {
+            const out = await api.uploadMyPhoto(await exportPhoto(picked, crop));
+            updateUser({ ...user, has_photo: true, photo_version: out.photo_version });
+            setError(undefined);
+            setSaved("Photo saved.");
+          }}
+        />
+      )}
       {confirmRemove && (
         <ConfirmDialog
           title="Remove your photo?"
@@ -167,7 +189,7 @@ export function ProfileSection({ prefs, onSave }: {
           onClose={() => setConfirmRemove(false)}
           onConfirm={async () => {
             await api.deleteMyPhoto();
-            updateUser({ ...user, has_photo: false });
+            updateUser({ ...user, has_photo: false, photo_version: null });
             setSaved("Photo removed.");
           }}
         />

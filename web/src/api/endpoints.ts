@@ -520,18 +520,22 @@ export const adminDeleteLogo = () => request<void>("/admin/organization/logo", {
 
 // --- Settings (plan 14.13) -------------------------------------------------------
 
-export const saveProfile = (display_name: string) =>
-  request<{ display_name: string; has_photo: boolean }>("/me/profile", { method: "PUT", json: { display_name } });
+type ProfileOut = { display_name: string; has_photo: boolean; photo_version: string | null };
 
-export async function myPhotoUrl(): Promise<string> {
-  const response = await rawRequest("/me/photo");
+export const saveProfile = (display_name: string) =>
+  request<ProfileOut>("/me/profile", { method: "PUT", json: { display_name } });
+
+/** My photo as an object URL; `version` makes each new photo a new address (no stale copy). */
+export async function myPhotoUrl(version?: string | null): Promise<string> {
+  const response = await rawRequest(version ? `/me/photo?v=${encodeURIComponent(version)}` : "/me/photo");
   return URL.createObjectURL(await response.blob());
 }
 
+/** The server's route is PUT /me/photo (14.16: the app used to POST and got 405). */
 export function uploadMyPhoto(file: File) {
   const form = new FormData();
   form.append("file", file);
-  return upload<{ display_name: string; has_photo: boolean }>("/me/photo", form, () => undefined);
+  return upload<ProfileOut>("/me/photo", form, () => undefined, "PUT");
 }
 
 export const deleteMyPhoto = () => request<void>("/me/photo", { method: "DELETE" });

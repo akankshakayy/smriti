@@ -23,6 +23,7 @@ for a customer). Everything else is permissive.
 | copyleft: obligations when distributing | certifi 2026.10.23 | Python packages | MPL-2.0 | runtime |  |
 | copyleft: obligations when distributing | psycopg 3.3.6 | Python packages | LGPL-3.0-only | runtime |  |
 | copyleft: obligations when distributing | tqdm 4.70.1 | Python packages | MPL-2.0 AND MIT | runtime |  |
+| copyleft: obligations when distributing | heic-to 1.6.7 | Web app packages | LGPL-3.0 | runtime | Converts iPhone HEIC photos in the browser (profile photo, 14.16). Bundles libheif and libde265 (LGPL-3.0) as WebAssembly; shipped unmodified as its own file (assets/heic-to-*.js), loaded only when a HEIC photo is picked, so it can be replaced. Source: https://github.com/hoppergee/heic-to |
 | copyleft: obligations when distributing | lightningcss 1.33.0 | Web app packages | MPL-2.0 | dev |  |
 | copyleft: obligations when distributing | lightningcss-android-arm64 1.33.0 | Web app packages | MPL-2.0 | dev |  |
 | copyleft: obligations when distributing | lightningcss-darwin-arm64 1.33.0 | Web app packages | MPL-2.0 | dev |  |
@@ -179,7 +180,7 @@ runtime = installed with the backend, worker or eval; dev = tests and lint only.
 
 runtime = bundled into the web app; dev = build and test tools only.
 
-154 entries: 142 ok, 12 copyleft
+155 entries: 142 ok, 13 copyleft
 
 | Package | Version | Licence | Scope | Flag | Note |
 |---|---|---|---|---|---|
@@ -274,6 +275,7 @@ runtime = bundled into the web app; dev = build and test tools only.
 | expect-type | 1.4.0 | Apache-2.0 | dev | ok |  |
 | fdir | 6.5.0 | MIT | dev | ok |  |
 | fsevents | 2.3.3 | MIT | dev | ok |  |
+| heic-to | 1.6.7 | LGPL-3.0 | runtime | copyleft: obligations when distributing | Converts iPhone HEIC photos in the browser (profile photo, 14.16). Bundles libheif and libde265 (LGPL-3.0) as WebAssembly; shipped unmodified as its own file (assets/heic-to-*.js), loaded only when a HEIC photo is picked, so it can be replaced. Source: https://github.com/hoppergee/heic-to |
 | html-encoding-sniffer | 7.0.0 | MIT | dev | ok |  |
 | indent-string | 4.0.0 | MIT | dev | ok |  |
 | is-potential-custom-element-name | 1.0.1 | MIT | dev | ok |  |

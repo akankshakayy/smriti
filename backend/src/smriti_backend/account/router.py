@@ -4,7 +4,8 @@ person only (never an id from the request), and every read and change is audited
 
     PUT    /me/profile                 display name
     GET    /me/photo                   my photo (404 without one)
-    PUT    /me/photo                   PNG / JPEG / WebP, at most 256 KB
+    PUT    /me/photo                   PNG / JPEG / WebP, at most 256 KB (the web app crops
+                                       and resizes any photo, HEIC included, to 512x512 first)
     DELETE /me/photo
     GET    /me/sessions                my signed-in devices
     POST   /me/sessions/{id}/sign-out  end one session at once
@@ -81,6 +82,22 @@ class ProfileIn(BaseModel):
 class ProfileOut(BaseModel):
     display_name: str
     has_photo: bool
+    # Changes with every new photo, so no screen keeps showing a cached old one (14.16).
+    photo_version: str | None = None
+
+
+def photo_version(avatar_key: str | None) -> str | None:
+    """The photo's version: the unique part of its storage name."""
+    return avatar_key.rsplit("photo-", 1)[-1] if avatar_key else None
+
+
+# What a person sees when a photo is refused (14.16): plain words, shown in the app.
+PHOTO_TOO_LARGE = "Photo too large: at most 256 KB. Choose the photo again so it can be resized."
+PHOTO_UNSUPPORTED = "Unsupported format: choose a JPEG, PNG, WebP or HEIC photo."
+PHOTO_HEIC = (
+    "Unsupported format: HEIC photos are converted before upload. Choose the photo again "
+    "in Smriti, or pick a JPEG instead."
+)
 
 
 @router.put("/me/profile", response_model=ProfileOut)
@@ -97,7 +114,15 @@ def save_profile(body: ProfileIn, user: CurrentUser, db: DbSession, request: Req
         request=request,
     )
     db.commit()
-    return ProfileOut(display_name=user.display_name, has_photo=bool(user.avatar_key))
+    return ProfileOut(
+        display_name=user.display_name,
+        has_photo=bool(user.avatar_key),
+        photo_version=photo_version(user.avatar_key),
+    )
+
+
+def _is_heif(data: bytes) -> bool:
+    return data[4:8] == b"ftyp" and data[8:12] in (b"heic", b"heix", b"mif1", b"msf1", b"hevc")
 
 
 def _sniff(data: bytes) -> str | None:
@@ -115,6 +140,8 @@ def my_photo(user: CurrentUser, storage: AppStorage) -> Response:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no photo")
     with storage.open(user.avatar_key) as f:
         data = f.read()
+    # The app asks for /me/photo?v=<photo_version>: a new photo is a new address, so
+    # a cached copy of the old one is never shown (14.16).
     return Response(
         content=data,
         media_type=user.avatar_content_type,
@@ -132,10 +159,11 @@ def put_photo(
 ) -> ProfileOut:
     data = file.file.read(PHOTO_MAX_BYTES + 1)
     if len(data) > PHOTO_MAX_BYTES:
-        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail="at most 256 KB")
-    content_type = _sniff(data)
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail=PHOTO_TOO_LARGE)
+    content_type = _sniff(data)  # by content, never by the name or the browser's type
     if content_type is None:
-        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail="PNG, JPEG or WebP only")
+        detail = PHOTO_HEIC if _is_heif(data) else PHOTO_UNSUPPORTED
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, detail=detail)
     key = f"users/{user.id}/photo-{uuid.uuid4().hex}"
     storage.save(key, data)
     old = user.avatar_key
@@ -152,7 +180,9 @@ def put_photo(
     db.commit()
     if old:
         storage.delete(old)
-    return ProfileOut(display_name=user.display_name, has_photo=True)
+    return ProfileOut(
+        display_name=user.display_name, has_photo=True, photo_version=photo_version(key)
+    )
 
 
 @router.delete("/me/photo", status_code=status.HTTP_204_NO_CONTENT)

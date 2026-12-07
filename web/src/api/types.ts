@@ -22,6 +22,8 @@ export interface User {
   ui_theme?: "light" | "dark" | "system";
   /** A profile photo is set (GET /me/photo), 14.13. */
   has_photo?: boolean;
+  /** Changes with every new photo (14.16): screens fetch /me/photo?v=<this>. */
+  photo_version?: string | null;
 }
 
 /** The admin's people list: e-mail and whether the person still has to set a password. */

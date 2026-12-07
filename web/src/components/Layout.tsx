@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import * as api from "../api/endpoints";
+import { useMyPhoto } from "../lib/useMyPhoto";
 import { useAsync, useInterval } from "../lib/useAsync";
 
 import { useAuth, useUser } from "../auth/AuthContext";
@@ -57,17 +58,8 @@ export function Layout() {
     };
   }, [branding.data?.has_logo]);
   const brandName = branding.data?.brand_name ?? "Smriti";
-  // My photo (14.13), refreshed when it changes in Settings.
-  const [photo, setPhoto] = useState<string>();
-  useEffect(() => {
-    if (!user.has_photo) {
-      setPhoto(undefined);
-      return;
-    }
-    let url: string | undefined;
-    api.myPhotoUrl().then((u) => { url = u; setPhoto(u); }, () => undefined);
-    return () => { if (url) URL.revokeObjectURL(url); };
-  }, [user.has_photo]);
+  // My photo (14.13), refreshed at once when it changes in Settings (14.16).
+  const photo = useMyPhoto(user);
   // Times in my time zone (14.13).
   useEffect(() => {
     api.getMyPreferences().then((p) => setDisplayTimeZone(p.time_zone ?? p.default_time_zone), () => undefined);
@@ -128,6 +120,9 @@ export function Layout() {
         <button type="button" className="btn btn-icon btn-ghost" aria-label="Search" onClick={() => setSearchOpen(true)}>
           <Search size={21} />
         </button>
+        <Link to="/settings" className="avatar avatar-sm" aria-label="Your profile and settings">
+          {photo ? <img src={photo} alt="" width={32} height={32} /> : initials(user.display_name || user.username)}
+        </Link>
         <button
           type="button"
           className="btn btn-icon btn-ghost"

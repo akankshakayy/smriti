@@ -21,3 +21,6 @@ eval/golden/**
 !eval/golden/CONVENTIONS.md
 !eval/golden/**/*.schema.json
 eval/results/
+
+# QA outputs (test photos, screenshots, reports)
+qa/out/

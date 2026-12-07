@@ -253,8 +253,10 @@ def eval_python_entries(data: dict[str, object]) -> list[Entry]:
 # --- npm -----------------------------------------------------------------------------
 
 
-def npm_entries(lockfile: Path) -> list[Entry]:
+def npm_entries(lockfile: Path, notes: dict[str, str] | None = None) -> list[Entry]:
+    """`notes` (licenses/models.toml [npm_note]) adds a note to a package by name."""
     lock = json.loads(lockfile.read_text())
+    notes = notes or {}
     out = []
     for path, info in lock.get("packages", {}).items():
         if not path:
@@ -275,6 +277,7 @@ def npm_entries(lockfile: Path) -> list[Entry]:
                 licence=licence,
                 flag=classify(licence),
                 scope="dev" if info.get("dev") else "runtime",
+                note=notes.get(name, ""),
             )
         )
     unique = {(e.name, e.version, e.scope): e for e in out}
@@ -376,7 +379,7 @@ def render() -> str:
         sections.append(
             ("Web app packages (web/package-lock.json)",
              "runtime = bundled into the web app; dev = build and test tools only.",
-             npm_entries(web_lock), False)
+             npm_entries(web_lock, data.get("npm_note", {})), False)
         )  # fmt: skip
     desktop = ROOT / "desktop"
     if desktop.exists():

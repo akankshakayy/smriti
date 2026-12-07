@@ -50,7 +50,11 @@ def web_csp(web_dir: Path | None) -> str:
     return "; ".join(
         [
             "default-src 'self'",
-            "script-src " + " ".join(["'self'", *hashes]),
+            # 'wasm-unsafe-eval': WebAssembly only (never JS eval), for the HEIC photo
+            # converter (heic-to, loaded only when someone picks a HEIC photo, 14.16).
+            "script-src " + " ".join(["'self'", "'wasm-unsafe-eval'", *hashes]),
+            # The converter decodes in a worker it starts from a blob: URL.
+            "worker-src 'self' blob:",
             # React sets style attributes (inline styles); no inline <style> needed.
             "style-src 'self' 'unsafe-inline'",
             "img-src 'self' data: blob:",

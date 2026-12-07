@@ -1214,6 +1214,15 @@ mark {
   text-decoration: none;
 }
 
+/* The photo in the phone top bar (14.16): a full tap target. */
+.avatar-sm { width: 44px; height: 44px; font-size: 14px; }
+
+.photo-crop { display: grid; justify-items: center; gap: 10px; margin-bottom: 12px; }
+.photo-crop-view { border-radius: var(--radius-sm); touch-action: none; cursor: grab; background: var(--surface-sunken); max-width: 100%; }
+.photo-crop-view:active { cursor: grabbing; }
+.photo-crop-zoom { gap: 6px; width: min(280px, 100%); align-items: center; }
+.photo-crop-zoom input[type="range"] { flex: 1; min-height: 44px; }
+
 .settings-links {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));

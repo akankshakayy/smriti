@@ -1,4 +1,4 @@
-.PHONY: up down migrate dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-sarvam eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check notices notices-check
+.PHONY: up down migrate dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-sarvam eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check notices notices-check qa-photos qa-photo-check
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -144,6 +144,15 @@ notices:
 
 notices-check:
 	uv run python scripts/third_party_notices.py --check
+
+# Profile photo QA (14.16, qa/README.md): synthetic test photos, then the real-browser check.
+QA_PHOTOS ?= qa/out/photos
+QA_BASE_URL ?= http://127.0.0.1:8000
+qa-photos:
+	uv run --no-project --with pillow --with pillow-heif python -I qa/photos.py $(QA_PHOTOS)
+
+qa-photo-check:
+	uv run --no-project --with playwright python -I qa/photo_check.py --base-url $(QA_BASE_URL) --photos $(QA_PHOTOS) --out qa/out/check
 
 lint:
 	uv run ruff check .

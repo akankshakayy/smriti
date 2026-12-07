@@ -32,6 +32,7 @@ def test_profile_name_and_photo(client: TestClient, make_actor: MakeActor) -> No
     assert saved.status_code == 200 and saved.json() == {
         "display_name": "Asha Verma",
         "has_photo": False,
+        "photo_version": None,
     }
     assert client.get("/auth/me", headers=asha.headers).json()["display_name"] == "Asha Verma"
     assert (
@@ -56,6 +57,61 @@ def test_profile_name_and_photo(client: TestClient, make_actor: MakeActor) -> No
     )
     assert client.delete("/me/photo", headers=asha.headers).status_code == 204
     assert client.get("/me/photo", headers=asha.headers).status_code == 404
+
+
+# What the web app uploads after cropping (14.16): a 512x512 JPEG under 240 KB; and
+# what a person might send without it (synthetic files: the formats' own first bytes).
+JPEG_512 = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"\x11" * (180 * 1024)
+WEBP = b"RIFF\x00\x10\x00\x00WEBPVP8 " + b"\x22" * 2048
+HEIC = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic" + b"\x33" * 2048
+PHONE_JPEG = b"\xff\xd8\xff\xe1" + b"\x44" * (4 * 1024 * 1024)
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "status", "message"),
+    [
+        ("photo.jpg", JPEG_512, 200, None),
+        ("photo.webp", WEBP, 200, None),
+        ("tiny.png", None, 200, None),
+        ("IMG_0001.jpg", PHONE_JPEG, 413, "Photo too large"),
+        ("IMG_0002.HEIC", HEIC, 415, "HEIC photos are converted before upload"),
+        ("notes.pdf", b"%PDF-1.7" + b"0" * 100, 415, "Unsupported format"),
+    ],
+)
+def test_photo_types_and_plain_messages(
+    client: TestClient,
+    make_actor: MakeActor,
+    name: str,
+    data: bytes | None,
+    status: int,
+    message: str | None,
+) -> None:
+    asha = make_actor("asha")
+    body = tiny_png() if data is None else data
+    # The browser's type is ignored: only the content decides.
+    r = client.put("/me/photo", files={"file": (name, body, "image/jpeg")}, headers=asha.headers)
+    assert r.status_code == status, r.text
+    if message:
+        assert message in r.json()["detail"]
+        assert client.get("/auth/me", headers=asha.headers).json()["has_photo"] is False
+
+
+def test_a_new_photo_has_a_new_version_so_no_screen_shows_the_old_one(
+    client: TestClient, make_actor: MakeActor
+) -> None:
+    asha = make_actor("asha")
+    first = client.put("/me/photo", files={"file": ("a.jpg", JPEG_512)}, headers=asha.headers)
+    v1 = first.json()["photo_version"]
+    assert v1 and client.get("/auth/me", headers=asha.headers).json()["photo_version"] == v1
+    second = client.put("/me/photo", files={"file": ("b.webp", WEBP)}, headers=asha.headers)
+    v2 = second.json()["photo_version"]
+    assert v2 and v2 != v1
+    got = client.get(f"/me/photo?v={v2}", headers=asha.headers)
+    assert got.status_code == 200 and got.headers["content-type"] == "image/webp"
+    assert got.content == WEBP
+    assert client.delete("/me/photo", headers=asha.headers).status_code == 204
+    me = client.get("/auth/me", headers=asha.headers).json()
+    assert (me["has_photo"], me["photo_version"]) == (False, None)
 
 
 def test_time_zone_and_muted_notifications(
