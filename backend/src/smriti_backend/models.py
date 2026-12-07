@@ -54,11 +54,14 @@ from smriti_backend.speaker_id.models import (
     MeetingAttendee,
     SegmentSpeakerOverride,
     SpeakerEdit,
+    SpeakerNegativeExample,
     SpeakerSuggestion,
+    VoiceCalibration,
     VoiceEnrollment,
     VoiceEnrollmentEvent,
     VoiceProfile,
     VoiceProfileUpdate,
+    VoiceProfileVersion,
 )
 from smriti_backend.summaries.edits import SummaryItemEdit
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
@@ -78,6 +81,9 @@ __all__ = [
     "VoiceEnrollment",
     "VoiceProfile",
     "VoiceProfileUpdate",
+    "VoiceProfileVersion",
+    "SpeakerNegativeExample",
+    "VoiceCalibration",
     "UserPreferences",
     "EvalRun",
     "TranscriptionRun",

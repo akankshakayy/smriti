@@ -236,7 +236,7 @@ p0 = [
 "10.35" = { outcome = "Every Eko meeting gets a summary until the on-prem LLM worker exists", name = "Let Claude summarize all of an organization's meetings (temporary, development only)", notes = "reports/2026-12-04-deploy-languages-tokens-cloud.md" }
 "10.36" = { outcome = "A speaker is named only when the voice match is clear; otherwise Unknown with the reason", name = "Suggest a speaker's name only when the voice match is clear", notes = "reports/2026-12-04-voice-matching-precision.md" }
 "10.37" = { outcome = "Lines the model was unsure of show [unclear] and are never used as evidence", name = "Mark unclear lines and keep them out of summaries and voice matching", notes = "reports/2026-12-04-voice-matching-precision.md" }
-"10.38" = { outcome = "Voice matching learns from every confirmed meeting and stays above 98% precision", name = "Learn from confirmations and corrections, with versioned voiceprints and weekly recalibration" }
+"10.38" = { outcome = "Voice matching learns from every confirmed meeting and stays above 98% precision", name = "Learn from confirmations and corrections, with versioned voiceprints and weekly recalibration", notes = "reports/2026-12-07-voice-learning.md" }
 "10.39" = { outcome = "Admins see how precise voice suggestions are and why speakers stay unknown", name = "Show voice matching quality on the performance dashboard" }
 "10.40" = { outcome = "Recent meetings re-matched with the new rules", name = "Re-run voice matching on 2/12/26 and every meeting since" }
 

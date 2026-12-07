@@ -739,6 +739,8 @@ export interface VoiceStatus {
   enrolled_at: string | null;
   updated_at: string | null;
   learned_meetings: number;
+  /** The voiceprint's current version (10.38); null when not enrolled. */
+  version?: number | null;
   enrolled_seconds: number | null;
   /** Enrollment recordings in the voiceprint (a second one comes from another device). */
   recordings: number;
@@ -752,6 +754,18 @@ export interface VoiceStatus {
     created_at: string;
     finished_at: string | null;
   } | null;
+}
+
+/** One version of my voiceprint (10.38): numbers and dates only, never the voiceprint
+ *  or which meeting taught it. */
+export interface VoiceVersion {
+  version: number;
+  change: "enrolled" | "re_recorded" | "device_added" | "learned" | "rolled_back";
+  created_at: string;
+  current: boolean;
+  restored_version: number | null;
+  samples: number;
+  recordings: number;
 }
 
 /** The signed-in person's organization (plan 22.2): name and branding. */

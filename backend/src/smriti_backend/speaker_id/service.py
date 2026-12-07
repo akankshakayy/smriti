@@ -11,8 +11,10 @@ Every change:
 - re-checks the assignees of action points that rest on the affected lines and
   notifies the people whose assignment changed (`actions_follow`);
 - re-indexes the meeting (search chunks carry speakers).
-A confirmed name for an ENROLLED person queues `learn_voice` (their voiceprint is
-refined from this meeting); nobody else ever gets a voiceprint, but someone named in
+A wrong suggestion becomes a negative example (10.38: a higher bar next time for that
+person or pair). A confirmed name for an ENROLLED person queues `learn_voice` (their
+voiceprint is refined from this meeting's clean speech; only owners and editors reach
+these operations, so only they teach); nobody else ever gets a voiceprint, but someone named in
 ENROLL_INVITE_AFTER_MEETINGS meetings is invited to enroll. Suggestions alone never
 assign anything (rule 3).
 The caller commits.
@@ -46,6 +48,7 @@ from smriti_backend.speaker_id.labels import effective_labels
 from smriti_backend.speaker_id.models import (
     EnrollInvite,
     MeetingAttendee,
+    NegativeKind,
     SegmentSpeakerOverride,
     SpeakerEdit,
     SpeakerEditKind,
@@ -54,6 +57,7 @@ from smriti_backend.speaker_id.models import (
     SuggestionStatus,
     VoiceProfile,
 )
+from smriti_backend.speaker_id.negatives import record_negative
 from smriti_backend.telemetry import Event, EventType
 
 MIC_LABEL = "Me"
@@ -116,6 +120,8 @@ class EditResult:
     edit: SpeakerEdit
     assignees_changed: int = 0
     events: list[Event] = field(default_factory=list)
+    # 10.38: the kind of negative example this edit recorded, if any.
+    negative_example: str | None = None
 
 
 # --- the operations -----------------------------------------------------------------
@@ -171,9 +177,18 @@ def _settle(
     outcome: SuggestionOutcome | None,
     actor: User,
     result: EditResult,
+    *,
+    negative: NegativeKind | None = None,
+    actual_user_id: uuid.UUID | None = None,
+    db: Session | None = None,
 ) -> None:
     suggestion.status, suggestion.outcome = status, outcome
     suggestion.decided_by, suggestion.decided_at = actor.id, datetime.now(UTC)
+    if negative is not None and db is not None:
+        # 10.38: a wrong suggestion raises the bar for that person or pair next time.
+        row = record_negative(db, suggestion, negative, actual_user_id, actor.id)
+        if row is not None:
+            result.negative_example = row.kind
     if outcome is not None:
         result.events.append(
             Event(
@@ -279,6 +294,9 @@ def rename(
             SuggestionOutcome.CORRECT if right else SuggestionOutcome.WRONG,
             actor,
             result,
+            negative=None if right else NegativeKind.NAMED_OTHER,
+            actual_user_id=user_id,
+            db=db,
         )
     if user_id is not None and db.get(VoiceProfile, user_id) is not None:
         # Learning from corrections: only for someone who enrolled (10.14).
@@ -288,6 +306,7 @@ def rename(
                 "conversation_id": str(conversation.id),
                 "speaker_label": label,
                 "user_id": str(user_id),
+                "taught_by": str(actor.id),
             },
             session=db,
         )
@@ -317,7 +336,8 @@ def decide_suggestion(
         db, meeting, SpeakerEditKind.REJECT, label, actor, suggestion_id=str(suggestion.id)
     )
     result = EditResult(edit)
-    _settle(suggestion, SuggestionStatus.REJECTED, SuggestionOutcome.WRONG, actor, result)
+    _settle(suggestion, SuggestionStatus.REJECTED, SuggestionOutcome.WRONG, actor, result,
+            negative=NegativeKind.REJECTED, db=db)  # fmt: skip
     return _finish(db, queue, meeting, result, actor, reindex=False)
 
 
@@ -457,7 +477,8 @@ def mark_unknown(
     result = EditResult(edit)
     suggestion = _pending(db, conversation.id, label)
     if suggestion is not None:
-        _settle(suggestion, SuggestionStatus.REJECTED, SuggestionOutcome.WRONG, actor, result)
+        _settle(suggestion, SuggestionStatus.REJECTED, SuggestionOutcome.WRONG, actor, result,
+                negative=NegativeKind.UNKNOWN, db=db)  # fmt: skip
     return _finish(db, queue, meeting, result, actor)
 
 
@@ -513,6 +534,7 @@ def _finish(
             **{k: v for k, v in edit.details.items() if k != "name"},
             "named": "name" in edit.details,
             "assignees_changed": result.assignees_changed,
+            **({"negative_example": result.negative_example} if result.negative_example else {}),
         },
     )
     result.events.append(

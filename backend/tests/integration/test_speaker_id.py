@@ -46,12 +46,14 @@ from smriti_backend.speaker_id.models import (
     SegmentSpeakerOverride,
     SpeakerEdit,
     SpeakerMatchResult,
+    SpeakerNegativeExample,
     SpeakerSuggestion,
     SuggestionOutcome,
     SuggestionStatus,
     VoiceEnrollment,
     VoiceProfile,
     VoiceProfileUpdate,
+    VoiceProfileVersion,
 )
 from smriti_backend.storage import LocalFileStorage
 from smriti_backend.telemetry import TelemetryWriter, get_telemetry
@@ -450,11 +452,30 @@ def test_a_second_recording_on_another_device_is_averaged_in_up_to_the_limit(
         vector = crypto.decrypt_vector(profile.embedding_encrypted, person.id, get_settings())
     # Weighted by speech seconds (6 and 18), then normalised.
     assert vector[1] == pytest.approx(3 * vector[0], rel=1e-3) and vector[2] == 0
+    with sessions() as db:
+        assert [
+            (v.version, v.change)
+            for v in db.scalars(select(VoiceProfileVersion).order_by(VoiceProfileVersion.version))
+        ] == [(1, "enrolled"), (2, "device_added")]
     assert _record(client, person, 400, 6.0, "add") == 409  # the limit is 2
     # Recording again replaces the voiceprint (one recording again).
     assert _record(client, person, 700, 6.0, "replace") == 202
     assert _process(sessions, storage, person) == "done"
     assert client.get("/me/voice", headers=person.headers).json()["recordings"] == 1
+    # 10.38: every change was a version; the re-recording started afresh.
+    with sessions() as db:
+        versions = [
+            (v.version, v.change)
+            for v in db.scalars(
+                select(VoiceProfileVersion)
+                .where(VoiceProfileVersion.user_id == person.id)
+                .order_by(VoiceProfileVersion.version)
+            )
+        ]
+        assert versions == [(3, "re_recorded")]
+        profile = db.get(VoiceProfile, person.id)
+        assert profile is not None and profile.version == 3
+        assert profile.anchor_encrypted == profile.embedding_encrypted
 
 
 def test_enrollment_is_off_without_a_key(
@@ -900,8 +921,10 @@ def test_naming_a_speaker_in_the_editor_settles_the_suggestion_and_teaches_the_v
     make_actor: MakeActor,
 ) -> None:
     """A correction made by naming a speaker directly (not via Accept / Reject) counts:
-    the suggestion it overrides is wrong, the person named learns from it if enrolled,
-    and the dashboard's suggestion accuracy moves."""
+    the suggestion it overrides is wrong (a negative example for the pair, 10.38), the
+    person named would learn from it if enrolled, and the dashboard's suggestion
+    accuracy moves. Here the voice is far from Ravi's voiceprint, so it is not learned
+    from (10.38: probably a wrong name)."""
     cid, owner, ravi = world["cid"], world["owner"], world["ravi"]
     assert identify(sessions, storage, cid) == 1  # Speaker 1 sounds like Asha
     admin = make_actor("root", Role.ADMIN)
@@ -922,16 +945,29 @@ def test_naming_a_speaker_in_the_editor_settles_the_suggestion_and_teaches_the_v
             "conversation_id": str(cid),
             "speaker_label": "Speaker 1",
             "user_id": str(ravi.id),
+            "taught_by": str(owner.id),
         }
+        negative = db.scalars(select(SpeakerNegativeExample)).one()
+        assert (negative.kind, negative.suggested_user_id, negative.actual_user_id) == (
+            "named_other",
+            world["asha"].id,
+            ravi.id,
+        )
     quality = client.get("/admin/performance", headers=admin.headers).json()["speaker_suggestions"]
     assert (quality["judged"], quality["correct"], quality["wrong"]) == (1, 0, 1)
     assert quality["accuracy"] == 0.0
-    # Ravi's voiceprint learns from this meeting's speaker (once).
-    assert worker_speakers.learn_voice(
-        cid, "Speaker 1", ravi.id, sessions, storage, get_settings(), ToneExtractor()
+    # Asha's voice is not learned into Ravi's voiceprint; the skip is kept (once).
+    assert not worker_speakers.learn_voice(
+        cid, "Speaker 1", ravi.id, sessions, storage, get_settings(), ToneExtractor(), owner.id
     )  # type: ignore[arg-type]
     with sessions() as db:
-        assert db.get(VoiceProfile, ravi.id).samples == 2  # type: ignore[union-attr]
+        assert db.get(VoiceProfile, ravi.id).samples == 1  # type: ignore[union-attr]
+        update = db.scalars(select(VoiceProfileUpdate)).one()
+        assert (update.applied, update.reason, update.taught_by) == (
+            False,
+            "too_different",
+            owner.id,
+        )
 
 
 def test_naming_the_suggested_person_counts_as_correct(

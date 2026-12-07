@@ -416,9 +416,18 @@ def learn_voice(payload: dict[str, Any]) -> None:
             get_storage(),
             get_settings(),
             _voiceprints(),
+            uuid.UUID(str(payload["taught_by"])) if payload.get("taught_by") else None,
         )
     except (KeyError, ValueError, VoiceprintsDisabled, DiarizationModelMissingError) as exc:
         raise PermanentError(str(exc)) from exc
+
+
+def recalibrate_voice(payload: dict[str, Any]) -> None:
+    """The weekly recalibration of the suggestion threshold per organization (10.38)."""
+    from smriti_backend.speaker_id.calibration import recalibrate_all
+
+    with get_sessionmaker().begin() as db:
+        recalibrate_all(db, get_settings(), str(payload["week"]))
 
 
 def romanize(payload: dict[str, Any]) -> None:
@@ -472,6 +481,7 @@ HANDLERS: dict[str, Handler] = {
     "identify_speakers": identify_speakers,
     "enroll_voice": enroll_voice,
     "learn_voice": learn_voice,
+    "recalibrate_voice": recalibrate_voice,
     "romanize": romanize,
     "translate_transcript": translate_transcript,
 }

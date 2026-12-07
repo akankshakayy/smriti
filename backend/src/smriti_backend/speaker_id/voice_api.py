@@ -11,8 +11,12 @@
   the voiceprint, then deletes the audio. kind=replace (default) makes a new
   voiceprint; kind=add adds an optional second recording on another device to it
   (up to VOICE_MAX_RECORDINGS).
-- DELETE /me/voice: deletes the voiceprint, its update log and any recording waiting,
-  at once.
+- DELETE /me/voice: deletes the voiceprint, its update log, its versions and any
+  recording waiting, at once.
+- GET  /me/voice/versions: every version of my voiceprint (10.38: enrolled,
+  re-recorded, device added, learned from a meeting, rolled back), numbers and dates
+  only (never which meeting, never the voiceprint).
+- POST /me/voice/rollback: go back to an earlier version (as a new version).
 Only the person themself: admins see status only (`enrollment_admin_api`), and no
 response anywhere carries a voiceprint or audio. Every action is audited (rule 5),
 never with audio or vectors.
@@ -30,7 +34,7 @@ from smriti_backend.api.deps import AppJobQueue, AppSettings, DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
-from smriti_backend.speaker_id import crypto
+from smriti_backend.speaker_id import crypto, learning
 from smriti_backend.speaker_id.consent import CONSENT_TEXT, SPEAKING_PROMPT
 from smriti_backend.speaker_id.enrollment_admin import record_event
 from smriti_backend.speaker_id.models import (
@@ -40,6 +44,7 @@ from smriti_backend.speaker_id.models import (
     VoiceEventKind,
     VoiceProfile,
     VoiceProfileUpdate,
+    VoiceProfileVersion,
 )
 from smriti_backend.storage import get_storage
 
@@ -84,6 +89,8 @@ class VoiceStatusOut(BaseModel):
     updated_at: datetime | None = None
     # Confirmed meetings that refined the voiceprint (learning from corrections).
     learned_meetings: int = 0
+    # The current version (10.38).
+    version: int | None = None
     # Seconds of speech the voiceprint was made from, and from how many recordings.
     enrolled_seconds: float | None = None
     recordings: int = 0
@@ -127,7 +134,7 @@ def voice_status(db: DbSession, user_id: uuid.UUID, enabled: bool) -> VoiceStatu
     ).first()
     learned = db.scalar(
         select(func.count(func.distinct(VoiceProfileUpdate.conversation_id))).where(
-            VoiceProfileUpdate.user_id == user_id
+            VoiceProfileUpdate.user_id == user_id, VoiceProfileUpdate.applied.is_(True)
         )
     )
     return VoiceStatusOut(
@@ -138,6 +145,7 @@ def voice_status(db: DbSession, user_id: uuid.UUID, enabled: bool) -> VoiceStatu
         enrolled_at=profile.created_at if profile else None,
         updated_at=profile.updated_at if profile else None,
         learned_meetings=int(learned or 0),
+        version=profile.version if profile else None,
         enrolled_seconds=round(profile.enrolled_seconds, 1) if profile else None,
         recordings=profile.recordings if profile else 0,
         last_enrollment=EnrollmentOut.model_validate(last, from_attributes=True) if last else None,
@@ -255,4 +263,71 @@ def delete_my_voice(
     for key in keys:
         if storage.exists(key):
             storage.delete(key)
+    return voice_status(db, user.id, crypto.enabled(settings))
+
+
+class VersionOut(BaseModel):
+    version: int
+    # enrolled / re_recorded / device_added / learned / rolled_back
+    change: str
+    created_at: datetime
+    current: bool
+    # A rollback: the version it went back to.
+    restored_version: int | None = None
+    # Recordings and confirmed meetings it averages.
+    samples: int
+    recordings: int
+
+
+class RollbackIn(BaseModel):
+    version: int
+
+
+@router.get("/versions", response_model=list[VersionOut])
+def my_voice_versions(user: CurrentUser, db: DbSession, request: Request) -> list[VersionOut]:
+    profile = db.get(VoiceProfile, user.id)
+    rows = (
+        db.scalars(
+            select(VoiceProfileVersion)
+            .where(VoiceProfileVersion.user_id == user.id)
+            .order_by(VoiceProfileVersion.version.desc())
+        ).all()
+        if profile is not None
+        else []
+    )
+    _audit(db, user, request, AuditAction.READ, versions=len(rows))
+    db.commit()
+    return [
+        VersionOut(
+            version=r.version,
+            change=r.change,
+            created_at=r.created_at,
+            current=profile is not None and r.version == profile.version,
+            restored_version=r.restored_version,
+            samples=r.samples,
+            recordings=r.recordings,
+        )
+        for r in rows
+    ]
+
+
+@router.post("/rollback", response_model=VoiceStatusOut)
+def rollback_my_voice(
+    body: RollbackIn, user: CurrentUser, db: DbSession, settings: AppSettings, request: Request
+) -> VoiceStatusOut:
+    """Go back to an earlier version of my voiceprint (e.g. after a meeting taught it
+    the wrong voice). Always my own; audited with the versions."""
+    profile = db.get(VoiceProfile, user.id, with_for_update=True)
+    if profile is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="you have no voiceprint")
+    before = profile.version
+    try:
+        row = learning.rollback(db, profile, body.version, user.id)
+    except learning.NoSuchVersion:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail="no such earlier version"
+        ) from None
+    _audit(db, user, request, AuditAction.EDIT, rollback={"from": before, "to": body.version},
+           version=row.version)  # fmt: skip
+    db.commit()
     return voice_status(db, user.id, crypto.enabled(settings))

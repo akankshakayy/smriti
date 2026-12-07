@@ -49,6 +49,7 @@ import type {
   VoiceEnrollmentOverview,
   EnrollmentKind,
   VoiceStatus,
+  VoiceVersion,
   AboutInfo,
   ConfigValue,
   DirectoryPerson,
@@ -484,6 +485,11 @@ export function enrollVoice(recording: Blob, consentVersion: string, kind: Enrol
 }
 
 export const deleteMyVoice = () => request<VoiceStatus>("/me/voice", { method: "DELETE" });
+
+export const getMyVoiceVersions = () => request<VoiceVersion[]>("/me/voice/versions");
+
+export const rollbackMyVoice = (version: number) =>
+  request<VoiceStatus>("/me/voice/rollback", { method: "POST", json: { version } });
 
 export const getVoiceEnrollmentOverview = () => request<VoiceEnrollmentOverview>("/admin/voice-enrollment");
 

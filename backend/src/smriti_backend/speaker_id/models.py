@@ -7,7 +7,14 @@
   returns it; the person sees only its status and can re-record or delete it.
 - voice_enrollments: a recording waiting to become a voiceprint (the audio is
   encrypted in Storage and deleted once processed).
-- voice_profile_updates: which confirmed meetings refined a voiceprint (numbers only).
+- voice_profile_updates: which confirmed meetings refined a voiceprint, or were left
+  out and why (numbers only).
+- voice_profile_versions: every state a voiceprint had (10.38), so the person can go
+  back to an earlier one; deleted with the voiceprint.
+- speaker_negative_examples: a suggestion people said was wrong (10.38); it makes the
+  bar higher for that person, or the margin wider for that pair of people.
+- voice_calibrations: the weekly recalibration of the suggestion threshold per
+  organization from people's confirmations (10.38), numbers only.
 - speaker_suggestions: "Speaker 2 may be Priya (0.71)" for one transcript version;
   never assigns anything; its outcome (correct / wrong) feeds the eval (10.15).
 - speaker_edits / segment_speaker_overrides: the speaker editor's changes on the
@@ -24,6 +31,7 @@ from enum import StrEnum
 from typing import Any
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     Float,
     ForeignKey,
@@ -84,6 +92,16 @@ class VoiceProfile(OrgScoped, Base):
     enrolled_seconds: Mapped[float] = mapped_column(Float)
     consent_version: Mapped[str] = mapped_column(String(50))
     consent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Learning from meetings (10.38), encrypted like the voiceprint: the enrollment
+    # recordings' voice (the anchor; None = the voiceprint itself, older rows), and the
+    # weighted sum of what confirmed meetings added, its total weight and the largest
+    # single meeting's weight (`speaker_id.learning.combine`).
+    anchor_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    learned_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    learned_weight: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    learned_max_weight: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    # The current version (voice_profile_versions).
+    version: Mapped[int] = mapped_column(Integer, default=1, server_default="1")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
@@ -165,7 +183,8 @@ class VoiceEnrollmentEvent(OrgScoped, Base):
 
 
 class VoiceProfileUpdate(OrgScoped, Base):
-    """A confirmed meeting refined someone's voiceprint (learning from corrections)."""
+    """A confirmed meeting refined someone's voiceprint (learning from corrections),
+    or was left out (`applied` false, `reason`). Once per meeting and speaker."""
 
     __tablename__ = "voice_profile_updates"
     __table_args__ = (UniqueConstraint("user_id", "conversation_id", "speaker_label"),)
@@ -178,7 +197,62 @@ class VoiceProfileUpdate(OrgScoped, Base):
         ForeignKey("conversations.id", ondelete="CASCADE"), index=True
     )
     speaker_label: Mapped[str] = mapped_column(String(100))
+    # Clean speech heard (10.38: low-audio, overlapping and unclear lines left out).
     seconds: Mapped[float] = mapped_column(Float)
+    applied: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    # Why it was left out (LearnSkip), or None.
+    reason: Mapped[str | None] = mapped_column(String(30))
+    # The meeting's weight in the voiceprint (seconds, capped), its similarity to the
+    # voiceprint before, and the version it made.
+    weight: Mapped[float | None] = mapped_column(Float)
+    score: Mapped[float | None] = mapped_column(Float)
+    version: Mapped[int | None] = mapped_column(Integer)
+    taught_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class LearnSkip(StrEnum):
+    """Why a confirmed meeting did not refine a voiceprint (10.38)."""
+
+    NOT_ENOUGH_SPEECH = "not_enough_speech"  # too little clean speech
+    TOO_DIFFERENT = "too_different"  # far from the voiceprint: probably a wrong name
+    OTHER_MODEL = "other_model"
+
+
+class VoiceChange(StrEnum):
+    ENROLLED = "enrolled"
+    RE_RECORDED = "re_recorded"
+    DEVICE_ADDED = "device_added"
+    LEARNED = "learned"
+    ROLLED_BACK = "rolled_back"
+
+
+class VoiceProfileVersion(OrgScoped, Base):
+    """One state of a voiceprint (10.38): everything needed to go back to it. Never
+    returned by any API (only the version number, kind of change and date)."""
+
+    __tablename__ = "voice_profile_versions"
+    __table_args__ = (UniqueConstraint("user_id", "version"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("voice_profiles.user_id", ondelete="CASCADE"), index=True
+    )
+    version: Mapped[int] = mapped_column(Integer)
+    change: Mapped[str] = mapped_column(String(20))
+    embedding_encrypted: Mapped[bytes] = mapped_column(LargeBinary)
+    anchor_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    learned_encrypted: Mapped[bytes | None] = mapped_column(LargeBinary)
+    learned_weight: Mapped[float] = mapped_column(Float, default=0.0)
+    learned_max_weight: Mapped[float] = mapped_column(Float, default=0.0)
+    model: Mapped[str] = mapped_column(String(200))
+    dimension: Mapped[int] = mapped_column(Integer)
+    samples: Mapped[int] = mapped_column(Integer)
+    recordings: Mapped[int] = mapped_column(Integer)
+    enrolled_seconds: Mapped[float] = mapped_column(Float)
+    # A rollback: the version it went back to.
+    restored_version: Mapped[int | None] = mapped_column(Integer)
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -326,4 +400,70 @@ class SpeakerMatchResult(OrgScoped, Base):
     candidates: Mapped[int] = mapped_column(Integer)
     scope: Mapped[str] = mapped_column(String(20))
     model: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class NegativeKind(StrEnum):
+    REJECTED = "rejected"  # "not this person", nobody named
+    NAMED_OTHER = "named_other"  # people named someone else
+    UNKNOWN = "unknown"  # marked unknown
+
+
+class SpeakerNegativeExample(OrgScoped, Base):
+    """A suggestion people said was wrong (10.38). With the person it really was
+    (`actual_user_id`) the margin for that pair is widened; without, the suggested
+    person's threshold is raised (`speaker_id.negatives`). Scores and user ids only."""
+
+    __tablename__ = "speaker_negative_examples"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    suggestion_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("speaker_suggestions.id", ondelete="CASCADE"), unique=True
+    )
+    speaker_label: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(20))
+    suggested_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    score: Mapped[float] = mapped_column(Float)
+    actual_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE")
+    )
+    # The actual person's score in the same run, when they were the runner-up.
+    actual_score: Mapped[float | None] = mapped_column(Float)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class VoiceCalibration(OrgScoped, Base):
+    """One weekly recalibration of an organization's suggestion threshold (10.38):
+    from every settled speaker, the lowest threshold whose suggestions would have been
+    right at least VOICE_TARGET_PRECISION of the time, and the coverage that gives.
+    Numbers only. The newest applied row is the organization's threshold."""
+
+    __tablename__ = "voice_calibrations"
+    __table_args__ = (Index("ix_voice_calibrations_org_created", "organization_id", "created_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    week: Mapped[str] = mapped_column(String(10))  # ISO week, e.g. 2026-W50
+    examples: Mapped[int] = mapped_column(Integer)
+    correct: Mapped[int] = mapped_column(Integer)
+    threshold_before: Mapped[float] = mapped_column(Float)
+    threshold: Mapped[float] = mapped_column(Float)
+    margin: Mapped[float] = mapped_column(Float)
+    target_precision: Mapped[float] = mapped_column(Float)
+    # At the new threshold (None: nothing would be suggested / nobody to cover).
+    precision: Mapped[float | None] = mapped_column(Float)
+    coverage: Mapped[float | None] = mapped_column(Float)
+    # The same at the threshold before, for comparison.
+    precision_before: Mapped[float | None] = mapped_column(Float)
+    coverage_before: Mapped[float | None] = mapped_column(Float)
+    applied: Mapped[bool] = mapped_column(Boolean)
+    # Why not applied, or how: not_enough_examples / target_not_reached / ok.
+    note: Mapped[str] = mapped_column(String(30))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
