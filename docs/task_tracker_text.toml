@@ -32,6 +32,7 @@ p0 = [
   "14.8",                                           # My Smriti personal home page
   "14.9", "14.10", "14.11", "14.12", "14.13", "14.14", "14.15",  # app polish: tabs, mobile, settings
   "14.16",                                          # profile photo upload fix
+  "14.17",                                          # photo POST + new-version notice
   "16.7",                                           # performance dashboard
   "17.7", "17.8",                                   # security headers, colleague accounts
   "22",                                             # productization (offering Smriti outside Eko)
@@ -288,6 +289,7 @@ p0 = [
 "14.14" = { outcome = "Employees use a clean, mobile-friendly app", name = "Add search, tour, toasts and other standard app features", notes = "reports/2026-12-04-app-polish.md" }
 "14.15" = { outcome = "Employees use a clean, mobile-friendly app", name = "Check every page on desktop and phone, light and dark", notes = "reports/2026-12-04-app-polish.md" }
 "14.16" = { outcome = "Anyone can add a profile photo from their phone or laptop", name = "Fix profile photo upload for every normal phone photo", notes = "reports/2026-12-07-profile-photo.md" }
+"14.17" = { outcome = "Apps left open from an older release still save photos and offer a reload", name = "Make old open apps save photos and show when a new version is out" }
 
 # Phase 15
 "15.1" = { name = "Decide which AI model the admin assistant uses", needs = "decide which model may see admin data" }
