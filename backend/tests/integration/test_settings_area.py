@@ -67,6 +67,7 @@ HEIC = b"\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic" + b"\x33" * 2048
 PHONE_JPEG = b"\xff\xd8\xff\xe1" + b"\x44" * (4 * 1024 * 1024)
 
 
+@pytest.mark.parametrize("method", ["PUT", "POST"])  # POST: apps loaded before r0036 (14.17)
 @pytest.mark.parametrize(
     ("name", "data", "status", "message"),
     [
@@ -85,12 +86,17 @@ def test_photo_types_and_plain_messages(
     data: bytes | None,
     status: int,
     message: str | None,
+    method: str,
 ) -> None:
     asha = make_actor("asha")
     body = tiny_png() if data is None else data
     # The browser's type is ignored: only the content decides.
-    r = client.put("/me/photo", files={"file": (name, body, "image/jpeg")}, headers=asha.headers)
+    files = {"file": (name, body, "image/jpeg")}
+    r = client.request(method, "/me/photo", files=files, headers=asha.headers)
     assert r.status_code == status, r.text
+    if status == 200:
+        assert r.json()["photo_version"]
+        assert client.get("/auth/me", headers=asha.headers).json()["has_photo"] is True
     if message:
         assert message in r.json()["detail"]
         assert client.get("/auth/me", headers=asha.headers).json()["has_photo"] is False
@@ -323,3 +329,4 @@ def test_admin_provider_view_is_read_only_and_for_admins(
     assert "secret" not in text and "token" not in text and "http" not in text
     about = client.get("/about", headers=asha.headers).json()
     assert about["version"] and "environment" in about
+    assert about["web_build"] is None  # no web build in tests (Vite serves it in development)

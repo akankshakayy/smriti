@@ -24,15 +24,20 @@ from smriti_backend.security_headers import SecurityHeaders, web_csp
 from smriti_backend.settings import get_settings
 
 # Vite names every built script, style sheet and font after its content hash
-# (assets/index-3f9a1c.js), so those never change and may be kept for a year. Every
-# other file, index.html above all, must be checked with the server on each load,
-# or a phone keeps the old page (pointing at the old scripts) after a deploy.
+# (assets/index-3f9a1c.js), so those never change and may be kept for a year. The page
+# itself (index.html, also returned for every client route) is never stored (14.17):
+# not by the browser's HTTP cache, nor by its back/forward cache, so an old page that
+# points at the old scripts is never shown after a deploy. Other files (favicon,
+# version.json) are checked with the server on each load.
 IMMUTABLE = "public, max-age=31536000, immutable"
 REVALIDATE = "no-cache"
+PAGE = "no-store"
 
 
-def cache_control(path: str) -> str:
-    return IMMUTABLE if path.startswith("assets/") else REVALIDATE
+def cache_control(path: str, content_type: str = "") -> str:
+    if path.startswith("assets/") and not content_type.startswith("text/html"):
+        return IMMUTABLE
+    return PAGE if content_type.startswith("text/html") else REVALIDATE
 
 
 class SinglePageApp(StaticFiles):
@@ -48,12 +53,14 @@ class SinglePageApp(StaticFiles):
             return self._page(await super().get_response("index.html", scope))
         if response.status_code == 404:
             return self._page(await super().get_response("index.html", scope))
-        response.headers["Cache-Control"] = cache_control(path)
+        response.headers["Cache-Control"] = cache_control(
+            path, response.headers.get("content-type", "")
+        )
         return response
 
     @staticmethod
     def _page(response: Response) -> Response:
-        response.headers["Cache-Control"] = REVALIDATE
+        response.headers["Cache-Control"] = PAGE
         return response
 
 

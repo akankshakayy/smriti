@@ -1,9 +1,10 @@
-import { Home, Inbox, LayoutGrid, ListChecks, LogOut, Menu, MessageCircleQuestion, Search, Settings, X } from "lucide-react";
+import { Home, Inbox, LayoutGrid, ListChecks, LogOut, Menu, MessageCircleQuestion, RefreshCw, Search, Settings, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import * as api from "../api/endpoints";
 import { useMyPhoto } from "../lib/useMyPhoto";
+import { useNewVersion } from "../lib/useNewVersion";
 import { useAsync, useInterval } from "../lib/useAsync";
 
 import { useAuth, useUser } from "../auth/AuthContext";
@@ -60,6 +61,8 @@ export function Layout() {
   const brandName = branding.data?.brand_name ?? "Smriti";
   // My photo (14.13), refreshed at once when it changes in Settings (14.16).
   const photo = useMyPhoto(user);
+  // A new release was deployed while this app was open (14.17): offer a reload.
+  const newVersion = useNewVersion();
   // Times in my time zone (14.13).
   useEffect(() => {
     api.getMyPreferences().then((p) => setDisplayTimeZone(p.time_zone ?? p.default_time_zone), () => undefined);
@@ -208,6 +211,14 @@ export function Layout() {
       </aside>
 
       <main className="main">
+        {newVersion && (
+          <div className="alert alert-info new-version" role="status">
+            <span>A new version is available</span>
+            <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
+              <RefreshCw size={15} /> Reload
+            </button>
+          </div>
+        )}
         <Outlet />
       </main>
 

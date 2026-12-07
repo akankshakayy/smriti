@@ -92,7 +92,10 @@ def photo_version(avatar_key: str | None) -> str | None:
 
 
 # What a person sees when a photo is refused (14.16): plain words, shown in the app.
-PHOTO_TOO_LARGE = "Photo too large: at most 256 KB. Choose the photo again so it can be resized."
+PHOTO_TOO_LARGE = (
+    "Photo too large: at most 256 KB. Reload Smriti and choose the photo again;"
+    " it will be resized for you."
+)
 PHOTO_UNSUPPORTED = "Unsupported format: choose a JPEG, PNG, WebP or HEIC photo."
 PHOTO_HEIC = (
     "Unsupported format: HEIC photos are converted before upload. Choose the photo again "
@@ -149,7 +152,9 @@ def my_photo(user: CurrentUser, storage: AppStorage) -> Response:
     )
 
 
-@router.put("/me/photo", response_model=ProfileOut)
+# PUT is what the app sends. POST does exactly the same (14.17): an app loaded before
+# r0036 and still open (or restored from the browser's cache) sends POST, and must work.
+@router.api_route("/me/photo", methods=["PUT", "POST"], response_model=ProfileOut)
 def put_photo(
     file: Annotated[UploadFile, File()],
     user: CurrentUser,
