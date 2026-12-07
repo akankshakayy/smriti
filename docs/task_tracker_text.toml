@@ -287,7 +287,7 @@ p0 = [
 "14.13" = { outcome = "Employees use a clean, mobile-friendly app", name = "Add a proper Settings area", notes = "reports/2026-12-04-app-polish.md" }
 "14.14" = { outcome = "Employees use a clean, mobile-friendly app", name = "Add search, tour, toasts and other standard app features", notes = "reports/2026-12-04-app-polish.md" }
 "14.15" = { outcome = "Employees use a clean, mobile-friendly app", name = "Check every page on desktop and phone, light and dark", notes = "reports/2026-12-04-app-polish.md" }
-"14.16" = { outcome = "Anyone can add a profile photo from their phone or laptop", name = "Fix profile photo upload for every normal phone photo" }
+"14.16" = { outcome = "Anyone can add a profile photo from their phone or laptop", name = "Fix profile photo upload for every normal phone photo", notes = "reports/2026-12-07-profile-photo.md" }
 
 # Phase 15
 "15.1" = { name = "Decide which AI model the admin assistant uses", needs = "decide which model may see admin data" }

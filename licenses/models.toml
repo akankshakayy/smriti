@@ -237,3 +237,7 @@ note = "Only for Python running in a browser (emscripten); never installed by Sm
 [python_override.av]
 licence = "BSD-3-Clause AND LGPL-2.1-or-later"
 note = "PyAV is BSD-3-Clause; its binary wheels bundle FFmpeg libraries (LGPL-2.1-or-later)"
+
+# Notes shown next to web app packages (by npm package name).
+[npm_note]
+"heic-to" = "Converts iPhone HEIC photos in the browser (profile photo, 14.16). Bundles libheif and libde265 (LGPL-3.0) as WebAssembly; shipped unmodified as its own file (assets/heic-to-*.js), loaded only when a HEIC photo is picked, so it can be replaced. Source: https://github.com/hoppergee/heic-to"

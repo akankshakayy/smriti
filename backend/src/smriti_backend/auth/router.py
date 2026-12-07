@@ -86,10 +86,22 @@ class UserOut(BaseModel):
     # A profile photo is set (GET /me/photo), plan 14.13; read from users.avatar_key.
     has_photo: bool = Field(default=False, validation_alias=AliasChoices("has_photo", "avatar_key"))
 
+    # Changes with every new photo (14.16): screens fetch /me/photo?v=<this>.
+    photo_version: str | None = Field(
+        default=None, validation_alias=AliasChoices("photo_version", "avatar_key")
+    )
+
     @field_validator("has_photo", mode="before")
     @classmethod
     def _photo(cls, value: object) -> bool:
         return bool(value)
+
+    @field_validator("photo_version", mode="before")
+    @classmethod
+    def _version(cls, value: object) -> str | None:
+        if not value:
+            return None
+        return str(value).rsplit("photo-", 1)[-1]
 
 
 class ProvidersOut(BaseModel):

@@ -49,8 +49,11 @@ def test_the_web_policy_allows_only_our_own_scripts_and_the_inline_theme(tmp_pat
     client = TestClient(create_served_app(_web(tmp_path)))
     csp = client.get("/").headers["content-security-policy"]
     digest = base64.b64encode(hashlib.sha256(THEME.encode()).digest()).decode()
-    assert f"script-src 'self' 'sha256-{digest}'" in csp
-    assert "'unsafe-inline'" not in csp.split("script-src")[1].split(";")[0]
+    assert f"script-src 'self' 'wasm-unsafe-eval' 'sha256-{digest}'" in csp
+    script_src = csp.split("script-src")[1].split(";")[0]
+    # WebAssembly for the HEIC photo converter (14.16), never JS eval or inline scripts.
+    assert "'unsafe-inline'" not in script_src and "'unsafe-eval'" not in script_src
+    assert "worker-src 'self' blob:" in csp
     assert "connect-src 'self'" in csp and "media-src 'self' blob:" in csp
     # API answers keep the API's own, stricter policy.
     api_csp = client.get("/api/health").headers["content-security-policy"]
@@ -60,7 +63,7 @@ def test_the_web_policy_allows_only_our_own_scripts_and_the_inline_theme(tmp_pat
 def test_inline_script_hashes_skip_external_and_empty_scripts() -> None:
     assert inline_script_hashes('<script src="/a.js"></script><script> </script>') == []
     assert len(inline_script_hashes(PAGE)) == 1
-    assert "script-src 'self';" in web_csp(None)
+    assert "script-src 'self' 'wasm-unsafe-eval';" in web_csp(None)
 
 
 def test_hsts_can_be_switched_off(monkeypatch) -> None:  # noqa: ANN001
