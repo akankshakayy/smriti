@@ -43,9 +43,25 @@ restores with Back. The old code still sends `POST /me/photo`, which r0036 refus
 | `/smriti/favicon.svg` | `no-cache` |
 | `/smriti/assets/index-*.js`, `index-*.css` | `public, max-age=31536000, immutable` |
 
-## Live after deploying
+## Live after deploying: release **r0037**
 
-(Added after the deploy, below.)
+Deployed 568bfad as **r0037** (`DEPLOY_OK_VERIFIED`, snapshot sha256 bb922172f8b9,
+rollback target r0036). Checked with curl, not signed in:
+
+| Check | Result |
+|---|---|
+| `POST /smriti/api/me/photo` | **401** `{"detail":"not authenticated"}` (was 405) |
+| `PUT /smriti/api/me/photo` | **401** `{"detail":"not authenticated"}` |
+| `/smriti/`, `/smriti/settings/profile` | `cache-control: no-store` |
+| `/smriti/version.json` | `cache-control: no-cache`, `{"build":"fd9dc319eed73742"}` |
+| `/smriti/assets/index-*.js` | `cache-control: public, max-age=31536000, immutable` |
+| Page's `<meta name="smriti-build">` | `fd9dc319eed73742`, the same as version.json |
+
+`/about` needs a signed-in user, so its `web_build` was checked by the tests, not with
+curl. An app still running pre-r0036 code has no version check, so it won't show the
+notice. Its photo upload works now through POST (small photos; a large one gets "Photo
+too large … Reload Smriti"). Apps loaded from r0037 on will show the notice at the next
+deploy that changes the web app.
 
 ## Checklist (manual section 5)
 
