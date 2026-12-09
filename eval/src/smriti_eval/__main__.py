@@ -593,6 +593,16 @@ def main() -> int:
     fetch.add_argument("conversation_id", nargs="*")
     fetch.add_argument("--api", default="https://indev.eko.in/smriti/api")
     fetch.add_argument("--longest-in-room", action="store_true")
+    bfetch = commands.add_parser("bakeoff-fetch", help="0.2.4: copy one meeting you own (login)")
+    bfetch.add_argument("conversation_id", nargs="?", help="default: your newest suitable one")
+    bfetch.add_argument("--user", default="akanksha", help="your Smriti username")
+    bfetch.add_argument("--api", default="https://indev.eko.in/smriti/api")
+    brun = commands.add_parser("bakeoff-run", help="0.2.4: production stages with an open model")
+    brun.add_argument("conversation_id")
+    brun.add_argument("--model", required=True, choices=["gpt-oss-20b", "sarvam-30b"])
+    brun.add_argument("--import-only", action="store_true", help="only build the scratch copy")
+    report = commands.add_parser("bakeoff-report", help="bake-off numbers and blind review page")
+    report.add_argument("conversation_id")
     clips = commands.add_parser("golden-clips", help="cut 2-5 minute clips from fetched meetings")
     clips.add_argument("spec", nargs="+", help="<conversation id>=<number of clips>")
     gdraft = commands.add_parser("golden-draft", help="add on-prem recognizer drafts to samples")
@@ -700,6 +710,26 @@ def _dispatch(args: argparse.Namespace) -> int:
             return _golden_pack()
         if args.command == "golden-import-calls":
             return _golden_import_calls(args.bench_dir, args.html)
+        if args.command == "bakeoff-fetch":
+            from smriti_eval.bakeoff import main_fetch
+
+            return main_fetch(args.conversation_id, args.user, args.api)
+        if args.command == "bakeoff-run":
+            from smriti_eval import bakeoff_run
+
+            if args.import_only:
+                folder = bakeoff_run.BAKEOFF_DIR / args.conversation_id
+                settings = bakeoff_run.bakeoff_settings(
+                    args.conversation_id, args.model, folder / "scratch-test"
+                )
+                scratch = bakeoff_run.prepare(settings)  # the scratch database only
+                print("imported", bakeoff_run.import_meeting(folder, scratch))
+                return 0
+            return bakeoff_run.main_run(args.conversation_id, args.model)
+        if args.command == "bakeoff-report":
+            from smriti_eval.bakeoff_report import main as report_main
+
+            return report_main(args.conversation_id)
         if args.command == "golden-fetch":
             from smriti_eval.golden_meetings import fetch as fetch_meetings
 

@@ -1,0 +1,113 @@
+"""Bake-off (0.2.4): it may only ever touch its own scratch database and storage."""
+
+import json
+import os
+import uuid
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from smriti_eval import bakeoff_run
+from smriti_eval.bakeoff import transcript_changes
+
+
+def test_settings_name_the_scratch_database_role_and_storage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Its own Settings object (plan 3.11): os.environ and the cached settings are
+    never changed, and the run connects as the scratch role."""
+    from smriti_backend.settings import get_settings
+
+    monkeypatch.setenv("POSTGRES_DB", "smriti")
+    monkeypatch.setenv("SCRATCH_POSTGRES_PASSWORD", "synthetic")
+    before = dict(os.environ)
+    meeting = str(uuid.uuid4())
+    settings = bakeoff_run.bakeoff_settings(meeting, "gpt-oss-20b", tmp_path / "scratch-g")
+    assert dict(os.environ) == before
+    assert settings.postgres_db == "smriti_bakeoff"
+    assert settings.postgres_user == settings.scratch_postgres_user != get_settings().postgres_user
+    assert "scratch-" in str(settings.storage_dir)
+    # Only the separate checks may go to Claude; the open model writes the outputs.
+    assert settings.llm_provider == "ollama" and settings.llm_claude_model_summarize == ""
+    assert settings.llm_claude_model_summary_evaluate == "haiku"
+    assert settings.cloud_allowed_recordings == {uuid.UUID(meeting)}
+    assert not settings.cloud_llm_all_meetings and settings.cloud_allowed_from is None
+
+
+def test_refuses_when_the_target_is_the_dev_database(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Even a settings object that names the dev database never reaches DROP."""
+    from smriti_backend.ops.db_guard import UnsafeDatabaseError
+    from smriti_backend.settings import Settings
+
+    monkeypatch.setenv("SCRATCH_POSTGRES_PASSWORD", "synthetic")
+    with (
+        mock.patch("smriti_backend.ops.db_guard.create_engine") as engine,
+        pytest.raises(UnsafeDatabaseError),
+    ):
+        bakeoff_run.prepare(Settings(postgres_db="smriti"))  # type: ignore[call-arg]
+    engine.assert_not_called()
+
+
+def test_a_changed_transcript_stops_the_bakeoff() -> None:
+    summary = {"transcript_id": "t1"}
+    same = [{"transcript_id": "t1", "edited": False, "speaker_moved": False}]
+    assert transcript_changes(summary, same) == []
+    edited = [{"transcript_id": "t1", "edited": True, "speaker_moved": False}]
+    assert "corrected" in transcript_changes(summary, edited)[0]
+    moved = [{"transcript_id": "t1", "edited": False, "speaker_moved": True}]
+    assert "moved" in transcript_changes(summary, moved)[0]
+    other = [{"transcript_id": "t2"}]
+    assert "not of the transcript version" in transcript_changes(summary, other)[0]
+
+
+def test_report_numbers_and_blind_page(tmp_path: Path) -> None:
+    """Synthetic meeting: numbers only in report.md, review page hides the mapping."""
+    from smriti_eval import bakeoff_report
+
+    seg = [
+        {"id": f"s{i}", "start_ms": i * 1000, "end_ms": i * 1000 + 900,
+         "speaker_label": "Speaker 1", "text": f"synthetic line {i}"}
+        for i in range(3)
+    ]  # fmt: skip
+    (tmp_path / "segments.json").write_text(json.dumps(seg))
+    (tmp_path / "summary.json").write_text(json.dumps({
+        "model": "claude-sonnet", "pass_rate": 1.0, "hidden_count": 1,
+        "items": [{"kind": "decision", "text": "Ship the blue widget", "owner": None,
+                   "due": None, "citations": ["s1"], "verdict": "supported"}],
+    }))  # fmt: skip
+    (tmp_path / "action_points.json").write_text("[]")
+    run = {
+        "stages": [{"stage": "summarize", "ok": True, "retries": 1, "seconds": 12.0}],
+        "calls": [
+            {"purpose": "summarize.extract", "status": "succeeded", "prompt_tokens": 10,
+             "completion_tokens": 5, "latency_ms": 1000, "valid_json": True},
+            {"purpose": "summarize.extract", "status": "failed", "prompt_tokens": 10,
+             "completion_tokens": 5, "latency_ms": 1000, "valid_json": False},
+            {"purpose": "summary.evaluate", "status": "succeeded", "prompt_tokens": 3,
+             "completion_tokens": 1, "latency_ms": 10, "valid_json": None},
+        ],
+        "summary": {"pass_rate": 0.5, "items": [
+            {"kind": "decision", "text": "Ship the blue widget now", "owner": None,
+             "due": None, "citations": ["s1"], "verdict": "supported"},
+            {"kind": "point", "text": "Invented", "owner": None, "due": None,
+             "citations": ["s9"], "verdict": "unsupported"},
+        ]},
+        "summary_dropped": [{"reason": "no_valid_citation"}],
+        "actions": {"proposed_and_kept": [], "dropped": [{"reason": "unverified"}]},
+    }  # fmt: skip
+    (tmp_path / "gpt-oss-20b.json").write_text(json.dumps(run))
+    report = bakeoff_report.build("m", tmp_path)
+    m = report["models"]["gpt-oss-20b"]
+    assert m["valid_json"] == {"valid": 1, "calls": 2, "rate": 0.5}
+    assert m["citations"]["kept_valid"] == 1 and m["citations"]["kept"] == 2
+    assert m["overlap_with_claude_shown_items"]["matched"] == 1
+    assert m["shown_items"] == 1 and report["models"]["sarvam-30b"] == {"status": "not run"}
+    md = (tmp_path / "report.md").read_text()
+    assert "synthetic line" not in md and "blue widget" not in md
+    page = (tmp_path / "review.html").read_text()
+    key = json.loads((tmp_path / "review-key.json").read_text())
+    assert sorted(key.values()) == ["claude", "gpt-oss-20b"]
+    assert "Invented" not in page  # unsupported items are not shown, as in production
+    bakeoff_report.build("m", tmp_path)
+    assert json.loads((tmp_path / "review-key.json").read_text()) == key  # stable order

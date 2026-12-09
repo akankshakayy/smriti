@@ -18,6 +18,9 @@ backups/
 # *.schema.json files describing the formats are tracked, plus CONVENTIONS.md
 # (how to write a reference).
 eval/golden/**
+# Bake-off meeting copies and results (0.2.4): never committed.
+eval/bakeoff/**
+!eval/bakeoff/README.md
 !eval/golden/**/
 !eval/golden/**/README.md
 !eval/golden/CONVENTIONS.md

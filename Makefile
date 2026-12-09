@@ -1,4 +1,4 @@
-.PHONY: up down migrate db-backup db-scratch-setup dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-sarvam eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check notices notices-check qa-photos qa-photo-check
+.PHONY: up down migrate db-backup db-scratch-setup dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-sarvam eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check notices notices-check qa-photos qa-photo-check bakeoff-fetch bakeoff-report bakeoff-review
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -123,6 +123,20 @@ golden-correct: .env
 
 # Every golden call with its audio and every draft side by side (127.0.0.1:8766; local
 # only, coverage not accuracy). Data stays in the git-ignored eval/golden.
+# Summary model bake-off (0.2.4, eval/bakeoff/README.md): copy one meeting you own.
+bakeoff-fetch: .env
+	uv run python -m smriti_eval bakeoff-fetch $(MEETING)
+
+# Bake-off numbers (numbers only) and the blind review page (local, git-ignored).
+bakeoff-report: .env
+	uv run python -m smriti_eval bakeoff-report $(MEETING)
+
+# Serve the blind review page on 127.0.0.1:8767 only: make bakeoff-review MEETING=<id>
+bakeoff-review:
+	@test -n "$(MEETING)" || { echo "MEETING=<conversation id> needed"; exit 1; }
+	@echo "open http://127.0.0.1:8767/review.html"
+	python3 -m http.server 8767 --bind 127.0.0.1 --directory eval/bakeoff/$(MEETING)
+
 compare-page: .env
 	uv run python -m smriti_eval compare
 

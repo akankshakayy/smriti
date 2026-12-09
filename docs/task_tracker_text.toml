@@ -33,6 +33,7 @@ p0 = [
   "14.9", "14.10", "14.11", "14.12", "14.13", "14.14", "14.15",  # app polish: tabs, mobile, settings
   "14.16",                                          # profile photo upload fix
   "3.11",                                           # database guards after the 07-Dec incident
+  "0.2.4",                                          # summary model bake-off
   "14.17",                                          # photo POST + new-version notice
   "16.7",                                           # performance dashboard
   "17.7", "17.8",                                   # security headers, colleague accounts
@@ -73,6 +74,7 @@ p0 = [
 "0.2.1" = { name = "Choose how meetings are captured (desktop app, record then transcribe)", notes = "Decision recorded 28-Oct (Decisions tab)" }
 "0.2.2" = { name = "Choose AI tools that run on Eko's own servers", notes = "Decision recorded 02-Nov (Decisions tab)" }
 "0.2.3" = { name = "Write the design and phases document", notes = "Design and phases written 30-Oct" }
+"0.2.4" = { outcome = "Numbers and a blind review show whether an on-prem model can write summaries", name = "Compare Claude with two on-prem AI models on one meeting's summary", needs = "run make bakeoff-fetch in her own terminal (asks for her password)", notes = "Progress: reports/2026-12-07-summary-bakeoff.md" }
 "0.3" = { name = "Set up the plan sheet, task tracker and Friday reviews", notes = "Plan sheet docs/Smriti_Project_Plan.xlsx; task tracker docs/Task_Tracker.xlsx and make tracker (25-Nov, reports/2026-11-25-task-tracker.md)" }
 "0.4" = { name = "Keep the list of risks, assumptions and dependencies up to date", notes = "Risks & Dependencies tab of the plan sheet" }
 "0.5" = { name = "Kickoff meeting with Compliance and IT", needs = "attend the kickoff meeting" }
