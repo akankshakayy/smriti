@@ -74,6 +74,16 @@ class Api:
         ) as response:
             self.token = json.load(response)["access_token"]
 
+    def use_session(self, refresh_token: str) -> None:
+        """Sign in with the web app's session (its refresh token, from the browser's
+        session storage `smriti.refresh`) instead of a password. The token is rotated,
+        so that browser tab is signed out afterwards."""
+        with urllib.request.urlopen(
+            self._request("/auth/refresh", {"refresh_token": refresh_token.strip().strip('"')}),
+            timeout=30,
+        ) as response:
+            self.token = json.load(response)["access_token"]
+
     def get(self, path: str) -> Any:  # noqa: ANN401 - JSON
         with urllib.request.urlopen(self._request(path), timeout=120) as response:
             return json.load(response)

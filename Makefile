@@ -125,7 +125,7 @@ golden-correct: .env
 # only, coverage not accuracy). Data stays in the git-ignored eval/golden.
 # Summary model bake-off (0.2.4, eval/bakeoff/README.md): copy one meeting you own.
 bakeoff-fetch: .env
-	uv run python -m smriti_eval bakeoff-fetch $(MEETING)
+	uv run python -m smriti_eval bakeoff-fetch $(MEETING) $(if $(SESSION),--session,)
 
 # Bake-off numbers (numbers only) and the blind review page (local, git-ignored).
 bakeoff-report: .env
