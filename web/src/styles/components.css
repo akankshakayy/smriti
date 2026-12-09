@@ -65,13 +65,21 @@
 
 .btn-primary {
   --btn-bg: var(--violet-deep);
-  --btn-fg: #fff;
+  --btn-fg: var(--on-primary);
   box-shadow: none;
 }
 
-.btn-coral {
-  --btn-bg: #a3203b;
-  --btn-fg: #fff;
+/* Destructive actions (delete, sign out everywhere): error red, with an icon. */
+.btn-danger {
+  --btn-bg: var(--danger);
+  --btn-fg: var(--on-strong);
+  box-shadow: none;
+}
+
+/* Vermillion (14.19): recording actions only (Stop and save). */
+.btn-vermillion {
+  --btn-bg: var(--vermillion-text);
+  --btn-fg: var(--on-vermillion);
   box-shadow: none;
 }
 
@@ -173,14 +181,33 @@
   background: var(--sky-soft);
   color: var(--sky-text);
 }
-.pill-coral {
-  background: var(--coral-soft);
-  color: var(--danger-text);
-}
 .pill-danger {
   background: var(--coral-soft);
   color: var(--danger-text);
-  box-shadow: inset 0 0 0 2px rgba(198, 54, 80, 0.35);
+}
+
+/* Error red always comes with an icon (design guide, 14.19): an alert circle in the
+   text's own colour before every red pill and red text. */
+.pill-danger::before,
+.danger-text::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: 0.95em;
+  height: 0.95em;
+  margin-right: 0.3em;
+  vertical-align: -0.12em;
+  background: currentColor;
+  -webkit-mask: var(--icon-alert) center / contain no-repeat;
+  mask: var(--icon-alert) center / contain no-repeat;
+}
+
+.pill-danger::before {
+  margin-right: 0;
+}
+
+:root {
+  --icon-alert: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.6' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 7v6M12 17h.01'/%3E%3C/svg%3E");
 }
 
 
@@ -207,26 +234,37 @@
   width: 48px;
   height: 48px;
   border-radius: 18px;
-  color: #fff;
-  background: var(--orb-b, var(--violet-deep));
+  color: var(--accent-text);
+  background: var(--violet-soft);
   box-shadow: none;
 }
 
-.orb-coral {
-  --orb-a: #ffa3ae;
-  --orb-b: #f0566d;
+/* The logo: filled bottle green. */
+.orb-brand {
+  color: var(--on-primary);
+  background: var(--violet-deep);
 }
+/* Status tones only where they mean something (done, in progress, needs attention,
+   error); decoration uses the default above. The system-audio track is neutral. */
 .orb-mint {
-  --orb-a: #7fe6cc;
-  --orb-b: #1ea586;
+  color: var(--mint-text);
+  background: var(--mint-soft);
 }
 .orb-sky {
-  --orb-a: #8cc8ff;
-  --orb-b: #2f86e0;
+  color: var(--sky-text);
+  background: var(--sky-soft);
 }
 .orb-sun {
-  --orb-a: #ffd27f;
-  --orb-b: #f29a1d;
+  color: var(--sun-text);
+  background: var(--sun-soft);
+}
+.orb-danger {
+  color: var(--danger-text);
+  background: var(--coral-soft);
+}
+.orb-system {
+  color: var(--text-muted);
+  background: var(--surface-sunken);
 }
 
 .spinner {
@@ -432,8 +470,8 @@
   height: 40px;
   border-radius: 14px;
   font-weight: 900;
-  color: #fff;
-  background: #a3203b; /* white initials: 4.5:1 or more */
+  color: var(--on-primary);
+  background: var(--violet-deep); /* initials 4.5:1 or more in both themes */
   box-shadow: none;
 }
 
@@ -478,7 +516,7 @@
   display: grid;
   place-items: center;
   padding: 16px;
-  background: rgba(30, 20, 70, 0.32);
+  background: rgba(14, 26, 21, 0.35);
   animation: fade 0.2s ease;
 }
 
@@ -578,7 +616,7 @@
     position: fixed;
     inset: 0;
     z-index: 55;
-    background: rgba(20, 14, 50, 0.4);
+    background: rgba(14, 26, 21, 0.4);
   }
   .nav a {
     min-height: 48px;
@@ -623,7 +661,7 @@
     width: 9px;
     height: 9px;
     border-radius: 50%;
-    background: var(--coral);
+    background: var(--vermillion);
   }
   /* Comfortable tap targets everywhere. */
   .btn,
@@ -662,7 +700,7 @@
 /* ---------- Meeting recorder ---------- */
 
 .recorder.is-recording {
-  box-shadow: var(--clay), 0 0 0 3px var(--coral-soft);
+  box-shadow: var(--clay), 0 0 0 3px var(--vermillion-soft);
 }
 
 .recording-indicator {
@@ -671,14 +709,14 @@
   gap: 8px;
   margin: -4px 0 14px;
   font-weight: 850;
-  color: var(--danger-text);
+  color: var(--vermillion-text);
 }
 
 .rec-dot {
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: var(--coral);
+  background: var(--vermillion);
   animation: rec-pulse 1.2s ease-in-out infinite;
 }
 
@@ -699,7 +737,7 @@
 
 .level-meter > div {
   height: 100%;
-  background: var(--mint);
+  background: var(--violet);
   transition: width 0.1s linear;
 }
 
@@ -711,7 +749,7 @@
 
 /* Words the speech recognizer was unsure of (plan 14.1). */
 .low-conf {
-  text-decoration: underline dotted var(--coral);
+  text-decoration: underline dotted var(--sun);
   text-decoration-thickness: 2px;
   text-underline-offset: 3px;
   cursor: help;

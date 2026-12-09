@@ -275,7 +275,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
         </div>
         <div className="spacer" />
         {recording || phase === "finishing" ? (
-          <button className="btn btn-coral" type="button" onClick={stop} disabled={phase === "finishing"}>
+          <button className="btn btn-vermillion" type="button" onClick={stop} disabled={phase === "finishing"}>
             <Square size={16} /> {phase === "finishing" ? "Saving…" : "Stop and save"}
           </button>
         ) : (

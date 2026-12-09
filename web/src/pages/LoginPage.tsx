@@ -79,7 +79,7 @@ export function LoginPage() {
         style={{ minHeight: 52, marginTop: 6 }}
         disabled={busy}
       >
-        {busy ? <span className="spinner" style={google ? undefined : { borderTopColor: "#fff" }} /> : <>Sign in <ArrowRight size={18} /></>}
+        {busy ? <span className="spinner" style={google ? undefined : { borderTopColor: "var(--on-primary)" }} /> : <>Sign in <ArrowRight size={18} /></>}
       </button>
     </div>
   );
@@ -101,8 +101,8 @@ export function LoginPage() {
         </p>
         <div className="login-chips">
           <span className="pill pill-violet">On-premises</span>
-          <span className="pill pill-mint">Cited answers</span>
-          <span className="pill pill-coral">Audited access</span>
+          <span className="pill pill-violet">Cited answers</span>
+          <span className="pill pill-violet">Audited access</span>
         </div>
       </section>
 

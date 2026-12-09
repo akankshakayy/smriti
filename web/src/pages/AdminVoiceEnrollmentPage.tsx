@@ -12,7 +12,7 @@ const STATE: Record<VoiceEnrollmentState, { label: string; pill: string }> = {
   enrolled: { label: "Enrolled", pill: "pill-mint" },
   processing: { label: "Processing", pill: "pill-sky" },
   needs_re_recording: { label: "Needs re-recording", pill: "pill-sun" },
-  deleted_by_person: { label: "Deleted by the person", pill: "pill-coral" },
+  deleted_by_person: { label: "Deleted by the person", pill: "" },
   not_enrolled: { label: "Not enrolled", pill: "pill-violet" },
 };
 

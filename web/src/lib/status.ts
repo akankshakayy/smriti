@@ -94,8 +94,8 @@ export const STATUS_LABEL: Record<PipelineStatus, string> = {
 export const STATUS_TONE: Record<PipelineStatus, string> = {
   awaiting_audio: "pill-sun",
   transcribing: "pill-sky",
-  finding_speakers: "pill-violet",
-  summarizing: "pill-coral",
+  finding_speakers: "pill-sky",
+  summarizing: "pill-sky",
   summarized: "pill-mint",
   failed: "pill-danger",
   cancelled: "pill-sun",

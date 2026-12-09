@@ -29,7 +29,7 @@ export function CrashPage() {
   return (
     <main className="crash-page" role="alert">
       <div className="clay crash-card">
-        <span className="orb orb-coral crash-icon" aria-hidden="true">
+        <span className="orb orb-danger crash-icon" aria-hidden="true">
           <TriangleAlert size={30} />
         </span>
         <h1>Something went wrong</h1>

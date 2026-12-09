@@ -317,7 +317,7 @@ export function ConversationPage() {
                     <UploadPanel conversation={c} tracks={trackList} onChange={reloadAll} />
                   </>
                 ) : (
-                  <Empty icon={<AudioLines size={30} />} tone="orb-sun" title="Waiting for audio">
+                  <Empty icon={<AudioLines size={30} />} title="Waiting for audio">
                     The meeting's audio hasn't been uploaded yet.
                   </Empty>
                 ))}

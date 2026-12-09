@@ -22,7 +22,7 @@ function when(iso: string | null | undefined): string {
 
 function State({ ok, children }: { ok: boolean | null | undefined; children: ReactNode }) {
   return (
-    <span className={`pill ${ok ? "pill-mint" : "pill-coral"}`}>
+    <span className={`pill ${ok ? "pill-mint" : "pill-danger"}`}>
       {ok ? <CheckCircle2 size={13} /> : <XCircle size={13} />} {children}
     </span>
   );

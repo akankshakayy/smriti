@@ -128,7 +128,7 @@ function DropZone({
       onDragLeave={() => setOver(false)}
       onDrop={drop}
     >
-      <div className={`orb ${source === "system" ? "orb-sky" : "orb-coral"}`} style={{ width: 42, height: 42, borderRadius: 15 }}>
+      <div className={`orb ${source === "system" ? "orb-system" : ""}`} style={{ width: 42, height: 42, borderRadius: 15 }}>
         {source === "system" ? <MonitorSpeaker size={20} /> : <Mic size={20} />}
       </div>
       <div style={{ color: "var(--text)", fontWeight: 850 }}>{SOURCE_LABEL[source]} track</div>

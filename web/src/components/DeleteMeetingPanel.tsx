@@ -70,7 +70,7 @@ export function DeleteMeetingPanel({ conversationId, title }: { conversationId: 
           />
           <ErrorAlert error={error} />
           <div className="row" style={{ gap: 8 }}>
-            <button type="button" className="btn btn-sm btn-coral" disabled={!matches || busy} onClick={confirm}>
+            <button type="button" className="btn btn-sm btn-danger" disabled={!matches || busy} onClick={confirm}>
               <Trash2 size={14} /> {busy ? "Deleting…" : "Delete for good"}
             </button>
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => { setOpen(false); setTyped(""); setError(undefined); }}>

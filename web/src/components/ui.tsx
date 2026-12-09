@@ -16,7 +16,7 @@ export function Backdrop() {
 
 export function Logo({ size = 48 }: { size?: number }) {
   return (
-    <div className="orb" style={{ width: size, height: size, borderRadius: size * 0.38 }} aria-hidden="true">
+    <div className="orb orb-brand" style={{ width: size, height: size, borderRadius: size * 0.38 }} aria-hidden="true">
       <svg width={size * 0.52} height={size * 0.52} viewBox="0 0 24 24" fill="none">
         <path
           d="M4 14c2-5 4-5 6 0s4 5 6 0 3-4 4-2"
@@ -25,7 +25,7 @@ export function Logo({ size = 48 }: { size?: number }) {
           strokeLinecap="round"
           strokeLinejoin="round"
         />
-        <circle cx="12" cy="6" r="1.8" fill="currentColor" />
+        <circle cx="12" cy="6" r="1.8" fill="var(--vermillion)" />
       </svg>
     </div>
   );

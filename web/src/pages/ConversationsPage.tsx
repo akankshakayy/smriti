@@ -143,7 +143,7 @@ function MeetingCard({ conversation: c, index, mine }: { conversation: Conversat
       style={{ "--i": Math.min(index, 12) } as React.CSSProperties}
     >
       <div className="row" style={{ alignItems: "flex-start" }}>
-        <div className={`orb ${online ? "orb-sky" : "orb-coral"}`}>
+        <div className="orb">
           {online ? <MonitorSpeaker size={22} /> : <Users size={22} />}
         </div>
         <div className="spacer" />
@@ -209,7 +209,7 @@ export function NewMeetingModal({ onClose }: { onClose: () => void }) {
               selected={type === "online"}
               onSelect={() => setType("online")}
               icon={<MonitorSpeaker size={20} />}
-              tone="orb-sky"
+              tone=""
               title="Online"
               text="Two tracks: your microphone and the system audio."
             />
@@ -217,7 +217,7 @@ export function NewMeetingModal({ onClose }: { onClose: () => void }) {
               selected={type === "in_room"}
               onSelect={() => setType("in_room")}
               icon={<Users size={20} />}
-              tone="orb-coral"
+              tone=""
               title="In the room"
               text="One microphone track for everyone present."
             />

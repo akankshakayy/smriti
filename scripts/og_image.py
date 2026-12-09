@@ -20,17 +20,17 @@ OUT = ROOT / "web/public/og-image.png"
 
 HTML = f"""<!doctype html><html><head><style>
 @font-face {{ font-family: Nunito; src: url("{FONT.as_uri()}") format("woff2"); font-weight: 200 1000; }}
-html, body {{ margin: 0; width: 1200px; height: 630px; background: #f7f5fd; font-family: Nunito, sans-serif; }}
+html, body {{ margin: 0; width: 1200px; height: 630px; background: #efe9dc; font-family: Nunito, sans-serif; }}
 .card {{ box-sizing: border-box; width: 1200px; height: 630px; padding: 88px 96px; display: flex;
-  flex-direction: column; justify-content: space-between; color: #2b2347; }}
-.mark {{ width: 120px; height: 120px; border-radius: 44px; background: #5b3fe0; display: grid; place-items: center; }}
+  flex-direction: column; justify-content: space-between; color: #1c2420; }}
+.mark {{ width: 120px; height: 120px; border-radius: 44px; background: #0b4f3a; display: grid; place-items: center; }}
 h1 {{ font-size: 96px; font-weight: 900; margin: 0; letter-spacing: -1px; }}
-p {{ font-size: 40px; font-weight: 600; margin: 12px 0 0; max-width: 900px; line-height: 1.3; color: #4a4166; }}
+p {{ font-size: 40px; font-weight: 600; margin: 12px 0 0; max-width: 900px; line-height: 1.3; color: #5a6058; }}
 .wave {{ position: absolute; right: 96px; bottom: 96px; }}
 </style></head><body><div class="card">
 <div class="mark"><svg width="64" height="64" viewBox="0 0 24 24" fill="none">
 <path d="M4 14c2-5 4-5 6 0s4 5 6 0 3-4 4-2" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="12" cy="6" r="1.8" fill="#fff"/></svg></div>
+<circle cx="12" cy="6" r="1.8" fill="#e34234"/></svg></div>
 <div><h1>Smriti</h1><p>Meetings remembered: transcripts, summaries and action points, every point with its source.</p></div>
 </div></body></html>"""
 

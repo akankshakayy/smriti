@@ -59,7 +59,7 @@ export function SessionsSection() {
           })}
         </ul>
       )}
-      <button type="button" className="btn btn-coral" onClick={() => setConfirm("all")}>
+      <button type="button" className="btn btn-danger" onClick={() => setConfirm("all")}>
         <LogOut size={16} /> Sign out everywhere
       </button>
       <p className="faint settings-hint">Ends every session at once, this one too. Use it if you lost a device or signed in somewhere you shouldn't stay.</p>

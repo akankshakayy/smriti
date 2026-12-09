@@ -94,7 +94,7 @@ export function SearchPage() {
 
       {results?.length === 0 && (
         <div className="clay">
-          <Empty icon={<Search size={30} />} tone="orb-sun" title="No matches">
+          <Empty icon={<Search size={30} />} title="No matches">
             Nothing in your meetings mentions “{query.trim()}”.
           </Empty>
         </div>
@@ -125,7 +125,7 @@ function ResultGroup({ hits, query, index }: { hits: SearchHit[]; query: string;
       </div>
       {hits.map((hit) => (
         <Link key={hit.chunk_id} to={`/conversations/${id}?seg=${hit.segment_ids[0]}`} className="hit">
-          <div className={`orb ${hit.source === "system" ? "orb-sky" : "orb-coral"}`} style={{ width: 32, height: 32, borderRadius: 11 }}>
+          <div className={`orb ${hit.source === "system" ? "orb-system" : ""}`} style={{ width: 32, height: 32, borderRadius: 11 }}>
             {hit.source === "system" ? <MonitorSpeaker size={15} /> : <Mic size={15} />}
           </div>
           <div style={{ minWidth: 0 }}>

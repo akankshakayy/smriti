@@ -147,7 +147,7 @@ export function AdminUsersPage() {
                       </td>
                       <td>
                         {!u.is_active ? (
-                          <span className="pill pill-coral">Deactivated</span>
+                          <span className="pill">Deactivated</span>
                         ) : u.invite_pending ? (
                           <span className="pill pill-sun">Invited: password not set</span>
                         ) : (
