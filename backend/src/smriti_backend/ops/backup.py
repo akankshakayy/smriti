@@ -26,6 +26,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from smriti_backend.ops.db_guard import check_host, check_scratch
 from smriti_backend.settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -106,13 +107,15 @@ def restore_test(
     each restored count must lie between the live counts before and after."""
     scratch = f"{settings.postgres_db}_restore_test"
     started = time.monotonic()
-    _psql(settings, "postgres", f'DROP DATABASE IF EXISTS "{scratch}"')
-    _psql(settings, "postgres", f'CREATE DATABASE "{scratch}"')
+    # Only through the guard (plan 3.11): the name is checked right before each statement.
+    check_host(settings.postgres_host)
+    _psql(settings, "postgres", f'DROP DATABASE IF EXISTS "{check_scratch(scratch)}"')
+    _psql(settings, "postgres", f'CREATE DATABASE "{check_scratch(scratch)}"')
     try:
         _run(["pg_restore", "--no-owner", "--exit-on-error", "-d", scratch, str(dump)], settings)
         restored = _counts(settings, scratch)
     finally:
-        _psql(settings, "postgres", f'DROP DATABASE IF EXISTS "{scratch}"')
+        _psql(settings, "postgres", f'DROP DATABASE IF EXISTS "{check_scratch(scratch)}"')
     after = _counts(settings, settings.postgres_db)
     before = before or after
     mismatches = {

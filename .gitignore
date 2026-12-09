@@ -9,6 +9,8 @@ build/
 dist/
 node_modules/
 data/
+# Dev database dumps (make db-backup, plan 3.11): meeting data, never committed.
+backups/
 !backend/src/smriti_backend/scripts_view/data/
 
 # Eval: golden data and run results hold meeting content (audio, transcripts, questions).

@@ -130,7 +130,7 @@ p0 = [
 "3.8" = { name = "Secure (HTTPS) connection to Smriti on the server", notes = "reports/2026-11-24-eko-deploy.md" }
 "3.9" = { name = "Encrypt stored meeting data and recordings", needs = "disk and database encryption" }
 "3.10" = { name = "Sign in with Eko Google accounts (only @eko.co.in, with Google's two-step verification)", needs = "register the redirect URI on the Google sign-in client; keep two-step verification enforced", notes = "reports/2026-11-30-google-signin.md; reports/2026-11-30-admin-email-link.md" }
-"3.11" = { outcome = "No script can wipe the dev or production database again, and the dev database is backed up", name = "Guard databases against scripts; back up the dev database" }
+"3.11" = { outcome = "No script can wipe the dev or production database again, and the dev database is backed up", name = "Guard databases against scripts; back up the dev database", notes = "reports/2026-12-09-db-guards.md" }
 
 # Phase 4
 "4.1" = { name = "Build a way to measure transcription accuracy and speed", notes = "Merged 03-Nov (feat/eval-asr)" }
