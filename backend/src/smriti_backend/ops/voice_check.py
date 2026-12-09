@@ -603,6 +603,7 @@ def run_voice_check(
         return
     jobs: list[uuid.UUID] = []
     meeting: uuid.UUID | None = None
+    redone: uuid.UUID | None = None
     if title:
         with sessions.begin() as db:
             found = find_meeting(db, org, title)
@@ -614,6 +615,7 @@ def run_voice_check(
                 outcome = reidentify_with_saved_count(db, queue, meeting)
                 if outcome.get("job"):
                     jobs.append(outcome["job"])
+                    redone = meeting  # its own diarize queues matching
                 _log("MEETING REIDENTIFY", outcome)
     if day is not None:
         with sessions.begin() as db:
@@ -622,9 +624,7 @@ def run_voice_check(
                 {"phase": "before", **matching_report(db, org, day, settings)},
             )
         with sessions.begin() as db:
-            outcome = rerun_matching(
-                db, queue, org, day, settings, skip=[meeting] if meeting else []
-            )
+            outcome = rerun_matching(db, queue, org, day, settings, skip=[redone] if redone else [])
             jobs += outcome["jobs"]
             _log("VOICE MATCHING RERUN", {**outcome, "jobs": len(outcome["jobs"])})
     if not jobs:

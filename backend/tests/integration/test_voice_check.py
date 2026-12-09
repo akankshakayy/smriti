@@ -193,7 +193,9 @@ def test_run_voice_check_logs_numbers_only_and_waits_for_the_work(
 ) -> None:
     cid = world["cid"]
     with sessions.begin() as db:
-        title = db.get(Conversation, cid).title  # type: ignore[union-attr]
+        conversation = db.get(Conversation, cid)
+        assert conversation is not None
+        title, conversation.expected_speakers = conversation.title, 19
     settings = get_settings().model_copy(
         update={
             "ops_voice_rerecord_notice": True,
@@ -223,7 +225,7 @@ def test_run_voice_check_logs_numbers_only_and_waits_for_the_work(
     tags = [line.split(" {")[0] for line in lines]
     assert tags[:2] == ["VOICE ENROLLMENT REPORT", "VOICE RERECORD NOTICE"]
     assert "VOICE MATCHING RERUN" in tags and tags[-1] == "VOICE MATCHING REPORT"
-    assert any(line.startswith('MEETING SPEAKERS {"phase":"after"') for line in lines)
+    assert any(line.startswith("MEETING SPEAKERS") and '"phase":"after"' in line for line in lines)
     text = "\n".join(lines)
     assert title not in text and str(cid) not in text  # numbers only: no titles, no ids
     for name in ("asha", "ravi", "owner"):
