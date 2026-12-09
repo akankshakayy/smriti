@@ -6,7 +6,7 @@ export type ThemeChoice = "light" | "dark" | "system";
 
 const STORAGE_KEY = "smriti.theme";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
-const META_COLOR = { light: "#e8e1ff", dark: "#1d1736" } as const;
+const META_COLOR = { light: "#efe9dc", dark: "#0e1a15" } as const;
 
 let current: ThemeChoice = "system";
 let unwatch: (() => void) | undefined;

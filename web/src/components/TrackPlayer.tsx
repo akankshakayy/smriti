@@ -48,7 +48,7 @@ export function TrackPlayer({ track, url, loading, onLoad, audioRef, audio }: Pr
   return (
     <div className="track clay-sunken">
       <div className="row">
-        <div className={`orb ${system ? "orb-sky" : "orb-coral"}`} style={{ width: 38, height: 38, borderRadius: 13 }}>
+        <div className={`orb ${system ? "orb-system" : ""}`} style={{ width: 38, height: 38, borderRadius: 13 }}>
           {system ? <MonitorSpeaker size={18} /> : <Mic size={18} />}
         </div>
         <div style={{ minWidth: 0, flex: 1 }}>

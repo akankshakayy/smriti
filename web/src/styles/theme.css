@@ -8,50 +8,62 @@
   /* Nunito for Latin; Baloo 2 (also rounded) supplies Devanagari for Hindi transcripts. */
   --font: "Nunito Variable", "Nunito", "Baloo 2 Variable", ui-rounded, system-ui, sans-serif;
 
-  /* Backdrop: never plain white. */
-  --bg-1: #eeeaf8;
-  --bg-2: #ffe3ee;
-  --bg-3: #dcf1ff;
-  --blob-1: #b9a6ff;
-  --blob-2: #ffb3c7;
-  --blob-3: #9fe3d2;
+  /* Palette (14.19, docs/design-guide.md): bottle green, bone and vermillion. Token
+     names are kept from 14.11 so every component follows: --violet* / --accent-text
+     are now the bottle-green primary; --mint* = done, --sun* = needs attention,
+     --sky* = in progress, --coral-soft / --danger* = error (always with an icon). */
 
-  --surface: #f7f5fd;
-  --surface-raised: #fbfaff;
-  --surface-sunken: #ebe7f6;
-  --line: rgba(92, 70, 170, 0.16);
+  /* Backdrop: bone, never plain white. */
+  --bg-1: #efe9dc;
+  --bg-2: #efe9dc;
+  --bg-3: #efe9dc;
+  --blob-1: #efe9dc;
+  --blob-2: #efe9dc;
+  --blob-3: #efe9dc;
 
-  --text: #2b2347;
-  --text-muted: #575079;
-  --text-faint: #635c87;
+  --surface: #faf7f0;
+  --surface-raised: #fcfaf5;
+  --surface-sunken: #e6dfcf;
+  --line: rgba(60, 52, 30, 0.18);
+
+  --text: #1c2420;
+  --text-muted: #5a6058;
+  --text-faint: #575d55;
 
   /* Coloured text: each meets WCAG AA (4.5:1) on every surface and soft tint in its
      theme; styles/contrast.test.ts checks it. */
-  --accent-text: #5b3fe0;
-  --mint-text: #0d6e57;
-  --sun-text: #8a5400;
-  --sky-text: #1a62ab;
-  --danger-text: #a3203b;
-  --mark-bg: rgba(255, 182, 72, 0.55);
+  --accent-text: #0b4f3a;
+  --mint-text: #1f6b3a;
+  --sun-text: #7a4b00;
+  --sky-text: #1f4f8f;
+  --danger-text: #9f1d1d;
+  --vermillion-text: #b8321f; /* vermillion words, and vermillion buttons (white text) */
+  --mark-bg: rgba(240, 192, 96, 0.55);
 
-  --violet: #7b5cff;
-  --violet-deep: #5b3fe0;
-  --coral: #ff7f8f;
-  --mint: #33c3a1;
-  --sky: #4aa8ff;
-  --sun: #ffb648;
-  /* Chart series, in this order (colour-blind separation validated on --surface-raised). */
-  --chart-1: #6a4cf0;
-  --chart-2: #0f8f73;
-  --chart-3: #c46a00;
+  --violet: #0b4f3a; /* icons and focus rings */
+  --violet-deep: #0b4f3a; /* filled primary buttons */
+  --on-primary: #ffffff;
+  --vermillion: #e34234; /* record button, live dot, large icons: never text */
+  --on-vermillion: #ffffff;
+  --coral: #e34234;
+  --mint: #1f6b3a;
+  --sky: #1f4f8f;
+  --sun: #b87a00;
+  --danger: #9f1d1d;
+  --on-strong: #ffffff; /* text or icons on --mint / --sky / --danger fills */
+  /* Chart series, in this order: green, blue, amber (different in lightness too). */
+  --chart-1: #0b4f3a;
+  --chart-2: #2f6db5;
+  --chart-3: #b8770b;
 
-  --violet-soft: #e4dcff;
-  --coral-soft: #ffe0e5;
-  --mint-soft: #d4f5ec;
-  --sky-soft: #dcefff;
-  --sun-soft: #fff0d6;
+  --violet-soft: #dce8df;
+  --coral-soft: #f5ddd8;
+  --mint-soft: #ddeddc;
+  --sky-soft: #dde6f2;
+  --sun-soft: #f6e6c2;
+  --vermillion-soft: #f8d9d2;
 
-  --shadow-tint: 91, 66, 170;
+  --shadow-tint: 40, 36, 20;
   --highlight: 255, 255, 255;
 
   --clay: 0 0 0 1px var(--line), 0 1px 3px rgba(var(--shadow-tint), 0.08);
@@ -71,41 +83,53 @@
 /* Dark theme: data-theme is set from the user's choice or the OS (lib/theme.ts). */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg-1: #1d1736;
-  --bg-2: #2a1830;
-  --bg-3: #13223a;
-  --blob-1: #5b3fe0;
-  --blob-2: #b0456a;
-  --blob-3: #1f8d78;
+  --bg-1: #0e1a15;
+  --bg-2: #0e1a15;
+  --bg-3: #0e1a15;
+  --blob-1: #0e1a15;
+  --blob-2: #0e1a15;
+  --blob-3: #0e1a15;
 
-  --surface: #2a2350;
-  --surface-raised: #312a5c;
-  --surface-sunken: #221c43;
-  --line: rgba(200, 190, 255, 0.14);
+  --surface: #15251e;
+  --surface-raised: #1a2d24;
+  --surface-sunken: #0a140f;
+  --line: rgba(220, 230, 210, 0.14);
 
-  --text: #efeaff;
-  --text-muted: #b3abd6;
-  --text-faint: #aaa3cf;
+  --text: #ece6d8;
+  --text-muted: #a7ae9f;
+  --text-faint: #a7ae9f;
 
-  --violet: #8f74ff; /* icons and focus rings: 3:1 on dark surfaces */
-  --accent-text: #cbbcff;
-  --mint-text: #7ee6cb;
-  --sun-text: #ffd08a;
-  --sky-text: #9fcfff;
-  --danger-text: #ffa3b0;
-  --mark-bg: rgba(255, 182, 72, 0.28);
+  --violet: #5fb08f; /* icons and focus rings: 3:1 on dark surfaces */
+  --violet-deep: #5fb08f;
+  --on-primary: #0e1a15; /* the light primary takes dark text */
+  --accent-text: #5fb08f;
+  --mint-text: #8fd39f;
+  --sun-text: #f0c060;
+  --sky-text: #93b9f0;
+  --danger-text: #ff8a80;
+  --vermillion-text: #ff7a5c;
+  --vermillion: #ff7a5c;
+  --on-vermillion: #0e1a15;
+  --coral: #ff7a5c;
+  --mint: #8fd39f;
+  --sky: #93b9f0;
+  --sun: #f0c060;
+  --danger: #ff8a80;
+  --on-strong: #0e1a15;
+  --mark-bg: rgba(240, 192, 96, 0.3);
 
-  --violet-soft: #3d3170;
-  --chart-1: #937aff;
-  --chart-2: #2aa886;
-  --chart-3: #d08a26;
-  --coral-soft: #4a2a45;
-  --mint-soft: #1f4245;
-  --sky-soft: #22365e;
-  --sun-soft: #4a3a2c;
+  --violet-soft: #1e3a2e;
+  --chart-1: #5fb08f;
+  --chart-2: #93b9f0;
+  --chart-3: #f0c060;
+  --coral-soft: #3a1e1e;
+  --mint-soft: #1b3524;
+  --sky-soft: #1a2a42;
+  --sun-soft: #3a2e14;
+  --vermillion-soft: #3d2019;
 
-  --shadow-tint: 6, 3, 20;
-  --highlight: 150, 130, 255;
+  --shadow-tint: 0, 0, 0;
+  --highlight: 220, 230, 210;
 
   --clay: 0 0 0 1px var(--line), 0 1px 3px rgba(var(--shadow-tint), 0.4);
   --clay-sm: 0 0 0 1px var(--line), 0 1px 2px rgba(var(--shadow-tint), 0.3);

@@ -43,7 +43,7 @@ export function ConfirmDialog({
         <button type="button" className="btn" onClick={onClose} disabled={busy} autoFocus>
           Cancel
         </button>
-        <button type="button" className={`btn ${danger ? "btn-coral" : "btn-primary"}`} onClick={() => void confirm()} disabled={busy}>
+        <button type="button" className={`btn ${danger ? "btn-danger" : "btn-primary"}`} onClick={() => void confirm()} disabled={busy}>
           {busy && <Loader2 size={15} className="spin" />} {confirmLabel}
         </button>
       </div>

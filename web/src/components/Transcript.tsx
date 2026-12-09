@@ -47,7 +47,7 @@ export function Transcript({
     <div className="transcript">
       <div className="legend">
         {[...sources].map((source) => (
-          <span key={source ?? "unknown"} className={`pill ${source === "system" ? "pill-sky" : "pill-coral"}`}>
+          <span key={source ?? "unknown"} className={`pill ${source === "system" ? "" : "pill-violet"}`}>
             {source === "system" ? <MonitorSpeaker size={13} /> : <Mic size={13} />}
             {source ? SOURCE_LABEL[source] : "Unknown track"}
           </span>
@@ -146,7 +146,7 @@ function SegmentBubble({
       id={`seg-${segment.id}`}
       className={`seg ${source} ${active ? "playing" : ""} ${focused ? "flash" : ""}`}
     >
-      <div className={`orb seg-icon ${source === "system" ? "orb-sky" : "orb-coral"}`} aria-hidden="true">
+      <div className={`orb seg-icon ${source === "system" ? "orb-system" : ""}`} aria-hidden="true">
         {source === "system" ? <MonitorSpeaker size={16} /> : <Mic size={16} />}
       </div>
       <div

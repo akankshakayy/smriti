@@ -348,8 +348,8 @@
 }
 
 .step.done .step-dot {
-  color: #fff;
-  background: #1ea586;
+  color: var(--on-strong);
+  background: var(--mint);
   box-shadow: none;
 }
 
@@ -359,8 +359,8 @@
 }
 
 .step.failed .step-dot {
-  color: #fff;
-  background: #d8405a;
+  color: var(--on-strong);
+  background: var(--danger);
   box-shadow: none;
 }
 
@@ -382,8 +382,8 @@
 }
 
 .step.current .step-dot {
-  color: #fff;
-  background: #2f86e0;
+  color: var(--on-strong);
+  background: var(--sky);
   box-shadow: none;
 }
 
@@ -1221,8 +1221,8 @@ mark {
   border-radius: 50%;
   font-size: 24px;
   font-weight: 900;
-  color: #fff;
-  background: #a3203b;
+  color: var(--on-primary);
+  background: var(--violet-deep);
 }
 
 .profile-photo img,
