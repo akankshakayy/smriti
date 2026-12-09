@@ -17,12 +17,36 @@ Calm, clear, trustworthy: a work tool people use daily for important information
 - Transcripts at 15–16 px; never below 12 px for any text.
 
 ## Colour
-- One accent for primary actions and active states; neutral greys for everything else.
-- Status colours only for meaning: red = overdue/error, amber = needs attention/suggestion, green = done/success, blue = in progress.
-- WCAG AA contrast in light and dark (4.5:1 text). Never use colour alone to show meaning; add a label or icon.
+- Palette: **bottle green, bone and vermillion** (chosen 2026-12-09, plan 14.19). Bottle green is the primary (actions, links, active states); bone is the ground; vermillion is used sparingly.
+- Status colours only for meaning, kept apart from vermillion: green = done/success, amber = needs attention/suggestion, blue = in progress, red = overdue/error **only with an icon**.
+- WCAG AA contrast in light and dark (4.5:1 text, 3:1 icons and shapes). Never use colour alone to show meaning; add a word and an icon. `web/src/styles/contrast.test.ts` checks every text token on every surface.
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| background | #EFE9DC | #0E1A15 | page ground (never plain white) |
+| surface | #FAF7F0 | #15251E | cards, sidebar, dialogs |
+| sunken | #E6DFCF | #0A140F | inputs, wells |
+| line | #D8D0BE | #263A31 | hairline borders |
+| text | #1C2420 | #ECE6D8 | body text (13.1:1 / 12.8:1 lowest) |
+| muted | #5A6058 | #A7AE9F | secondary text (5.1:1 / 5.4:1 lowest) |
+| primary | #0B4F3A | #5FB08F | filled buttons, links, active (white text 9.6:1 / dark text 6.9:1) |
+| primary-soft | #DCE8DF | #1E3A2E | active nav, selected rows |
+| accent (vermillion) | #E34234 | #FF7A5C | record button, live dot, large highlights and icons only; never text in light |
+| accent-text | #B8321F | #FF7A5C | vermillion text, and vermillion buttons (white 6.0:1 / dark text 7.0:1) |
+| error | #9F1D1D | #FF8A80 | errors, overdue, always with an icon |
+| error-soft | #F5DDD8 | #3A1E1E | error chip background |
+| done | #1F6B3A | #8FD39F | done chip text (on soft 5.3:1 / 7.6:1) |
+| done-soft | #DDEDDC | #1B3524 | |
+| attention | #7A4B00 | #F0C060 | needs attention (6.0:1 / 7.9:1) |
+| attention-soft | #F6E6C2 | #3A2E14 | |
+| progress | #1F4F8F | #93B9F0 | in progress (6.5:1 / 7.2:1) |
+| progress-soft | #DDE6F2 | #1A2A42 | |
+
+- White on light vermillion #E34234 is 4.1:1, below AA for text: the record button carries a white icon only; a vermillion button with words uses accent-text.
+- Done green is lighter and yellower than the bottle-green primary and always has a tick and the word.
 
 ## Components
-- Buttons: primary (filled accent), secondary (outline), ghost (text). One primary action per view.
+- Buttons: primary (filled bottle green), secondary (outline), ghost (text); a vermillion button (accent-text) only for recording actions. One primary action per view.
 - Tap targets at least 44×44 px. Inputs with visible labels.
 - Status chips: rounded pill, tinted background, dark text.
 - Icons: one consistent outline set (Lucide), 20–24 px.
