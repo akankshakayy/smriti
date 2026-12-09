@@ -42,12 +42,14 @@ MODELS: dict[str, dict[str, str]] = {
         "base_url": "http://127.0.0.1:11435/v1",
         "model": "smriti-bakeoff-gpt-oss-20b",  # gpt-oss:20b with num_ctx 32768
         "host_process": "ollama",
+        "database": "bakeoff",  # <POSTGRES_DB>_bakeoff
     },
     "sarvam-30b": {
         "provider": "vllm",  # any OpenAI-compatible server: llama.cpp's llama-server
         "base_url": "http://127.0.0.1:18090/v1",
         "model": "sarvam-30b",
         "host_process": "llama-server",
+        "database": "sarvam_bakeoff",  # its own copy: runs can resume independently
     },
 }
 # The production Claude models for the separate checks (eko-deploy.toml).
@@ -77,7 +79,7 @@ def bakeoff_settings(meeting: str, model: str, scratch_dir: Path) -> Any:  # noq
     spec = MODELS[model]
     return Settings(  # type: ignore[call-arg]
         environment="development",
-        postgres_db=check_scratch(f"{base.postgres_db}_bakeoff"),
+        postgres_db=check_scratch(f"{base.postgres_db}_{spec['database']}"),
         postgres_user=base.scratch_postgres_user,
         postgres_password=base.scratch_postgres_password,
         storage_dir=scratch_dir / "storage",
@@ -127,6 +129,109 @@ def prepare(settings: Any) -> Scratch:  # noqa: ANN401
         sessions=sessionmaker(engine, expire_on_commit=False),
         storage=LocalFileStorage(settings.storage_dir),
     )
+
+
+def connect_existing(settings: Any) -> Scratch | None:  # noqa: ANN401
+    """The run's scratch database as it is (to resume), or None if it does not exist."""
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm import sessionmaker
+
+    import smriti_backend.models  # noqa: F401
+    from smriti_backend.ops.db_guard import check_scratch
+    from smriti_backend.ops.scratch_db import scratch_url
+    from smriti_backend.storage.local import LocalFileStorage
+
+    name = check_scratch(settings.postgres_db)
+    engine = create_engine(scratch_url(name, settings), pool_pre_ping=True)
+    try:
+        with engine.connect() as conn:
+            where = conn.execute(text("SELECT current_database(), current_user")).one()
+    except OperationalError:
+        engine.dispose()
+        return None
+    if (where[0], where[1]) != (name, settings.scratch_postgres_user):
+        raise RuntimeError(f"refusing: connected to {where[0]!r} as {where[1]!r}")
+    return Scratch(
+        settings=settings,
+        sessions=sessionmaker(engine, expire_on_commit=False),
+        storage=LocalFileStorage(settings.storage_dir),
+    )
+
+
+def _imported(scratch: Scratch, cid: uuid.UUID) -> bool:
+    from sqlalchemy.exc import ProgrammingError
+
+    from smriti_backend.conversations.models import Conversation
+
+    try:
+        with scratch.sessions() as db:
+            return db.get(Conversation, cid) is not None
+    except ProgrammingError:  # not migrated
+        return False
+
+
+STAGES = ("summarize", "evaluate_summary", "extract_actions")
+# Which snapshot purposes belong to a stage (to time a stage found done in the database).
+STAGE_PURPOSES = {
+    "summarize": ("summarize.",),
+    "evaluate_summary": ("summary.evaluate",),
+    "extract_actions": ("actions.",),
+}
+
+
+def done_in_database(scratch: Scratch, cid: uuid.UUID) -> dict[str, dict[str, Any]]:
+    """Stages whose results are already in the scratch database (a run that stopped
+    before writing its progress file), timed from their snapshots (first call start to
+    last call end)."""
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from smriti_backend.actions.models import ActionExtraction
+    from smriti_backend.llm.models import LLMSnapshot
+    from smriti_backend.summaries.models import Summary
+
+    with scratch.sessions() as db:
+        summary = db.scalars(select(Summary).where(Summary.conversation_id == cid)).first()
+        extraction = db.scalars(
+            select(ActionExtraction).where(ActionExtraction.conversation_id == cid)
+        ).first()
+        snaps = db.scalars(select(LLMSnapshot)).all()
+        done = {
+            "summarize": summary is not None,
+            "evaluate_summary": summary is not None and summary.evaluated_at is not None,
+            "extract_actions": extraction is not None,
+        }
+        out: dict[str, dict[str, Any]] = {}
+        for stage, finished in done.items():
+            if not finished:
+                continue
+            calls = [s for s in snaps if s.purpose.startswith(STAGE_PURPOSES[stage])]
+            seconds = None
+            if calls:
+                begin = min(s.created_at - timedelta(milliseconds=s.latency_ms or 0) for s in calls)
+                seconds = (max(s.created_at for s in calls) - begin).total_seconds()
+            out[stage] = {
+                "stage": stage,
+                "ok": True,
+                "retries": None,
+                "seconds": seconds,
+                "attempts": [],
+                "timed_from": "snapshots (found done in the database on resume)",
+            }
+        return out
+
+
+def _progress_path(folder: Path, model: str) -> Path:
+    return folder / f"{model}.progress.json"
+
+
+def save_progress(path: Path, progress: dict[str, Any]) -> None:
+    """Written after every stage (atomically), so a stopped run resumes from there."""
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(progress, indent=1, default=str), encoding="utf-8")
+    tmp.replace(path)
 
 
 def _ts(value: str | None) -> datetime | None:
@@ -251,7 +356,11 @@ def run_stage(name: str, fn: Any) -> dict[str, Any]:  # noqa: ANN401
     }
 
 
-def run(meeting: str, model: str) -> Path:
+def run(meeting: str, model: str, fresh: bool = False) -> Path:
+    """Run (or resume) one model. Progress is saved after every stage in
+    `<model>.progress.json`; a later run resumes on the same scratch database and skips
+    the stages already done (also those found done in the database). `fresh`: start
+    over (recreates the scratch database, dev database dumped first)."""
     folder = BAKEOFF_DIR / meeting
     from smriti_backend.home.preferences import summary_language_for
     from smriti_backend.llm.gateway import build_gateway
@@ -260,22 +369,49 @@ def run(meeting: str, model: str) -> Path:
     from smriti_worker.summarize import summarize_conversation
 
     settings = bakeoff_settings(meeting, model, folder / f"scratch-{model}")
-    scratch = prepare(settings)
-    cid = import_meeting(folder, scratch)
+    cid = uuid.UUID(meeting)
+    progress_path = _progress_path(folder, model)
+    progress = json.loads(progress_path.read_text()) if progress_path.exists() else {}
+    scratch = None if fresh else connect_existing(settings)
+    if scratch is not None and not _imported(scratch, cid):
+        scratch = None
+    if scratch is None:
+        progress_path.unlink(missing_ok=True)
+        progress = {}
+        scratch = prepare(settings)
+        cid = import_meeting(folder, scratch)
+        print(f"{model}: fresh scratch copy {settings.postgres_db}")
+    else:
+        print(f"{model}: resuming on {settings.postgres_db}")
+    progress.setdefault("started_at", datetime.now().astimezone().isoformat())
+    progress.setdefault("database", settings.postgres_db)
+    stages_done: dict[str, Any] = progress.setdefault("stages", {})
+    for stage, result in done_in_database(scratch, cid).items():
+        stages_done.setdefault(stage, result)
+    save_progress(progress_path, progress)
+
     sessions = scratch.sessions
     gateway = build_gateway(settings, sessions)
     with sessions() as db:
         language = summary_language_for(db, cid, settings.summary_language)
-    started = datetime.now().astimezone()
-    stages = [
-        run_stage("summarize", lambda: summarize_conversation(
+    work = {
+        "summarize": lambda: summarize_conversation(
             cid, sessions, scratch.storage, gateway, settings.summary_chunk_chars, language,
-            None, None, settings.summary_parallel)),
-        run_stage("evaluate_summary", lambda: run_evaluation(
-            cid, sessions, gateway, settings.summary_parallel)),
-        run_stage("extract_actions", lambda: run_extraction(
-            cid, sessions, gateway, settings, None)),
-    ]  # fmt: skip
+            None, None, settings.summary_parallel),
+        "evaluate_summary": lambda: run_evaluation(
+            cid, sessions, gateway, settings.summary_parallel),
+        "extract_actions": lambda: run_extraction(cid, sessions, gateway, settings, None),
+    }  # fmt: skip
+    for stage in STAGES:
+        if stages_done.get(stage, {}).get("ok"):
+            print(f"{model}: {stage} already done, skipped")
+            continue
+        result = run_stage(stage, work[stage])
+        stages_done[stage] = result
+        save_progress(progress_path, progress)
+        print(f"{model}: {stage} {'ok' if result['ok'] else 'FAILED'} in {result['seconds']:.0f} s")
+    stages = [stages_done[s] for s in STAGES]
+    started = datetime.fromisoformat(progress["started_at"])
     result = {
         "model": model,
         "served_as": MODELS[model],
@@ -422,7 +558,7 @@ def _provenance_dropped(summary: Any, scratch: Scratch) -> list[dict[str, Any]]:
         return json.load(f).get("dropped", [])
 
 
-def main_run(meeting: str, model: str) -> int:
-    out = run(meeting, model)
+def main_run(meeting: str, model: str, fresh: bool = False) -> int:
+    out = run(meeting, model, fresh)
     print(f"results: {out.relative_to(ROOT)}")
     return 0

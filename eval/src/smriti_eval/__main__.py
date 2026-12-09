@@ -604,6 +604,7 @@ def main() -> int:
     brun.add_argument("conversation_id")
     brun.add_argument("--model", required=True, choices=["gpt-oss-20b", "sarvam-30b"])
     brun.add_argument("--import-only", action="store_true", help="only build the scratch copy")
+    brun.add_argument("--fresh", action="store_true", help="start over instead of resuming")
     report = commands.add_parser("bakeoff-report", help="bake-off numbers and blind review page")
     report.add_argument("conversation_id")
     clips = commands.add_parser("golden-clips", help="cut 2-5 minute clips from fetched meetings")
@@ -728,7 +729,7 @@ def _dispatch(args: argparse.Namespace) -> int:
                 scratch = bakeoff_run.prepare(settings)  # the scratch database only
                 print("imported", bakeoff_run.import_meeting(folder, scratch))
                 return 0
-            return bakeoff_run.main_run(args.conversation_id, args.model)
+            return bakeoff_run.main_run(args.conversation_id, args.model, args.fresh)
         if args.command == "bakeoff-report":
             from smriti_eval.bakeoff_report import main as report_main
 

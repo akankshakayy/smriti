@@ -133,3 +133,62 @@ def test_session_sign_in_uses_the_refresh_endpoint() -> None:
         ("https://example.invalid/api/auth/refresh", {"refresh_token": "synthetic-refresh"})
     ]
     assert api.token == "synthetic-access"
+
+
+def test_a_stopped_run_resumes_after_its_last_finished_stage(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Progress is saved per stage: a crash in evaluate_summary, then a second run
+    skips summarize and continues; --fresh starts over."""
+    import smriti_backend.home.preferences as preferences
+    import smriti_backend.llm.gateway as gateway_module
+    import smriti_backend.summaries.evaluator as evaluator
+    import smriti_worker.actions as actions
+    import smriti_worker.summarize as summarize
+
+    meeting = str(uuid.uuid4())
+    (tmp_path / meeting).mkdir()
+    monkeypatch.setenv("SCRATCH_POSTGRES_PASSWORD", "synthetic")
+    monkeypatch.setattr(bakeoff_run, "BAKEOFF_DIR", tmp_path)
+    scratch = bakeoff_run.Scratch(settings=None, sessions=mock.MagicMock(), storage=None)
+    state = {"exists": False, "prepared": 0}
+
+    def prepare(settings: object) -> object:
+        state["prepared"] += 1
+        state["exists"] = True
+        return scratch
+
+    monkeypatch.setattr(
+        bakeoff_run, "connect_existing", lambda s: scratch if state["exists"] else None
+    )
+    monkeypatch.setattr(bakeoff_run, "_imported", lambda s, c: True)
+    monkeypatch.setattr(bakeoff_run, "done_in_database", lambda s, c: {})
+    monkeypatch.setattr(bakeoff_run, "prepare", prepare)
+    monkeypatch.setattr(bakeoff_run, "import_meeting", lambda f, s: uuid.UUID(meeting))
+    monkeypatch.setattr(bakeoff_run, "collect", lambda c, s: {})
+    monkeypatch.setattr(bakeoff_run.time, "monotonic", iter(range(0, 10**6, 5)).__next__)
+    monkeypatch.setattr(gateway_module, "build_gateway", lambda s, se: None)
+    monkeypatch.setattr(preferences, "summary_language_for", lambda db, c, d: "en")
+    calls: list[str] = []
+    monkeypatch.setattr(summarize, "summarize_conversation", lambda *a: calls.append("sum"))
+    monkeypatch.setattr(actions, "run_extraction", lambda *a: calls.append("act"))
+
+    def evaluation_crashes(*a: object) -> None:
+        calls.append("eval")
+        raise KeyboardInterrupt  # the process stops (timeout, restart)
+
+    monkeypatch.setattr(evaluator, "evaluate_summary", evaluation_crashes)
+    with pytest.raises(KeyboardInterrupt):
+        bakeoff_run.run(meeting, "sarvam-30b")
+    progress = json.loads((tmp_path / meeting / "sarvam-30b.progress.json").read_text())
+    assert progress["stages"]["summarize"]["ok"] and "evaluate_summary" not in progress["stages"]
+    assert progress["database"] == "smriti_sarvam_bakeoff"
+
+    monkeypatch.setattr(evaluator, "evaluate_summary", lambda *a: calls.append("eval"))
+    bakeoff_run.run(meeting, "sarvam-30b")
+    assert calls == ["sum", "eval", "eval", "act"] and state["prepared"] == 1
+    result = json.loads((tmp_path / meeting / "sarvam-30b.json").read_text())
+    assert [s["stage"] for s in result["stages"]] == list(bakeoff_run.STAGES)
+
+    bakeoff_run.run(meeting, "sarvam-30b", fresh=True)
+    assert state["prepared"] == 2 and calls[-3:] == ["sum", "eval", "act"]
