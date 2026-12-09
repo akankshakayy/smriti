@@ -11,6 +11,7 @@ import { ErrorAlert } from "../../components/ui";
 import { initials, setDisplayTimeZone } from "../../lib/format";
 import { PHOTO_ACCEPT, type Picture, exportPhoto, readPhoto } from "../../lib/photo";
 import { useMyPhoto } from "../../lib/useMyPhoto";
+import { toast, toastError } from "../../lib/toast";
 
 /** Common zones first; the browser's own list (when it has one) after them. */
 function timeZones(): string[] {
@@ -27,7 +28,6 @@ export function ProfileSection({ prefs, onSave }: {
   const { updateUser } = useAuth();
   const [name, setName] = useState(user.display_name);
   const [error, setError] = useState<string>();
-  const [saved, setSaved] = useState<string>();
   const photo = useMyPhoto(user);
   const [confirmRemove, setConfirmRemove] = useState(false);
   // 14.16: the picked photo, read in the browser, waiting for its crop.
@@ -37,7 +37,6 @@ export function ProfileSection({ prefs, onSave }: {
 
   async function pick(file: File) {
     setError(undefined);
-    setSaved(undefined);
     setReading(true);
     try {
       setPicked(await readPhoto(file));
@@ -50,12 +49,12 @@ export function ProfileSection({ prefs, onSave }: {
 
   async function run(work: () => Promise<void>, done: string) {
     setError(undefined);
-    setSaved(undefined);
     try {
       await work();
-      setSaved(done);
+      toast(done);
     } catch (err) {
       setError((err as Error).message);
+      toastError(err, "Couldn't save");
     }
   }
 
@@ -75,7 +74,7 @@ export function ProfileSection({ prefs, onSave }: {
         <ErrorAlert error={error} />
         <div className="profile-row">
           <div className="profile-photo">
-            {photo ? <img src={photo} alt="Your photo" width={72} height={72} /> : <span aria-hidden>{initials(user.display_name || user.username)}</span>}
+            {photo ? <img src={photo} decoding="async" alt="Your photo" width={72} height={72} /> : <span aria-hidden>{initials(user.display_name || user.username)}</span>}
           </div>
           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
             <label className={`btn${reading ? " is-busy" : ""}`} aria-busy={reading}>
@@ -116,7 +115,6 @@ export function ProfileSection({ prefs, onSave }: {
             </button>
           </div>
         </form>
-        {saved && <p className="faint settings-hint" role="status">{saved}</p>}
       </section>
 
       <section className="card" aria-labelledby="looks-title">
@@ -177,7 +175,7 @@ export function ProfileSection({ prefs, onSave }: {
             const out = await api.uploadMyPhoto(await exportPhoto(picked, crop));
             updateUser({ ...user, has_photo: true, photo_version: out.photo_version });
             setError(undefined);
-            setSaved("Photo saved.");
+            toast("Photo saved.");
           }}
         />
       )}
@@ -190,7 +188,7 @@ export function ProfileSection({ prefs, onSave }: {
           onConfirm={async () => {
             await api.deleteMyPhoto();
             updateUser({ ...user, has_photo: false, photo_version: null });
-            setSaved("Photo removed.");
+            toast("Photo removed.");
           }}
         />
       )}

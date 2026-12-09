@@ -6,6 +6,7 @@ import type { VoiceEnrollmentPerson, VoiceEnrollmentState, VoiceQuality } from "
 import { ErrorAlert, Loading } from "../components/ui";
 import { formatDateTime } from "../lib/format";
 import { useAsync } from "../lib/useAsync";
+import { usePageTitle } from "../lib/title";
 
 const STATE: Record<VoiceEnrollmentState, { label: string; pill: string }> = {
   enrolled: { label: "Enrolled", pill: "pill-mint" },
@@ -30,6 +31,7 @@ const name = (p: VoiceEnrollmentPerson) => p.display_name || p.username;
 /** Who has enrolled their voice (10.12 follow-up), for the admins of the organization.
  *  Status only: no audio and no voiceprint is ever shown or sent to this page. */
 export function AdminVoiceEnrollmentPage() {
+  usePageTitle("Admin", "Voice enrollment");
   const data = useAsync(api.getVoiceEnrollmentOverview, []);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();

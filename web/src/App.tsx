@@ -22,6 +22,7 @@ import { SearchPage } from "./pages/SearchPage";
 import { SetPasswordPage } from "./pages/SetPasswordPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { VoicePage } from "./pages/VoicePage";
+import { usePageTitle } from "./lib/title";
 
 function Gate({ children }: { children: ReactNode }) {
   const { state } = useAuth();
@@ -43,10 +44,15 @@ function AdminOnly({ children }: { children: ReactNode }) {
 }
 
 function NotFound() {
+  usePageTitle("Page not found");
   return (
     <div className="clay">
-      <Empty icon={<Compass size={30} />} tone="orb-sun" title="Nothing here">
-        <Link to="/">Back to My Smriti</Link>
+      <Empty icon={<Compass size={30} />} tone="orb-sun" title="Page not found">
+        <p className="muted">This page doesn't exist, or the link is out of date.</p>
+        <div className="row" style={{ justifyContent: "center", flexWrap: "wrap" }}>
+          <Link className="btn btn-primary" to="/">Go to My Smriti</Link>
+          <Link className="btn" to="/conversations">Meetings</Link>
+        </div>
       </Empty>
     </div>
   );

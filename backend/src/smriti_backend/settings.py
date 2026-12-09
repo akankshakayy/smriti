@@ -115,6 +115,9 @@ class Settings(BaseSettings):
     # Deployment (`smriti_backend.serve`): the built web app to serve at / (empty: API
     # only, as in development where Vite serves the web app).
     web_dist_dir: Path | None = None
+    # Who people contact for help with Smriti, shown on the sign-in page and under
+    # Settings > Help > About (14.18). Unset: no contact is shown.
+    support_email: str | None = None
     # Strict-Transport-Security max-age on every response (plan 17.7); 0 = no header.
     # Browsers ignore it over plain HTTP (development).
     security_hsts_seconds: int = Field(default=31_536_000, ge=0)

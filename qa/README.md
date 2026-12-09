@@ -22,3 +22,29 @@ same paths with the browser parts replaced.
 
 Use a test member account, never a real person's. The browser is Playwright's Chromium
 (`uv run --no-project --with playwright playwright install chromium` once).
+
+## App check: every page, as member and admin (plans 14.18, 14.21)
+
+`make qa-app-check` (needs `make up` and, once per machine, `make db-scratch-setup`):
+
+1. Recreates the scratch database `smriti_qa_scratch` as the scratch role (which cannot
+   reach the development database) and migrates it; storage goes to a temporary folder.
+2. Seeds **made-up** people and meetings (`qa/app_check/seed.py`: "Meera Sample",
+   "Weekly ops sync" with English, Hindi and Hinglish lines, a summary with citations,
+   action points with a stated, a Smriti-set and a manual deadline, a meeting with no
+   transcript yet). Never real meeting content.
+3. Serves the API and the web build together (`smriti_backend.serve`), as deployed,
+   with on-prem providers only.
+4. `qa/app_check/crawl.py` signs in through the login page as the member and as the
+   admin, opens every route plus every internal link found, and records: the tab title,
+   console errors, API calls answering 4xx/5xx, buttons and links that do nothing,
+   e-mail addresses and phone numbers without a `mailto:`/`tel:` link, placeholder text
+   (lorem, TODO, FIXME), images that are not WebP/AVIF/SVG or not lazy below the fold,
+   and sideways scrolling at 360 and 390 px; then robots.txt, the noindex meta and the
+   sign-in link preview. Full-page screenshots of every page at 360, 390, 768, 1024 and
+   1440 px in light and dark.
+
+Report: `qa/out/app/report.md` and `report.json`, screenshots in `qa/out/app/shots/`
+(`<role>-<page>-<width>-<light|dark>.png`). Exit code 0 only when nothing was found.
+`QA_APP_ARGS="--no-shots"` crawls without screenshots; `--keep` leaves the server
+running to look around.

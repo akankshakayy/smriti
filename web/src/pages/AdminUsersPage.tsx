@@ -8,6 +8,9 @@ import { useUser } from "../auth/AuthContext";
 import { ErrorAlert, Loading, Modal } from "../components/ui";
 import { formatDateTime, initials } from "../lib/format";
 import { useAsync } from "../lib/useAsync";
+import { usePageTitle } from "../lib/title";
+import { EmailLink } from "../components/ContactLink";
+import { toast } from "../lib/toast";
 
 /** The link the person opens to choose their own password. The token sits in the
  *  fragment (#token=…): browsers never send it to a server or in a Referer header. */
@@ -32,6 +35,7 @@ const ROLE_OPTIONS = (
 );
 
 export function AdminUsersPage() {
+  usePageTitle("Admin", "People");
   const me = useUser();
   const users = useAsync(api.adminListUsers, []);
   const [dialog, setDialog] = useState<"one" | "many">();
@@ -51,6 +55,7 @@ export function AdminUsersPage() {
             "The request is waiting under Approval requests.",
         );
       }
+      if (!result.admin_grant_request_id) toast(`${user.display_name || user.username} updated.`);
       await users.reload();
     } catch (err) {
       setError((err as Error).message);
@@ -120,7 +125,7 @@ export function AdminUsersPage() {
                             <div>{u.display_name || u.username}</div>
                             <div className="faint" style={{ fontSize: 12.5 }}>
                               @{u.username}
-                              {u.email ? ` · ${u.email}` : ""}
+                              {u.email ? <> · <EmailLink email={u.email} /></> : ""}
                               {u.google ? " · Google" : ""}
                             </div>
                           </div>
@@ -232,7 +237,7 @@ function LinkModal({ link, onClose }: { link: SetupLink; onClose: () => void }) 
           {link.user.email ? (
             <>
               {" "}
-              (or <b>{link.user.email}</b>)
+              (or <b><EmailLink email={link.user.email} /></b>)
             </>
           ) : null}
         </p>
@@ -352,7 +357,7 @@ function BulkInviteModal({ onClose, onDone }: { onClose: () => void; onDone: () 
                     <td>
                       <div>{r.display_name}</div>
                       <div className="faint" style={{ fontSize: 12.5 }}>
-                        {r.email}
+                        <EmailLink email={r.email} />
                       </div>
                     </td>
                     <td>

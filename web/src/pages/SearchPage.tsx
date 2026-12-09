@@ -7,10 +7,12 @@ import type { SearchHit, SearchResponse } from "../api/types";
 import { Empty, ErrorAlert, Loading } from "../components/ui";
 import { formatDate, formatTimestamp } from "../lib/format";
 import { splitMarked, splitMatches } from "../lib/highlight";
+import { usePageTitle } from "../lib/title";
 
 const MIN_QUERY = 2;
 
 export function SearchPage() {
+  usePageTitle("Search");
   const [params, setParams] = useSearchParams();
   const [query, setQuery] = useState(params.get("q") ?? "");
   const [response, setResponse] = useState<SearchResponse>();

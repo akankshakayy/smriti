@@ -4,10 +4,12 @@ import { Link, Navigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { ErrorAlert, Loading } from "../components/ui";
 import { takeHandoff } from "../lib/signin";
+import { usePageTitle } from "../lib/title";
 
 /** Where Google's sign-in comes back to (/signin/google#handoff=…): trade the one-time
  *  code for Smriti's tokens, then go to My Smriti. */
 export function GoogleSignInPage() {
+  usePageTitle("Signing in");
   const { state, completeGoogle } = useAuth();
   const [error, setError] = useState<string>();
   const [done, setDone] = useState(false);

@@ -427,8 +427,16 @@ def test_access_token_never_outlives_the_session(
 # --- password sign-in switch and the emergency admin -----------------------------
 
 
-def test_providers(client: TestClient, configure: Configure) -> None:
-    assert client.get("/auth/providers").json() == {
+def test_providers(
+    client: TestClient, configure: Configure, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("EKO_RELEASE", "r0041")
+    configure(support_email="help@example.com")
+    body = client.get("/auth/providers").json()
+    # The sign-in footer (14.18): what is running and who to ask, before anyone signs in.
+    assert body["version"] and body["release"] == "r0041"
+    assert body["support_email"] == "help@example.com"
+    assert {k: body[k] for k in ("google", "google_domain", "password")} == {
         "google": True,
         "google_domain": "eko.co.in",
         "password": True,

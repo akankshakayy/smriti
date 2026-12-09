@@ -15,6 +15,7 @@ import { PrivacySection } from "./settings/PrivacySection";
 import { ProfileSection } from "./settings/ProfileSection";
 import { SessionsSection } from "./settings/SessionsSection";
 import { VoiceSection } from "./settings/VoiceSection";
+import { usePageTitle } from "../lib/title";
 
 type Section = "profile" | "notifications" | "voice" | "privacy" | "sessions" | "admin" | "help";
 
@@ -33,6 +34,7 @@ export function SettingsPage({ onStartTour }: { onStartTour?: () => void }) {
     ...(user.role === "admin" ? [{ key: "admin" as const, label: "Admin", icon: <ShieldCheck size={17} /> }] : []),
     { key: "help", label: "Help", icon: <CircleHelp size={17} /> },
   ];
+  usePageTitle("Settings", sections.find((s) => s.key === section)?.label);
   if (!sections.some((s) => s.key === section)) return <Navigate to="/settings" replace />;
 
   async function save(change: Parameters<typeof api.saveMyPreferences>[0]) {

@@ -8,10 +8,13 @@ import { STATUS_LABEL } from "../components/ActionCard";
 import { Empty, ErrorAlert, Loading } from "../components/ui";
 import { formatDateTime } from "../lib/format";
 import { useAsync } from "../lib/useAsync";
+import { usePageTitle } from "../lib/title";
+import { toast, toastError } from "../lib/toast";
 
 /** One place for what waits on me (plan 14.6): tool calls agents want to make for
  *  me, status changes proposed from later meetings, and notifications. */
 export function InboxPage() {
+  usePageTitle("Inbox");
   const approvals = useAsync(() => api.listMyApprovals(), []);
   const proposals = useAsync(() => api.listPendingProposals(), []);
   const notifications = useAsync(() => api.listNotifications(), []);
@@ -24,8 +27,10 @@ export function InboxPage() {
     try {
       await action();
       setDone((prev) => new Set(prev).add(id));
+      toast("Decision saved.");
     } catch (err) {
       setError((err as Error).message);
+      toastError(err, "Couldn't save the decision");
     }
   }
 
@@ -36,6 +41,7 @@ export function InboxPage() {
       setRead((prev) => ({ ...prev, [n.id]: updated.read_at ?? new Date().toISOString() }));
     } catch (err) {
       setError((err as Error).message);
+      toastError(err, "Couldn't mark it read");
     }
   }
 

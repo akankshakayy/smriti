@@ -9,6 +9,8 @@ import { formatDateTime } from "../lib/format";
 import { formatLength, joinRecording } from "../lib/recording";
 import { SpeechMeter, rms } from "../lib/speech";
 import { useAsync, useInterval } from "../lib/useAsync";
+import { usePageTitle } from "../lib/title";
+import { toast, toastError } from "../lib/toast";
 
 /** One finished recording, joined from all its chunks (10.41). */
 interface Clip {
@@ -47,6 +49,7 @@ const VERDICT: Record<VoiceQuality, string> = {
  *  on Eko's servers and is then deleted; an optional second recording on another device
  *  is added to it. The person sees only its status and can re-record or delete it. */
 export function VoicePage() {
+  usePageTitle("My voice");
   const consent = useAsync(() => api.getVoiceConsent(), []);
   const status = useAsync(() => api.getMyVoice(), []);
   const [current, setCurrent] = useState<VoiceStatus>();
@@ -168,8 +171,10 @@ export function VoicePage() {
     try {
       setCurrent(await api.enrollVoice(clip.blob, c.version, clip.kind));
       setClip(undefined);
+      toast("Recording saved. Smriti is checking it now.");
     } catch (err) {
       setError((err as Error).message);
+      toastError(err);
     } finally {
       setBusy(false);
     }
@@ -194,6 +199,7 @@ export function VoicePage() {
         setBusy(true);
         try {
           setCurrent(await api.rollbackMyVoice(v.version));
+          toast("Your voice profile went back to that version.");
         } catch (err) {
           setError((err as Error).message);
         } finally {
@@ -207,8 +213,10 @@ export function VoicePage() {
     setBusy(true);
     try {
       setCurrent(await api.deleteMyVoice());
+      toast("Voice profile deleted.");
     } catch (err) {
       setError((err as Error).message);
+      toastError(err);
     } finally {
       setBusy(false);
     }

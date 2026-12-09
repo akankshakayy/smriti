@@ -44,6 +44,8 @@ import { Empty, ErrorAlert, Loading, StatusPill } from "../components/ui";
 import { formatDateTime } from "../lib/format";
 import { displayStatus, hasText, MEETING_LABEL, pipelineStatus, shouldPoll, stageOf } from "../lib/status";
 import { useAsync, useInterval } from "../lib/useAsync";
+import { usePageTitle } from "../lib/title";
+import { toast, toastError } from "../lib/toast";
 
 export function ConversationPage() {
   const { id = "" } = useParams();
@@ -51,6 +53,7 @@ export function ConversationPage() {
   const user = useUser();
 
   const conversation = useAsync(() => api.getConversation(id), [id]);
+  usePageTitle("Meeting", conversation.data?.title);
   const tracks = useAsync(() => api.listTracks(id), [id]);
   // Script views (10.29): Roman by default, my last choice for this meeting remembered.
   const scripts = useAsync(() => api.getScripts(id), [id]);
@@ -80,6 +83,7 @@ export function ConversationPage() {
   const retry = useCallback(
     async (stage: StageName, providers?: string[]) => {
       await api.retryStage(id, stage, providers);
+      toast("Queued again.");
       await reloadAll();
     },
     [id, reloadAll],
@@ -91,9 +95,11 @@ export function ConversationPage() {
     setStopError(undefined);
     try {
       await api.cancelPipeline(id);
+      toast("Processing stopped. Finished steps are kept.");
       await reloadAll();
     } catch (err) {
       setStopError(err as Error);
+      toastError(err, "Couldn't stop processing");
     } finally {
       setStopping(false);
     }
@@ -127,7 +133,8 @@ export function ConversationPage() {
   }, [translating, scripts.data?.translation]);
   const chooseView = useCallback((v: TranscriptView) => {
     setPicked(v);
-    void api.chooseScript(id, v).catch(() => undefined);
+    // Remembering the choice is a convenience: a failure only means it isn't kept.
+    void api.chooseScript(id, v).catch((err) => toastError(err, "Couldn't remember this view"));
   }, [id]);
   const failed = (stage: StageName) => stageOf(jobs.data, stage)?.state === "failed";
 
@@ -224,6 +231,7 @@ export function ConversationPage() {
     conversationId: c.id,
     onEditItem: canEdit ? async (item: SummaryItem, text: string) => {
       await api.editSummaryItem(c.id, item.id, text);
+      toast("Summary item saved.");
       await summary.reload();
     } : undefined,
   };
@@ -323,8 +331,13 @@ export function ConversationPage() {
                   <div className="tab-toolbar">
                     <ScriptViewToggle view={view} scripts={scripts.data} onChoose={chooseView}
                                       onTranslate={async () => {
-                                        await api.requestTranslation(id);
-                                        await scripts.reload();
+                                        try {
+                                          await api.requestTranslation(id);
+                                          toast("Translating to English. It appears here when ready.");
+                                          await scripts.reload();
+                                        } catch (err) {
+                                          toastError(err, "Couldn't start the translation");
+                                        }
                                       }} />
                     <span className="spacer" />
                     <EditSpeakersButton canEdit={canEdit} hasSpeakers={hasSpeakers && (speakers?.speakers.length ?? 0) > 0}
@@ -350,6 +363,7 @@ export function ConversationPage() {
                         loadEditable={async (s) => (await api.getEditableLine(c.id, s.id)).text}
                         onCorrect={async (s, text) => {
                           await api.correctLine(c.id, s.id, text);
+                          toast("Line corrected.");
                           await segments.reload();
                         }}
                         speakerNames={speakerNames}

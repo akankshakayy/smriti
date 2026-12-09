@@ -10,6 +10,9 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 ARG VITE_BASE_PATH=/smriti/
 ENV VITE_BASE_PATH=${VITE_BASE_PATH}
+# The site's origin, so the sign-in link preview's image URL is absolute (14.18).
+ARG VITE_SITE_ORIGIN=""
+ENV VITE_SITE_ORIGIN=${VITE_SITE_ORIGIN}
 RUN npm run build
 
 # --- Python app ----------------------------------------------------------------------

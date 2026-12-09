@@ -9,6 +9,7 @@ import { MeetingMetricsView } from "../components/MeetingMetrics";
 import { ErrorAlert, Loading } from "../components/ui";
 import { CAPTURE_LABEL, DASH, duration, hours, num, pct, rtf, STEP_LABEL, inr, CLAUDE_ESTIMATE_LABEL, onprem } from "../lib/metricsFormat";
 import { useAsync } from "../lib/useAsync";
+import { usePageTitle } from "../lib/title";
 
 function isoDay(d: Date): string {
   const local = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
@@ -47,6 +48,7 @@ const DASHBOARD_SUITES = ["asr", "qa", "summaries", "actions", "answers"];
 /** Admins: how well Smriti performs across meetings (plans 16.2, 16.3, 16.7).
  *  Numbers only: no meeting titles or text. */
 export function AdminPerformancePage() {
+  usePageTitle("Admin", "Performance");
   const [from, setFrom] = useState(() => daysAgo(29));
   const [to, setTo] = useState(() => isoDay(new Date()));
   const dash = useAsync(() => metrics.getPerformance(from, to), [from, to]);

@@ -7,6 +7,7 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorAlert, Loading } from "../../components/ui";
 import { formatDate } from "../../lib/format";
 import { useAsync } from "../../lib/useAsync";
+import { toast } from "../../lib/toast";
 
 export function VoiceSection() {
   const voice = useAsync(() => api.getMyVoice(), []);
@@ -50,6 +51,7 @@ export function VoiceSection() {
           onConfirm={async () => {
             await api.deleteMyVoice();
             await voice.reload();
+            toast("Voice profile deleted.");
           }}
         />
       )}

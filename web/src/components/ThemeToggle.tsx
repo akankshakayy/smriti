@@ -4,6 +4,7 @@ import { useState } from "react";
 import * as api from "../api/endpoints";
 import { useAuth, useUser } from "../auth/AuthContext";
 import { applyTheme, type ThemeChoice } from "../lib/theme";
+import { toast } from "../lib/toast";
 
 const OPTIONS: { value: ThemeChoice; label: string; icon: typeof Sun }[] = [
   { value: "light", label: "Light", icon: Sun },
@@ -29,6 +30,7 @@ export function ThemeToggle() {
       applyTheme(choice);
       updateUser({ ...user, ui_theme: choice });
       setError("Couldn't save the theme.");
+      toast("Couldn't save the theme.", "error");
     }
   }
 

@@ -7,7 +7,7 @@
 schema = 1
 
 [web]
-build = { context = ".", dockerfile = "deploy/Dockerfile", args = { VITE_BASE_PATH = "/smriti/" } }
+build = { context = ".", dockerfile = "deploy/Dockerfile", args = { VITE_BASE_PATH = "/smriti/", VITE_SITE_ORIGIN = "https://indev.eko.in" } }
 port = 8080
 health_path = "/api/health"
 user = "10001"

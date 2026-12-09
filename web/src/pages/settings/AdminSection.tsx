@@ -7,6 +7,7 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { ErrorAlert, Loading } from "../../components/ui";
 import { formatDateTime } from "../../lib/format";
 import { useAsync } from "../../lib/useAsync";
+import { toast, toastError } from "../../lib/toast";
 
 const split = (text: string) => text.split(",").map((s) => s.trim()).filter(Boolean);
 
@@ -74,8 +75,10 @@ function Directory() {
     setError(undefined);
     try {
       await work();
+      toast("Added.");
     } catch (err) {
       setError((err as Error).message);
+      toastError(err, "Couldn't add it");
     }
   }
 
@@ -160,6 +163,7 @@ function Directory() {
               await api.adminDeletePerson(remove.id);
               await people.reload();
             }
+            toast(`${remove.name} removed.`);
           }}
         />
       )}
@@ -234,6 +238,7 @@ function ServiceTokens() {
           onConfirm={async () => {
             await api.adminRevokeServiceToken(revoke.id);
             await tokens.reload();
+            toast("Token revoked.");
           }}
         />
       )}

@@ -108,24 +108,29 @@ export function drawCrop(canvas: HTMLCanvasElement, picture: Picture, crop: Crop
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new PhotoError(UNREADABLE);
   const { x, y, size: side } = cropSquare(picture.width, picture.height, crop);
-  ctx.fillStyle = "#fff"; // transparent PNGs get a white background in the JPEG
+  ctx.fillStyle = "#fff"; // transparent PNGs get a white background
   ctx.fillRect(0, 0, size, size);
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = "high";
   ctx.drawImage(picture.source, x, y, side, side, 0, 0, size, size);
 }
 
-function toBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob | null> {
-  return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+function toBlob(canvas: HTMLCanvasElement, type: string, quality: number): Promise<Blob | null> {
+  return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 }
 
-/** The chosen square as a 512×512 JPEG under PHOTO_MAX_BYTES. */
+/** The chosen square as a 512×512 WebP (14.18; smaller for the same quality) under
+ *  PHOTO_MAX_BYTES, or a JPEG where the browser cannot write WebP (it then hands back
+ *  a PNG instead, which is checked by type). */
 export async function exportPhoto(picture: Picture, crop: Crop): Promise<File> {
   const canvas = document.createElement("canvas");
   drawCrop(canvas, picture, crop, PHOTO_SIZE);
-  for (const quality of [0.9, 0.82, 0.72, 0.6, 0.45]) {
-    const blob = await toBlob(canvas, quality);
-    if (blob && blob.size <= PHOTO_MAX_BYTES) return new File([blob], "photo.jpg", { type: "image/jpeg" });
+  for (const [type, name] of [["image/webp", "photo.webp"], ["image/jpeg", "photo.jpg"]] as const) {
+    for (const quality of [0.9, 0.82, 0.72, 0.6, 0.45]) {
+      const blob = await toBlob(canvas, type, quality);
+      if (!blob || blob.type !== type) break; // this browser cannot write this format
+      if (blob.size <= PHOTO_MAX_BYTES) return new File([blob], name, { type });
+    }
   }
   throw new PhotoError("Photo too large: it could not be made small enough. Try another photo.");
 }

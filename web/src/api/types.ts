@@ -47,6 +47,10 @@ export interface SignInProviders {
   google_domain: string | null;
   /** false: only the emergency admin account may still use a password. */
   password: boolean;
+  /** For the sign-in footer (14.18). */
+  version?: string;
+  release?: string | null;
+  support_email?: string | null;
 }
 
 /** Shown once: the web app turns the token into <app>/set-password#token=… */
@@ -582,6 +586,8 @@ export interface AboutInfo {
   environment: string;
   /** The web build the server serves (null in development), 14.17. */
   web_build?: string | null;
+  /** Who to contact for help (SUPPORT_EMAIL); null when unset. */
+  support_email?: string | null;
 }
 
 export interface GlossaryTerm {
