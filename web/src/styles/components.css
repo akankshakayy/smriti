@@ -44,9 +44,9 @@
   box-shadow: var(--clay-sm);
   cursor: pointer;
   transition:
-    transform 0.25s var(--ease-squish),
-    box-shadow 0.2s ease,
-    filter 0.2s ease;
+    transform var(--dur-3) var(--ease-squish),
+    box-shadow var(--dur-2) ease,
+    filter var(--dur-2) ease;
   white-space: nowrap;
 }
 
@@ -124,7 +124,7 @@
   color: var(--text);
   background: var(--surface-sunken);
   box-shadow: var(--clay-sunken);
-  transition: box-shadow 0.2s ease;
+  transition: box-shadow var(--dur-2) ease;
 }
 
 .input::placeholder {
@@ -437,9 +437,9 @@
   color: var(--text-muted);
   text-decoration: none;
   transition:
-    transform 0.25s var(--ease-squish),
-    background 0.2s ease,
-    color 0.2s ease;
+    transform var(--dur-3) var(--ease-squish),
+    background var(--dur-2) ease,
+    color var(--dur-2) ease;
 }
 
 .nav a:hover {
@@ -499,6 +499,17 @@
   margin-bottom: 28px;
 }
 
+/* An illustration at the right of a page header; hidden on phones to keep the page short. */
+.page-art {
+  margin-left: auto;
+}
+
+@media (max-width: 600px) {
+  .page-art {
+    display: none;
+  }
+}
+
 .page-title {
   font-size: clamp(28px, 3.4vw, 40px);
 }
@@ -517,7 +528,7 @@
   place-items: center;
   padding: 16px;
   background: rgba(14, 26, 21, 0.35);
-  animation: fade 0.2s ease;
+  animation: fade var(--dur-2) ease;
 }
 
 .modal {
@@ -525,7 +536,7 @@
   max-height: calc(100vh - 32px);
   overflow: auto;
   padding: 30px;
-  animation: pop 0.35s var(--ease-squish);
+  animation: pop var(--dur-3) var(--ease-squish);
 }
 
 @keyframes fade {
@@ -537,19 +548,20 @@
 @keyframes pop {
   from {
     opacity: 0;
-    transform: scale(0.92) translateY(12px);
+    transform: scale(0.97) translateY(8px);
   }
 }
 
 /* Entrance: cards rise in, staggered via --i. */
 .rise {
-  animation: rise 0.25s ease-out both;
-  animation-delay: calc(var(--i, 0) * 20ms);
+  animation: rise var(--dur-2) var(--ease-out) both;
+  animation-delay: calc(min(var(--i, 0), 6) * 25ms); /* at most 150 ms in */
 }
 
 @keyframes rise {
   from {
     opacity: 0;
+    transform: translateY(4px);
   }
 }
 
@@ -599,8 +611,8 @@
     transform: translateX(-105%);
     visibility: hidden;
     transition:
-      transform 0.2s ease-out,
-      visibility 0.2s;
+      transform var(--dur-2) ease-out,
+      visibility var(--dur-2);
   }
   .sidebar.open {
     transform: none;
@@ -738,7 +750,7 @@
 .level-meter > div {
   height: 100%;
   background: var(--violet);
-  transition: width 0.1s linear;
+  transition: width var(--dur-1) linear;
 }
 
 .notice {
@@ -834,7 +846,14 @@
   color: var(--text);
   background: var(--surface-raised);
   box-shadow: var(--clay);
-  animation: fade 0.15s ease-out;
+  animation: toast-in var(--dur-2) var(--ease-out);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 
 .toast-ok svg:first-child {
@@ -987,14 +1006,17 @@
   gap: 12px;
 }
 
-.tour-icon {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border-radius: var(--radius-md);
-  color: var(--accent-text);
-  background: var(--violet-soft);
+.tour-art {
+  display: flex;
+  justify-content: center;
+}
+
+/* Illustrations (components/Art.tsx): never wider than their box on a phone. */
+.art {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  flex: none;
 }
 
 .tour-title {
@@ -1051,4 +1073,103 @@
 .contact-link {
   color: var(--accent-text);
   overflow-wrap: anywhere;
+}
+
+/* Live waveform while recording (14.19). */
+.live-waveform {
+  display: block;
+  width: 100%;
+  margin: 4px 0 12px;
+}
+
+/* Processing timeline (14.19): visible on the meeting page while it is processed. */
+.timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.timeline-bar {
+  height: 8px;
+  margin: 12px 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+
+.timeline-bar > div {
+  height: 100%;
+  background: var(--violet);
+  transition: width var(--dur-3) var(--ease-out);
+}
+
+.timeline-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timeline-step {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 8px 0;
+}
+
+/* The line joining the steps. */
+.timeline-step:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: 15px;
+  top: 40px;
+  bottom: -8px;
+  width: 2px;
+  background: var(--surface-sunken);
+}
+
+.timeline-dot {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--text-muted);
+  background: var(--surface-sunken);
+}
+
+.timeline-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.timeline-text strong {
+  font-size: 16px;
+}
+
+.is-done .timeline-dot {
+  color: var(--on-strong);
+  background: var(--mint);
+}
+.is-running .timeline-dot {
+  color: var(--sky-text);
+  background: var(--sky-soft);
+}
+.is-waiting .timeline-dot {
+  color: var(--sun-text);
+  background: var(--sun-soft);
+}
+.is-failed .timeline-dot {
+  color: var(--danger-text);
+  background: var(--coral-soft);
+}
+.is-upcoming .timeline-text strong {
+  color: var(--text-muted);
 }

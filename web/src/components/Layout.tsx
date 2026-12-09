@@ -1,5 +1,5 @@
 import { Home, Inbox, LayoutGrid, ListChecks, LogOut, Menu, MessageCircleQuestion, RefreshCw, Search, Settings, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import * as api from "../api/endpoints";
@@ -15,7 +15,7 @@ import { GlobalSearch } from "./GlobalSearch";
 import { Toaster } from "./Toaster";
 import { tourKey, WelcomeTour } from "./WelcomeTour";
 import { ThemeToggle } from "./ThemeToggle";
-import { Logo } from "./ui";
+import { Loading, Logo } from "./ui";
 
 export function Layout() {
   const user = useUser();
@@ -219,7 +219,11 @@ export function Layout() {
             </button>
           </div>
         )}
-        <Outlet />
+        <div className="page-enter" key={location.pathname}>
+          <Suspense fallback={<Loading label="Loading" />}>
+            <Outlet />
+          </Suspense>
+        </div>
       </main>
 
       <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />

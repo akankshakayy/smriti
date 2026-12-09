@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
-from playwright.sync_api import Page, sync_playwright
+from playwright.sync_api import Browser, Page, sync_playwright
 
 WIDTHS = [360, 390, 768, 1024, 1440]
 OVERFLOW_WIDTHS = [360, 390]
@@ -86,7 +86,10 @@ def sign_in(page: Page, base: str, username: str, password: str, user_id: str) -
     page.get_by_label("Username or e-mail").fill(username)
     page.get_by_label("Password").fill(password)
     page.get_by_role("button", name=re.compile("sign in", re.I)).click()
-    page.wait_for_selector("nav", timeout=20_000)
+    # Signed in once a menu shows (the sidebar on wide screens, the bottom bar on phones).
+    page.wait_for_function(
+        "() => [...document.querySelectorAll('nav')].some((n) => n.offsetParent)", timeout=20_000
+    )
 
 
 def settle(page: Page) -> None:
@@ -206,6 +209,62 @@ def signin_shots(page: Page, base: str, out: Path) -> dict:
     return overflow
 
 
+# First-load budget (14.19): a mid-range Android phone on 4G, as Lighthouse's mobile
+# preset: CPU 4x slower, 1.6 Mbps down / 750 kbps up, 150 ms round trip, cold cache.
+BUDGET_MS = 2500
+SLOW_4G = {
+    "offline": False,
+    "latency": 150,
+    "downloadThroughput": 1_600_000 / 8,
+    "uploadThroughput": 750_000 / 8,
+}
+
+LCP = """
+() => new Promise((done) => {
+  let last = null;
+  new PerformanceObserver((list) => { for (const e of list.getEntries()) last = e; })
+    .observe({ type: "largest-contentful-paint", buffered: true });
+  setTimeout(() => {
+    const el = last && last.element;
+    const what = el ? `${el.tagName.toLowerCase()}.${el.className}`.slice(0, 60) : "";
+    const files = performance.getEntriesByType("resource")
+      .map((r) => `${Math.round(r.startTime)}-${Math.round(r.responseEnd)} ${r.name.split("/").pop().slice(0, 40)}`);
+    done({ ms: last ? last.startTime : 0, what, files });
+  }, 500);
+})
+"""
+
+
+def first_load(
+    browser: Browser, base: str, path: str, sign_in_as: tuple[str, str, str] | None
+) -> dict:
+    """Largest contentful paint of a cold load of `path` on a throttled phone."""
+    context = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2,
+                                  is_mobile=True, has_touch=True)  # fmt: skip
+    page = context.new_page()
+    if sign_in_as:  # sign in unthrottled, then measure a cold reload of the page
+        sign_in(page, base, *sign_in_as)
+    cdp = context.new_cdp_session(page)
+    cdp.send("Network.enable")
+    cdp.send("Network.setCacheDisabled", {"cacheDisabled": True})
+    cdp.send("Network.emulateNetworkConditions", SLOW_4G)
+    cdp.send("Emulation.setCPUThrottlingRate", {"rate": 4})
+    page.goto(base + path, wait_until="load")
+    with contextlib.suppress(Exception):
+        page.wait_for_load_state("networkidle", timeout=15_000)
+    lcp_entry = page.evaluate(LCP)
+    lcp = lcp_entry["ms"]
+    nav = page.evaluate(
+        "() => { const n = performance.getEntriesByType('navigation')[0];"
+        " return { load: n.loadEventEnd, bytes: performance.getEntriesByType('resource')"
+        ".reduce((s, r) => s + (r.transferSize || 0), n.transferSize || 0) }; }"
+    )
+    context.close()
+    return {"path": path, "lcp_ms": round(lcp), "load_ms": round(nav["load"]),
+            "kb": round(nav["bytes"] / 1024), "ok": 0 < lcp <= BUDGET_MS,
+            "largest": lcp_entry["what"], "files": lcp_entry["files"]}  # fmt: skip
+
+
 def site_checks(page: Page, base: str) -> dict:
     page.goto(base + "/robots.txt")
     robots = page.inner_text("body") if page.url.endswith("robots.txt") else ""
@@ -238,6 +297,11 @@ def problems(pages: list[dict], site: dict) -> list[str]:
             out.append(f"{where}: sideways scroll {p['overflow']}")
         if not p["title"] or p["title"].strip().lower() == "smriti":
             out.append(f"{where}: no page title ({p['title']!r})")
+    for load in site.get("first_load", []):
+        if not load["ok"]:
+            out.append(
+                f"site: first load of {load['path']} over {BUDGET_MS} ms on a phone over 4G: {load['lcp_ms']} ms ({load['largest']})"
+            )
     if site.get("signin_overflow"):
         out.append(f"site: sign-in page sideways scroll {site['signin_overflow']}")
     for key in ("robots_disallows_all", "noindex", "description", "og_image"):
@@ -263,6 +327,12 @@ def main() -> int:
         site["signin_overflow"] = (
             {} if args.no_shots else signin_shots(browser.new_page(), args.base_url, args.out)
         )
+        member = ("qa-member", seed["password"], seed["member_id"])
+        site["first_load"] = [
+            first_load(browser, args.base_url, "/", None),  # the sign-in page
+            first_load(browser, args.base_url, "/", member),  # My Smriti
+            first_load(browser, args.base_url, f"/conversations/{seed['meetings'][0]}", member),
+        ]
         pages: list[dict] = []
         for role, user in (("member", "qa-member"), ("admin", "qa-admin")):
             context = browser.new_context()

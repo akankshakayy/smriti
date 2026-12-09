@@ -6,6 +6,7 @@ import type { Conversation, ReceivedChunks } from "../api/types";
 import { formatBytes, formatTimestamp } from "../lib/format";
 import { ChunkUploader, type UploaderState } from "../lib/chunkUploader";
 import { ErrorAlert } from "./ui";
+import { LiveWaveform } from "./LiveWaveform";
 
 /** The recording notice; its version is stored with the consent. */
 export const NOTICE_VERSION = "web-recorder-1";
@@ -53,6 +54,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [deviceId, setDeviceId] = useState<string>("");
   const [level, setLevel] = useState(0);
+  const [analyser, setAnalyser] = useState<AnalyserNode>();
   const [elapsed, setElapsed] = useState(0);
   const [silent, setSilent] = useState(false);
   const [informed, setInformed] = useState(false);
@@ -85,6 +87,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
       void audio.current.context.close();
       audio.current = undefined;
     }
+    setAnalyser(undefined);
     stream.current?.getTracks().forEach((t) => t.stop());
     stream.current = undefined;
   }, []);
@@ -116,6 +119,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
     const analyser = context.createAnalyser();
     analyser.fftSize = 2048;
     context.createMediaStreamSource(media).connect(analyser);
+    setAnalyser(analyser);
     const samples = new Float32Array(analyser.fftSize);
     lastSound.current = Date.now();
     const timer = window.setInterval(() => {
@@ -290,6 +294,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
           </button>
         )}
       </div>
+      {recording && <LiveWaveform analyser={analyser} />}
 
       {silent && recording && (
         <div className="alert" role="alert" style={{ marginTop: 12 }}>

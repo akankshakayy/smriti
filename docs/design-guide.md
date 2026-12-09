@@ -55,12 +55,19 @@ Calm, clear, trustworthy: a work tool people use daily for important information
 - Purposeful only: page/tab transitions, sheets sliding in, list items easing in, tap feedback.
 - 150–250 ms, ease-out. Nothing loops inside the app except a recording waveform or progress indicator.
 - Everything off when prefers-reduced-motion is set.
+- In code (14.19): the tokens `--dur-1` (150 ms), `--dur-2` (200 ms), `--dur-3` (250 ms) and `--ease-out` in `web/src/styles/motion.css`; pages ease in (`.page-enter`), meeting tabs fade (`.tab-enter`), buttons press to 98 %. `styles/motion.test.ts` fails on any one-off transition over 250 ms, any loop other than the status, loading and recording indicators, or a missing reduced-motion block.
+- The live waveform while recording (`components/LiveWaveform.tsx`) is decoration next to the level meter: hidden from screen readers and not drawn with reduced motion.
 
 ## Content
 - Plain, short words. Buttons say what they do ("Save photo", not "Submit").
 - Every action gives feedback (toast); every error says what happened and what to do.
 - Empty states: a small original illustration, one sentence, one action.
+- Illustrations live in `web/src/components/Art.tsx`: flat line drawings in the palette tokens (bottle green ink, soft green fills, a vermillion dot only for "live"), 160×120, `aria-hidden`. Used in empty states (`<Empty art={…}>`), the 404 page, the first-run tour and My voice. Draw new ones the same way; no stock or copied art.
 - Never show real meeting content in demos, screenshots or the landing page; use made-up sample data.
+
+## Performance budget
+- First load under 2.5 s (largest contentful paint) on a mid-range Android phone over 4G: CPU 4× slower, 1.6 Mbps, 150 ms round trip, cold cache. `make qa-app-check` measures the sign-in page, My Smriti and a meeting page and fails above it.
+- Pages load their code when first opened (`React.lazy` in `App.tsx`; the page the browser opened is fetched next to the sign-in check, and a meeting page's Devanagari font with it); the web build is gzip-compressed (API answers are not). Keep the sign-in page and My Smriti in the main file light: a new heavy library goes in a lazy chunk.
 
 ## Landing / sign-in page only
 - Showpiece visuals are allowed here: before/after hero, feature accordion, subtle parallax, within the performance budget and off with reduced motion.

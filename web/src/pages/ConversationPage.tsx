@@ -46,6 +46,8 @@ import { displayStatus, hasText, MEETING_LABEL, pipelineStatus, shouldPoll, stag
 import { useAsync, useInterval } from "../lib/useAsync";
 import { usePageTitle } from "../lib/title";
 import { toast, toastError } from "../lib/toast";
+import { ActionsArt, QuietArt } from "../components/Art";
+import { ProcessingTimeline } from "../components/ProcessingTimeline";
 
 export function ConversationPage() {
   const { id = "" } = useParams();
@@ -301,10 +303,12 @@ export function ConversationPage() {
         )}
       </div>
 
+      {running && jobs.data && <ProcessingTimeline status={jobs.data} />}
+
       {tabs.length > 1 && <MeetingTabs tabs={tabs} current={tab} onChange={setTab} />}
 
       <div className="detail">
-        <div className="stack" style={{ gap: 20, minWidth: 0 }}>
+        <div className="stack tab-enter" key={tab} style={{ gap: 20, minWidth: 0 }}>
           {tab === "transcript" && (
             <>
               {status !== "awaiting_audio" && (
@@ -317,7 +321,7 @@ export function ConversationPage() {
                     <UploadPanel conversation={c} tracks={trackList} onChange={reloadAll} />
                   </>
                 ) : (
-                  <Empty icon={<AudioLines size={30} />} title="Waiting for audio">
+                  <Empty art={<QuietArt />} title="Waiting for audio">
                     The meeting's audio hasn't been uploaded yet.
                   </Empty>
                 ))}
@@ -372,7 +376,7 @@ export function ConversationPage() {
                       />
                     </>
                   ) : segments.data ? (
-                    <Empty icon={<FileText size={30} />} title="No speech found">
+                    <Empty art={<QuietArt />} title="No speech found">
                       The recognizer didn't find any speech in this recording.
                     </Empty>
                   ) : (
@@ -398,7 +402,7 @@ export function ConversationPage() {
               ) : summaryActionItems > 0 ? (
                 <SummaryPanel kind="action_item" {...summaryProps} />
               ) : actionPoints.data ? (
-                <Empty icon={<ListChecks size={30} />} title="No action points">
+                <Empty art={<ActionsArt />} title="No action points">
                   Nothing in this meeting was found to be a task for someone.
                 </Empty>
               ) : (

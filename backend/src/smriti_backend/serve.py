@@ -15,6 +15,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from starlette.exceptions import HTTPException
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
 from starlette.types import Scope
@@ -70,7 +71,11 @@ def create_served_app(web_dir: Path | None) -> FastAPI:
     outer = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     outer.mount("/api", create_app())
     if web_dir is not None and (web_dir / "index.html").is_file():
-        outer.mount("/", SinglePageApp(directory=web_dir, html=True), name="web")
+        # The web build is compressed (14.19, first load on a phone over 4G: the main
+        # script goes from about 560 KB to about 170 KB). API responses are not: they
+        # carry tokens next to text people typed, which compression could leak (BREACH).
+        web = SinglePageApp(directory=web_dir, html=True)
+        outer.mount("/", GZipMiddleware(web, minimum_size=1024), name="web")
     # The web pages' policy; /api responses already carry the API's own (stricter) one.
     outer.add_middleware(
         SecurityHeaders,
