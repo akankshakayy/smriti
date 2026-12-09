@@ -28,6 +28,10 @@ class Model:
     sha256: str
     # The file this download provides, relative to the destination directory.
     installed: str
+    # Known later uploads of the same file under the same URL: their sha256 -> how many
+    # bytes were appended to the pinned file. Such a download is accepted only if
+    # cutting those bytes gives back exactly the pinned file (`sha256`).
+    appended: tuple[tuple[str, int], ...] = ()
 
 
 MODELS = [
@@ -41,6 +45,11 @@ MODELS = [
         url=f"{RELEASES}/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
         sha256="e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012",
         installed="wespeaker_en_voxceleb_resnet34_LM.onnx",
+        # Re-uploaded upstream (seen 2026-12-09): the same model with one ONNX metadata
+        # entry appended (feature_normalize_type = global-mean, 39 bytes). sherpa-onnx
+        # reads that key, and every voiceprint was made without it, so the pinned bytes
+        # are restored: same weights, same behaviour.
+        appended=(("ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b", 39),),
     ),
 ]
 
@@ -66,6 +75,22 @@ def fetch(url: str, target: Path, attempts: int = 5) -> None:
             time.sleep(2 * attempt)
 
 
+def verify(model: Model, download: Path) -> None:
+    """The pinned file, or a known re-upload cut back to exactly the pinned file;
+    anything else stops the install."""
+    actual = sha256_of(download)
+    if actual == model.sha256:
+        return
+    extra = dict(model.appended).get(actual)
+    if extra is not None:
+        with download.open("r+b") as f:
+            f.truncate(download.stat().st_size - extra)
+        if sha256_of(download) == model.sha256:
+            print(f"  known re-upload: {extra} appended bytes removed, pinned file restored")
+            return
+    raise SystemExit(f"error: {download.name} has sha256 {actual}, expected {model.sha256}")
+
+
 def install(model: Model, dest: Path) -> None:
     if (dest / model.installed).exists():
         print(f"ok       {model.installed}")
@@ -74,9 +99,7 @@ def install(model: Model, dest: Path) -> None:
         download = Path(tmp) / model.url.rsplit("/", 1)[1]
         print(f"fetching {model.url}")
         fetch(model.url, download)
-        actual = sha256_of(download)
-        if actual != model.sha256:
-            raise SystemExit(f"error: {download.name} has sha256 {actual}, expected {model.sha256}")
+        verify(model, download)
         dest.mkdir(parents=True, exist_ok=True)
         if download.name.endswith(".tar.bz2"):
             with tarfile.open(download) as archive:
