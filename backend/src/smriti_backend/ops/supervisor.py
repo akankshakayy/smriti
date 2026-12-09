@@ -133,6 +133,21 @@ def run_one_shot(delay: float) -> None:
         logger.exception("roman view backfill failed")
 
 
+def run_voice_check(delay: float) -> None:
+    """Voice enrollment and matching checks (10.40-10.42), after `delay` seconds (the
+    previous release's worker is gone by then). Numbers only in the log; may wait
+    hours for the re-run to finish, so it has its own thread."""
+    time.sleep(delay)
+    try:
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.jobs import get_job_queue
+        from smriti_backend.ops.voice_check import run_voice_check as check
+
+        check(get_sessionmaker(), get_job_queue(), get_settings())
+    except Exception:
+        logger.exception("voice check failed")
+
+
 def backfill_metrics() -> None:
     """Transcription numbers for raw versions made before they were collected (the
     deployment has no shell to run `smriti_worker backfill-metrics`). Never stops
@@ -333,6 +348,9 @@ def main() -> int:
     record_cloud_llm_default()
     threading.Thread(
         target=run_one_shot, args=(settings.ops_delay_seconds,), name="ops", daemon=True
+    ).start()
+    threading.Thread(
+        target=run_voice_check, args=(settings.ops_delay_seconds,), name="voice-check", daemon=True
     ).start()
 
     children = {

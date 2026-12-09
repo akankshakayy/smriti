@@ -459,7 +459,7 @@ export const splitSpeaker = (id: string, label: string, segmentIds: string[]) =>
 export const setExpectedSpeakers = (id: string, expected: number | null) =>
   request<SpeakerEditorView>(`/conversations/${id}/expected-speakers`, { method: "PUT", json: { expected_speakers: expected } });
 
-/** Re-identify speakers (10.20): diarize again into exactly `n` speakers, no re-transcription. */
+/** Re-identify speakers (10.20): diarize again with `n` speakers as the target (never a cap, 10.42), no re-transcription. */
 export const reidentifySpeakers = (id: string, n: number) =>
   request<{ conversation_id: string; job_id: string; num_speakers: number }>(`/conversations/${id}/speakers/reidentify`, {
     method: "POST",

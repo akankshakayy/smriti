@@ -437,9 +437,13 @@ def enroll_voice(
     try:
         with storage.open(key) as f:
             pcm = decode(crypto.decrypt(f.read(), user_id, settings))
+        # One recording, measured whole; past VOICE_ENROLL_MAX_SECONDS trimmed, never split.
+        received = len(pcm) / SAMPLE_RATE
         pcm = pcm[: int(settings.voice_enroll_max_seconds * SAMPLE_RATE)]
         spans = detect(pcm)
         metrics = measure(pcm, spans)
+        metrics["recording_seconds"] = round(received, 1)
+        metrics["used_seconds"] = round(len(pcm) / SAMPLE_RATE, 1)
         seconds = float(metrics["speech_seconds"] or 0)
         quality, error = judge(metrics, settings)
         if error is None:

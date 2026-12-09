@@ -6,7 +6,7 @@ working directory. Every variable here must also appear in `.env.example`.
 
 import os
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -222,6 +222,15 @@ class Settings(BaseSettings):
     # One-time: queue failed or cancelled stages of one meeting again, e.g.
     # {"conversation_id": "...", "stages": ["summarize"]} (once, audited).
     ops_run_stages: str | None = None
+    # One-time voice checks at start-up (ops/voice_check.py; numbers only in the log):
+    # 10.41: one in-app re-record notice to everyone who tried to enroll and never got an
+    # accepted voiceprint (once, audited); 10.40: re-run voice matching on the operator's
+    # meetings since this day (once per day, audited), with a report before and after;
+    # 10.42: the meeting with this title (operator organization): its speakers, and
+    # Re-identify with its saved speaker count if that has not run since it was saved.
+    ops_voice_rerecord_notice: bool = False
+    ops_rerun_voice_matching_since: date | None = None
+    ops_reidentify_meeting: str | None = None
     # Seconds after start-up before it runs (the previous release is gone by then).
     ops_delay_seconds: float = Field(default=300.0, ge=0)
     # sarvam: the API key (git-ignored .env, like every secret), base URL, model and

@@ -406,6 +406,30 @@ def test_a_too_short_recording_fails_with_a_reason_and_is_deleted(
     assert last["status"] == "failed" and "at least 5 s" in last["error"]
 
 
+@pytest.mark.parametrize("seconds", [35.0, 78.0, 120.0, 150.0])
+def test_a_long_recording_is_measured_whole_and_trimmed_never_split(
+    seconds: float,
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    """10.41: one recording of any length is one enrollment; speech is measured across
+    all of it; past VOICE_ENROLL_MAX_SECONDS it is trimmed, never split into parts."""
+    person = world["outsider"]
+    limit = get_settings().voice_enroll_max_seconds
+    assert _record(client, person, 200, seconds, "replace") == 202
+    assert _process(sessions, storage, person) == "done"
+    with sessions() as db:
+        rows = db.scalars(select(VoiceEnrollment).where(VoiceEnrollment.user_id == person.id)).all()
+        assert len(rows) == 1  # never parts
+        metrics = rows[0].quality_metrics or {}
+        assert rows[0].quality == "accepted"
+        assert metrics["recording_seconds"] == seconds
+        assert metrics["used_seconds"] == min(seconds, limit)
+        assert metrics["speech_seconds"] == min(seconds, limit)
+
+
 def _record(client: TestClient, person: Actor, tone: int, seconds: float, kind: str) -> int:
     version = client.get("/me/voice/consent", headers=person.headers).json()["version"]
     return client.post(
@@ -839,7 +863,7 @@ def test_the_number_of_speakers_is_set_by_editors_and_audited(
         assert entry.details == {"from": None, "to": 4}
 
 
-def test_reidentify_queues_an_exact_diarization_once_for_editors(
+def test_reidentify_queues_a_diarization_with_the_target_once_for_editors(
     client: TestClient, world: dict[str, Any], sessions: sessionmaker[Session]
 ) -> None:
     cid = world["cid"]

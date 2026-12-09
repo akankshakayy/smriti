@@ -21,7 +21,7 @@ p0 = [
   "10.22", "10.23", "10.24", "10.25", "10.26", "10.27",  # live, on-prem LLM, faster, eval
   "10.28", "10.29", "10.30", "10.31", "10.32",  # Indic default, script views, matching, attendees, cloud from a date
   "10.33", "10.34", "10.35", "17.9",            # language options, fewer tokens, cloud summaries for all meetings, fresh web app on phones
-  "10.36", "10.37", "10.38", "10.39", "10.40",  # voice matching and transcript precision
+  "10.36", "10.37", "10.38", "10.39", "10.40", "10.41", "10.42",  # voice matching and transcript precision
   "4.11",                                           # transcription fallback
   "4.12", "4.13", "4.14", "4.15", "4.16", "4.17",   # open-source speech-to-text plan, speaker identification
   "5.8",                                            # development-only cloud providers
@@ -245,6 +245,8 @@ p0 = [
 "10.38" = { outcome = "Voice matching learns from every confirmed meeting and stays above 98% precision", name = "Learn from confirmations and corrections, with versioned voiceprints and weekly recalibration", notes = "reports/2026-12-07-voice-learning.md" }
 "10.39" = { outcome = "Admins see how precise voice suggestions are and why speakers stay unknown", name = "Show voice matching quality on the performance dashboard" }
 "10.40" = { outcome = "Recent meetings re-matched with the new rules", name = "Re-run voice matching on 2/12/26 and every meeting since" }
+"10.41" = { outcome = "Long voice recordings are accepted as one recording; affected colleagues asked to record again", name = "Fix long voice recordings rejected as too short" }
+"10.42" = { outcome = "We know whether voice matching works for Eko, before and after re-running it", name = "Check that voice matching works (Eko report, 1/12/26 speakers)" }
 
 # Phase 11
 "11.1" = { name = "Question-answering assistant built on the recorded AI steps", notes = "reports/2026-11-22-qa-agent.md" }

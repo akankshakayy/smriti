@@ -121,7 +121,7 @@ describe("AttendeesPanel", () => {
     await userEvent.click(screen.getByRole("button", { name: /Re-identify speakers/ }));
     await waitFor(() => expect(calls.at(-1)!.url).toMatch(/\/speakers\/reidentify$/));
     expect(JSON.parse(calls.at(-1)!.body!)).toEqual({ num_speakers: 5 });
-    expect(await screen.findByText(/Re-identifying into 5 speakers/)).toBeInTheDocument();
+    expect(await screen.findByText(/Re-identifying speakers \(target 5\)/)).toBeInTheDocument();
     expect(onReidentify).toHaveBeenCalled();
   });
 
