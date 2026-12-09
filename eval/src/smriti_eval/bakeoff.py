@@ -67,9 +67,25 @@ def transcript_changes(summary: dict[str, Any], segments: list[dict[str, Any]]) 
     return reasons
 
 
-def fetch(conversation_id: str | None, username: str, api_base: str = DEFAULT_API) -> Path:
+SESSION_HELP = (
+    "In the browser where you are signed in to Smriti: DevTools (F12) > Application >\n"
+    "Session storage > the Smriti site > copy the value of `smriti.refresh`.\n"
+    "That tab will be signed out afterwards (sign in again there)."
+)
+
+
+def fetch(
+    conversation_id: str | None,
+    username: str,
+    api_base: str = DEFAULT_API,
+    session: bool = False,
+) -> Path:
     api = Api(api_base)
-    api.login(username, getpass.getpass("password (not shown, not stored): "))
+    if session:
+        print(SESSION_HELP)
+        api.use_session(getpass.getpass("browser session token (not shown, not stored): "))
+    else:
+        api.login(username, getpass.getpass("password (not shown, not stored): "))
     me = api.get("/auth/me")
     cid = conversation_id or pick_meeting(api, me)
     conversation = api.get(f"/conversations/{cid}")
@@ -113,9 +129,11 @@ def fetch(conversation_id: str | None, username: str, api_base: str = DEFAULT_AP
     return out
 
 
-def main_fetch(conversation_id: str | None, username: str, api_base: str) -> int:
+def main_fetch(
+    conversation_id: str | None, username: str, api_base: str, session: bool = False
+) -> int:
     try:
-        fetch(conversation_id, username, api_base)
+        fetch(conversation_id, username, api_base, session)
     except BakeoffStop as stop:
         print(f"STOP: {stop}")
         return 2

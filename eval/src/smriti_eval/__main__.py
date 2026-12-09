@@ -597,6 +597,9 @@ def main() -> int:
     bfetch.add_argument("conversation_id", nargs="?", help="default: your newest suitable one")
     bfetch.add_argument("--user", default="akanksha", help="your Smriti username")
     bfetch.add_argument("--api", default="https://indev.eko.in/smriti/api")
+    bfetch.add_argument(
+        "--session", action="store_true", help="sign in with your browser session, not a password"
+    )
     brun = commands.add_parser("bakeoff-run", help="0.2.4: production stages with an open model")
     brun.add_argument("conversation_id")
     brun.add_argument("--model", required=True, choices=["gpt-oss-20b", "sarvam-30b"])
@@ -713,7 +716,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         if args.command == "bakeoff-fetch":
             from smriti_eval.bakeoff import main_fetch
 
-            return main_fetch(args.conversation_id, args.user, args.api)
+            return main_fetch(args.conversation_id, args.user, args.api, args.session)
         if args.command == "bakeoff-run":
             from smriti_eval import bakeoff_run
 

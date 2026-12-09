@@ -111,3 +111,25 @@ def test_report_numbers_and_blind_page(tmp_path: Path) -> None:
     assert "Invented" not in page  # unsupported items are not shown, as in production
     bakeoff_report.build("m", tmp_path)
     assert json.loads((tmp_path / "review-key.json").read_text()) == key  # stable order
+
+
+def test_session_sign_in_uses_the_refresh_endpoint() -> None:
+    """--session: the browser's refresh token (pasted, quotes allowed) gives an access
+    token through /auth/refresh; no password is sent."""
+    import io
+
+    from smriti_eval.golden_meetings import Api
+
+    sent = []
+
+    def fake_urlopen(request: object, timeout: float) -> object:
+        sent.append((request.full_url, json.loads(request.data)))  # type: ignore[attr-defined]
+        return io.BytesIO(b'{"access_token": "synthetic-access"}')
+
+    api = Api("https://example.invalid/api")
+    with mock.patch("urllib.request.urlopen", fake_urlopen):
+        api.use_session(' "synthetic-refresh"\n')
+    assert sent == [
+        ("https://example.invalid/api/auth/refresh", {"refresh_token": "synthetic-refresh"})
+    ]
+    assert api.token == "synthetic-access"
