@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, create_engine, make_url, text
+from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 import smriti_backend.models  # noqa: F401  (registers all models on Base.metadata)
@@ -42,15 +42,20 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 @pytest.fixture(scope="session")
 def test_engine() -> Iterator[Engine]:
-    """A throwaway database next to the dev one, built by the real migrations."""
+    """A throwaway database next to the dev one, built by the real migrations.
+
+    Plan 3.11: created, migrated and dropped by the scratch role (no rights on the
+    development database), from the template that has the extensions, and only
+    through ops.db_guard (which refuses any name but a scratch one)."""
+    from smriti_backend.ops.db_guard import drop_database, recreate_database
+    from smriti_backend.ops.scratch_db import TEMPLATE, scratch_admin_url, scratch_url
+
     settings = get_settings()
     name = f"{settings.postgres_db}_test"
-    admin = create_engine(settings.database_url, isolation_level="AUTOCOMMIT")
-    with admin.connect() as conn:
-        conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
-        conn.execute(text(f'CREATE DATABASE "{name}"'))
+    admin_url = scratch_admin_url(settings)
+    recreate_database(admin_url, name, template=TEMPLATE, backup=False)
 
-    engine = create_engine(make_url(settings.database_url).set(database=name))
+    engine = create_engine(scratch_url(name, settings))
     config = Config(str(ALEMBIC_INI))
     with engine.begin() as conn:
         config.attributes["connection"] = conn
@@ -58,16 +63,18 @@ def test_engine() -> Iterator[Engine]:
     yield engine
 
     engine.dispose()
+    admin = create_engine(admin_url, isolation_level="AUTOCOMMIT")
     with admin.connect() as conn:
-        conn.execute(text(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'))
+        drop_database(conn, name)
     admin.dispose()
 
 
 @pytest.fixture
 def sessions(test_engine: Engine) -> Iterator[sessionmaker[Session]]:
-    tables = ", ".join(t.name for t in Base.metadata.sorted_tables)
+    from smriti_backend.ops.db_guard import truncate_tables
+
     with test_engine.begin() as conn:
-        conn.execute(text(f"TRUNCATE {tables} CASCADE"))
+        truncate_tables(conn, [t.name for t in Base.metadata.sorted_tables])
         # The operator organization the migration creates ("Eko", plan 22.1).
         conn.execute(
             text(

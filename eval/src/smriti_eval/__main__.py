@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from smriti_backend.db import get_sessionmaker
-from smriti_backend.settings import get_settings
+from smriti_backend.settings import get_settings, set_env_before_settings
 from smriti_backend.storage import get_storage
 from smriti_eval import actions_eval, answer_eval, asr_eval, golden_pack, qa_eval
 from smriti_eval.drafts import DraftError, write_draft
@@ -68,14 +68,11 @@ LLM_PROVIDERS = ("ollama", "vllm", "claude_cli")
 
 def use_llm_provider(provider: str | None) -> None:
     """Run the LLM suites with `provider`: every component (gateway, agent tools,
-    cloud scope) reads the same settings, so the override goes in the environment."""
+    cloud scope) reads the same settings, so the override goes in the environment,
+    before anything reads settings (refused after: plan 3.11)."""
     if not provider:
         return
-    from smriti_backend.llm import get_gateway
-
-    os.environ["LLM_PROVIDER"] = provider
-    get_settings.cache_clear()
-    get_gateway.cache_clear()
+    set_env_before_settings("LLM_PROVIDER", provider)
     print(f"LLM provider: {provider}")
 
 
@@ -637,6 +634,7 @@ def main() -> int:
     draft.add_argument("conversation_id", type=uuid.UUID)
     draft.add_argument("sample_name")
     args = parser.parse_args()
+    use_llm_provider(getattr(args, "llm_provider", None))  # before settings are read
     logging.basicConfig(
         level=get_settings().log_level, format="%(levelname)s %(name)s: %(message)s"
     )
@@ -679,7 +677,6 @@ def _print_coverage() -> None:
 
 def _dispatch(args: argparse.Namespace) -> int:
     try:
-        use_llm_provider(getattr(args, "llm_provider", None))
         if args.command == "asr":
             return _asr(
                 args.sample, args.include_drafts, args.asr_provider, args.normalize, args.diarizer

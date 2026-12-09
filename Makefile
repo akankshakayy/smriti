@@ -1,4 +1,4 @@
-.PHONY: up down migrate dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-sarvam eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check notices notices-check qa-photos qa-photo-check
+.PHONY: up down migrate db-backup db-scratch-setup dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-sarvam eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check notices notices-check qa-photos qa-photo-check
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -14,8 +14,18 @@ up: .env
 down:
 	docker compose down
 
+# Every migration first dumps the dev database when a migration is pending (plan 3.11).
 migrate: .env
+	uv run python -m smriti_backend.ops.dev_backup --if-pending
 	uv run alembic -c backend/alembic.ini upgrade head
+
+# Dump the dev database into backups/dev-db/ (git-ignored), keeping the newest 7.
+db-backup: .env
+	uv run python -m smriti_backend.ops.dev_backup
+
+# Once per machine: the scratch role for test and bake-off databases (no rights on dev).
+db-scratch-setup: .env
+	uv run python -m smriti_backend.ops.scratch_db
 
 # Everything in one terminal: Postgres, pending migrations, then backend + worker + web
 # with labelled logs. Ctrl+C stops them; Postgres keeps running.

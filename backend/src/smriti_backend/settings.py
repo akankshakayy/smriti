@@ -4,6 +4,7 @@ Values come from environment variables, falling back to a `.env` file in the
 working directory. Every variable here must also appear in `.env.example`.
 """
 
+import os
 import uuid
 from datetime import datetime
 from functools import lru_cache
@@ -52,6 +53,10 @@ class Settings(BaseSettings):
     postgres_db: str = "smriti"
     postgres_user: str = "smriti"
     postgres_password: SecretStr
+    # Throwaway databases (tests, bake-off) under their own role with no rights on
+    # the development database (plan 3.11, `make db-scratch-setup`; local only).
+    scratch_postgres_user: str = "smriti_scratch"
+    scratch_postgres_password: SecretStr | None = None
 
     # Signs access tokens. Generate one with:
     #   python -c "import secrets; print(secrets.token_urlsafe(48))"
@@ -711,3 +716,20 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()  # type: ignore[call-arg]  # required fields come from the environment
+
+
+class SettingsAlreadyReadError(RuntimeError):
+    """The environment was to change after settings had been read and cached."""
+
+
+def set_env_before_settings(key: str, value: str) -> None:
+    """The only way code outside tests changes the environment (plan 3.11): refused
+    once get_settings() has run, because everything built from the cached settings
+    (engine, storage, gateway) would keep the old values. A script that needs other
+    settings (another database) builds its own `Settings(...)` instead.
+    backend/tests/test_no_environ_writes.py checks no other code writes os.environ."""
+    if get_settings.cache_info().currsize:
+        raise SettingsAlreadyReadError(
+            f"{key} must be set before settings are read; build a Settings(...) instead"
+        )
+    os.environ[key] = value

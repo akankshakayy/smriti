@@ -72,6 +72,7 @@ RUN mkdir -p /data/storage /data/tmp /backups /home/app \
 
 ENV PATH=/app/.venv/bin:${PATH} \
     SMRITI_ROOT=/app \
+    SMRITI_IN_CONTAINER=1 \
     WEB_DIST_DIR=/app/web-dist \
     HOME=/home/app \
     TMPDIR=/data/tmp \
