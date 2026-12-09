@@ -601,6 +601,8 @@ def main() -> int:
     brun.add_argument("conversation_id")
     brun.add_argument("--model", required=True, choices=["gpt-oss-20b", "sarvam-30b"])
     brun.add_argument("--import-only", action="store_true", help="only build the scratch copy")
+    report = commands.add_parser("bakeoff-report", help="bake-off numbers and blind review page")
+    report.add_argument("conversation_id")
     clips = commands.add_parser("golden-clips", help="cut 2-5 minute clips from fetched meetings")
     clips.add_argument("spec", nargs="+", help="<conversation id>=<number of clips>")
     gdraft = commands.add_parser("golden-draft", help="add on-prem recognizer drafts to samples")
@@ -717,11 +719,17 @@ def _dispatch(args: argparse.Namespace) -> int:
 
             if args.import_only:
                 folder = bakeoff_run.BAKEOFF_DIR / args.conversation_id
-                bakeoff_run.configure(args.conversation_id, args.model, folder / "scratch-test")
-                bakeoff_run.recreate_database()  # the scratch database only (refuses others)
-                print("imported", bakeoff_run.import_meeting(folder))
+                settings = bakeoff_run.bakeoff_settings(
+                    args.conversation_id, args.model, folder / "scratch-test"
+                )
+                scratch = bakeoff_run.prepare(settings)  # the scratch database only
+                print("imported", bakeoff_run.import_meeting(folder, scratch))
                 return 0
             return bakeoff_run.main_run(args.conversation_id, args.model)
+        if args.command == "bakeoff-report":
+            from smriti_eval.bakeoff_report import main as report_main
+
+            return report_main(args.conversation_id)
         if args.command == "golden-fetch":
             from smriti_eval.golden_meetings import fetch as fetch_meetings
 

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>__TITLE__</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#f4f1ea;color:#222}
+header{padding:10px 16px;background:#e9e4d8;display:flex;gap:12px;align-items:center}
+main{display:grid;grid-template-columns:1fr 1fr 1fr 1.1fr;gap:10px;padding:10px;height:calc(100vh - 56px)}
+section{overflow:auto;background:#fbfaf6;border:1px solid #d8d2c4;border-radius:6px;padding:8px}
+h2{margin:4px 0 8px;font-size:18px}h3{font-size:13px;text-transform:uppercase;color:#665;margin:12px 0 4px}
+.item{border-top:1px solid #e6e0d4;padding:6px 0}.meta{font-size:12px;color:#665}
+.cite{font-size:12px;margin-right:4px;color:#1d4f91;cursor:pointer;text-decoration:underline}
+.marks button{font-size:12px;margin-right:4px;border:1px solid #bbb;background:#fff;border-radius:4px;padding:2px 6px}
+.marks button.on{background:#244;color:#fff}.seg{padding:3px 4px;font-size:13px;border-radius:4px}
+.seg.hit{background:#ffe9a8}.seg .who{font-weight:600;margin-right:4px}.unclear{color:#999}
+.reveal{font-weight:600;color:#7a2d00}
+</style></head><body>
+<header><b>Blind review</b><span>Mark every item; marks stay in this browser.</span>
+<button id="export">Download marks</button><button id="reveal">Reveal</button>
+<span id="tally" class="meta"></span></header>
+<main id="main"></main>
+<script>
+const DATA = __DATA__;
+const store = "bakeoff-marks-" + DATA.segments.length + "-" + (DATA.segments[0]||{}).id;
+const marks = JSON.parse(localStorage.getItem(store) || "{}");
+const KINDS = ["point","decision","commitment","action_item"];
+const main = document.getElementById("main");
+function el(tag, cls, text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e;}
+function jump(ids){document.querySelectorAll(".seg.hit").forEach(e=>e.classList.remove("hit"));
+  ids.forEach((id,i)=>{const s=document.getElementById("s-"+id);if(s){s.classList.add("hit");if(!i)s.scrollIntoView({block:"center"});}});}
+function tally(){const c={correct:0,partly:0,wrong:0};Object.values(marks).forEach(v=>c[v]=(c[v]||0)+1);
+  document.getElementById("tally").textContent=`marked ${Object.keys(marks).length}: ${c.correct} correct, ${c.partly} partly, ${c.wrong} wrong`;}
+for (const letter of Object.keys(DATA.columns).sort()){
+  const sec = el("section"); const h = el("h2", null, letter); h.id = "h-"+letter; sec.append(h);
+  const items = DATA.columns[letter];
+  for (const kind of KINDS){
+    const list = items.filter(i=>i.kind===kind); if(!list.length) continue;
+    sec.append(el("h3", null, kind.replace("_"," ")+"s ("+list.length+")"));
+    list.forEach((it, n)=>{
+      const key = letter+":"+kind+":"+n; const box = el("div","item");
+      box.append(el("div", null, it.text));
+      const meta = el("div","meta");
+      meta.append(`owner: ${it.owner||"unknown"} · due: ${it.due||"unknown"}${it.verdict==="partial"?" · check this":""} · `);
+      it.citations.forEach((c,i)=>{const a=el("span","cite","["+(i+1)+"]");a.onclick=()=>jump(it.citations);meta.append(a);});
+      box.append(meta);
+      const m = el("div","marks");
+      for (const v of ["correct","partly","wrong"]){const b=el("button",marks[key]===v?"on":"",v);
+        b.onclick=()=>{marks[key]=v;localStorage.setItem(store,JSON.stringify(marks));m.querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));tally();};m.append(b);}
+      box.append(m); sec.append(box);
+    });
+  }
+  const aps = DATA.actions[letter] || [];
+  sec.append(el("h3", null, "tracked action points ("+aps.length+")"));
+  aps.forEach(p=>{const d=el("div","item");d.append(el("div",null,p.title));
+    const who=(p.assignees||[]).map(a=>a.display_name+(a.confirmed?"":" (unconfirmed)")).join(", ")||"nobody";
+    const dl=p.deadline?(p.deadline.source==="stated"?"stated: "+(p.deadline.stated_as||""):p.deadline.source):"none";
+    const meta=el("div","meta",`assignee: ${who} · deadline: ${dl} · `);
+    (p.evidence_segment_ids||[]).forEach((c,i)=>{const a=el("span","cite","["+(i+1)+"]");a.onclick=()=>jump(p.evidence_segment_ids);meta.append(a);});
+    d.append(meta);sec.append(d);});
+  main.append(sec);
+}
+const tr = el("section"); tr.append(el("h2", null, "Transcript"));
+DATA.segments.forEach(s=>{const d=el("div","seg"+(s.unclear?" unclear":""));d.id="s-"+s.id;
+  const mm=String(Math.floor(s.t/60)).padStart(2,"0")+":"+String(s.t%60).padStart(2,"0");
+  d.append(el("span","meta",mm+" "),el("span","who",s.speaker),s.unclear?"[unclear]":s.text);tr.append(d);});
+main.append(tr);
+document.getElementById("reveal").onclick=()=>{if(!confirm("Reveal which model is which? Finish marking first."))return;
+  for(const [l,name] of Object.entries(DATA.key)){const h=document.getElementById("h-"+l);h.innerHTML="";h.append(l+" = ",el("span","reveal",name));}};
+document.getElementById("export").onclick=()=>{const blob=new Blob([JSON.stringify({marks},null,1)],{type:"application/json"});
+  const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="review-marks.json";a.click();};
+tally();
+</script></body></html>

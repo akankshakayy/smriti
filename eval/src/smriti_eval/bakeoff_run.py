@@ -23,11 +23,10 @@ eval/bakeoff/<meeting id>/<model>.json (git-ignored).
 """
 
 import json
-import os
-import subprocess
 import time
 import traceback
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -56,102 +55,85 @@ CLAUDE_CHECK_MODEL = "haiku"
 OPEN_PURPOSES = ("summarize.", "actions.extract")
 
 
-def configure(meeting: str, model: str, scratch_dir: Path) -> dict[str, str]:
-    """Environment for the run, set before any Smriti settings are read."""
+@dataclass(frozen=True)
+class Scratch:
+    """Everything a run touches, built from its own Settings (plan 3.11): never the
+    cached get_settings(), never os.environ. The database is `<POSTGRES_DB>_bakeoff`,
+    reached as the scratch role, which cannot even connect to the dev database."""
+
+    settings: Any
+    sessions: Any
+    storage: Any
+
+
+def bakeoff_settings(meeting: str, model: str, scratch_dir: Path) -> Any:  # noqa: ANN401
+    from smriti_backend.ops.db_guard import check_scratch
+    from smriti_backend.ops.scratch_db import ScratchSetupError
+    from smriti_backend.settings import Settings
+
+    base = Settings()  # type: ignore[call-arg]  # read afresh from .env
+    if not base.scratch_postgres_password:
+        raise ScratchSetupError("run `make db-scratch-setup` once first")
     spec = MODELS[model]
-    base_db = os.environ.get("POSTGRES_DB") or _dotenv("POSTGRES_DB") or "smriti"
-    env = {
-        "ENVIRONMENT": "development",
-        "POSTGRES_DB": f"{base_db}_bakeoff",
-        "STORAGE_DIR": str(scratch_dir / "storage"),
-        "LLM_PROVIDER": spec["provider"],
-        "LLM_BASE_URL": spec["base_url"],
-        "LLM_MODEL": spec["model"],
-        "LLM_TIMEOUT_SECONDS": "7200",  # CPU: one long part can take many minutes
-        "LLM_ROUTES": "",
-        "LLM_ONPREM_PROVIDER": "",
-        "LLM_CLAUDE_MODEL_SUMMARIZE": "",
-        "LLM_CLAUDE_MODEL_ACTIONS_EXTRACT": "",
-        "LLM_CLAUDE_MODEL_SUMMARY_EVALUATE": CLAUDE_CHECK_MODEL,
-        "LLM_CLAUDE_MODEL_ACTIONS_VERIFY": CLAUDE_CHECK_MODEL,
-        "LLM_CLAUDE_MODEL": CLAUDE_CHECK_MODEL,
-        "CLOUD_ALLOWED_RECORDINGS": meeting,
-        "CLOUD_ALLOWED_FROM": "",
-        "CLOUD_LLM_ALL_MEETINGS": "false",
-        "CONTEXT_ENGINE_FOR_SUMMARIES": "false",
-        "EMBEDDING_PROVIDER": "none",
-    }
-    os.environ.update(env)
-    return env
-
-
-def _dotenv(key: str) -> str | None:
-    path = ROOT / ".env"
-    if not path.exists():
-        return None
-    for line in path.read_text().splitlines():
-        if line.strip().startswith(f"{key}="):
-            return line.split("=", 1)[1].strip().strip('"')
-    return None
-
-
-SCRATCH_SUFFIX = "_bakeoff"
-
-
-def scratch_settings() -> Any:  # noqa: ANN401 - Settings
-    """Settings read afresh after `configure`, and only if they name the scratch
-    database: nothing here may ever touch another database (the dev database was
-    once dropped because settings had been cached before `configure` ran)."""
-    from smriti_backend.db import get_engine, get_sessionmaker
-    from smriti_backend.llm.gateway import get_gateway
-    from smriti_backend.settings import get_settings
-    from smriti_backend.storage import get_storage
-
-    for cached in (get_settings, get_engine, get_sessionmaker, get_storage, get_gateway):
-        cached.cache_clear()
-    settings = get_settings()
-    wanted = os.environ.get("POSTGRES_DB", "")
-    storage = os.environ.get("STORAGE_DIR", "")
-    if (
-        not wanted.endswith(SCRATCH_SUFFIX)
-        or settings.postgres_db != wanted
-        or "scratch-" not in str(settings.storage_dir)
-        or str(settings.storage_dir) != storage
-    ):
-        raise RuntimeError(
-            f"refusing to use database {settings.postgres_db!r}: only a scratch database "
-            f"ending in {SCRATCH_SUFFIX!r}, set by configure(), may be used here"
-        )
-    return settings
-
-
-def recreate_database() -> None:
-    from sqlalchemy import create_engine, text
-
-    settings = scratch_settings()
-    target = settings.postgres_db
-    admin_url = settings.database_url.rsplit("/", 1)[0] + "/postgres"
-    engine = create_engine(admin_url, isolation_level="AUTOCOMMIT")
-    with engine.connect() as conn:
-        conn.execute(text(f'DROP DATABASE IF EXISTS "{target}" WITH (FORCE)'))
-        conn.execute(text(f'CREATE DATABASE "{target}"'))
-    engine.dispose()
-    done = subprocess.run(
-        ["alembic", "-c", str(ROOT / "backend" / "alembic.ini"), "upgrade", "head"],
-        cwd=ROOT,
-        env=os.environ.copy(),
-        capture_output=True,
-        text=True,
+    return Settings(  # type: ignore[call-arg]
+        environment="development",
+        postgres_db=check_scratch(f"{base.postgres_db}_bakeoff"),
+        postgres_user=base.scratch_postgres_user,
+        postgres_password=base.scratch_postgres_password,
+        storage_dir=scratch_dir / "storage",
+        llm_provider=spec["provider"],
+        llm_base_url=spec["base_url"],
+        llm_model=spec["model"],
+        llm_timeout_seconds=7200.0,  # CPU: one long part can take many minutes
+        llm_routes="",
+        llm_onprem_provider="",
+        llm_claude_model=CLAUDE_CHECK_MODEL,
+        llm_claude_model_summarize="",
+        llm_claude_model_actions_extract="",
+        llm_claude_model_summary_evaluate=CLAUDE_CHECK_MODEL,
+        llm_claude_model_actions_verify=CLAUDE_CHECK_MODEL,
+        cloud_allowed_recordings=frozenset({uuid.UUID(meeting)}),
+        cloud_allowed_from=None,
+        cloud_llm_all_meetings=False,
+        context_engine_for_summaries=False,
+        embedding_provider="none",
     )
-    if done.returncode != 0:
-        raise RuntimeError(f"migrating {target} failed:\n{done.stderr[-3000:]}")
+
+
+def prepare(settings: Any) -> Scratch:  # noqa: ANN401
+    """Recreate the scratch database (dev database dumped first) and migrate it."""
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import sessionmaker
+
+    import smriti_backend.models  # noqa: F401  (all models registered)
+    from smriti_backend.ops.db_guard import check_scratch, recreate_database
+    from smriti_backend.ops.scratch_db import TEMPLATE, scratch_admin_url, scratch_url
+    from smriti_backend.storage.local import LocalFileStorage
+
+    name = check_scratch(settings.postgres_db)
+    recreate_database(scratch_admin_url(settings), name, template=TEMPLATE, backup=True)
+    engine = create_engine(scratch_url(name, settings), pool_pre_ping=True)
+    with engine.begin() as conn:
+        where = conn.execute(text("SELECT current_database(), current_user")).one()
+        if (where[0], where[1]) != (name, settings.scratch_postgres_user):
+            raise RuntimeError(f"refusing: connected to {where[0]!r} as {where[1]!r}")
+        config = Config(str(ROOT / "backend" / "alembic.ini"))
+        config.attributes["connection"] = conn
+        command.upgrade(config, "head")
+    return Scratch(
+        settings=settings,
+        sessions=sessionmaker(engine, expire_on_commit=False),
+        storage=LocalFileStorage(settings.storage_dir),
+    )
 
 
 def _ts(value: str | None) -> datetime | None:
     return datetime.fromisoformat(value) if value else None
 
 
-def import_meeting(folder: Path) -> uuid.UUID:
+def import_meeting(folder: Path, scratch: Scratch) -> uuid.UUID:
     """The fetched meeting as rows in the scratch database (operator organization)."""
     from sqlalchemy import select
 
@@ -166,16 +148,14 @@ def import_meeting(folder: Path) -> uuid.UUID:
         TranscriptSegment,
         TrackSource,
     )
-    from smriti_backend.db import get_sessionmaker
     from smriti_backend.orgs.models import Organization
 
-    scratch_settings()
     c = json.loads((folder / "conversation.json").read_text())
     segments = json.loads((folder / "segments.json").read_text())
     summary = json.loads((folder / "summary.json").read_text())
     editor = json.loads((folder / "speaker_editor.json").read_text())
     cid = uuid.UUID(c["id"])
-    with get_sessionmaker().begin() as db:
+    with scratch.sessions.begin() as db:
         org = db.scalars(select(Organization).where(Organization.is_operator)).one()
         owner = User(
             username="bakeoff-owner",
@@ -273,28 +253,23 @@ def run_stage(name: str, fn: Any) -> dict[str, Any]:  # noqa: ANN401
 
 def run(meeting: str, model: str) -> Path:
     folder = BAKEOFF_DIR / meeting
-    scratch = folder / f"scratch-{model}"
-    configure(meeting, model, scratch)
-    recreate_database()
-
-    from smriti_backend.db import get_sessionmaker
     from smriti_backend.home.preferences import summary_language_for
-    from smriti_backend.llm.gateway import get_gateway
-    from smriti_backend.storage import get_storage
+    from smriti_backend.llm.gateway import build_gateway
     from smriti_backend.summaries.evaluator import evaluate_summary as run_evaluation
     from smriti_worker.actions import run_extraction
     from smriti_worker.summarize import summarize_conversation
 
-    settings = scratch_settings()
-    cid = import_meeting(folder)
-    sessions = get_sessionmaker()
-    gateway = get_gateway()
+    settings = bakeoff_settings(meeting, model, folder / f"scratch-{model}")
+    scratch = prepare(settings)
+    cid = import_meeting(folder, scratch)
+    sessions = scratch.sessions
+    gateway = build_gateway(settings, sessions)
     with sessions() as db:
         language = summary_language_for(db, cid, settings.summary_language)
     started = datetime.now().astimezone()
     stages = [
         run_stage("summarize", lambda: summarize_conversation(
-            cid, sessions, get_storage(), gateway, settings.summary_chunk_chars, language,
+            cid, sessions, scratch.storage, gateway, settings.summary_chunk_chars, language,
             None, None, settings.summary_parallel)),
         run_stage("evaluate_summary", lambda: run_evaluation(
             cid, sessions, gateway, settings.summary_parallel)),
@@ -312,7 +287,7 @@ def run(meeting: str, model: str) -> Path:
             "check_model": CLAUDE_CHECK_MODEL,
         },
         "stages": stages,
-        **collect(cid),
+        **collect(cid, scratch),
     }
     out = folder / f"{model}.json"
     out.write_text(json.dumps(result, ensure_ascii=False, indent=1, default=str))
@@ -331,7 +306,7 @@ def _parse_json(text: str | None) -> bool:
     return True
 
 
-def collect(cid: uuid.UUID) -> dict[str, Any]:
+def collect(cid: uuid.UUID, scratch: Scratch) -> dict[str, Any]:
     """Numbers and items from the scratch database after the stages."""
     from sqlalchemy import select
 
@@ -341,11 +316,10 @@ def collect(cid: uuid.UUID) -> dict[str, Any]:
         ActionPointAssignee,
         ActionPointDeadline,
     )
-    from smriti_backend.db import get_sessionmaker
     from smriti_backend.llm.models import LLMSnapshot
     from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
 
-    with get_sessionmaker()() as db:
+    with scratch.sessions() as db:
         snaps = db.scalars(select(LLMSnapshot).order_by(LLMSnapshot.created_at)).all()
         calls = [
             {
@@ -356,7 +330,9 @@ def collect(cid: uuid.UUID) -> dict[str, Any]:
                 "prompt_tokens": s.prompt_tokens,
                 "completion_tokens": s.completion_tokens,
                 "latency_ms": s.latency_ms,
-                "valid_json": _parse_json(s.output) if s.purpose.startswith(OPEN_PURPOSES) else None,
+                "valid_json": _parse_json(s.output)
+                if s.purpose.startswith(OPEN_PURPOSES)
+                else None,
                 "error_type": (s.error or "").split(":", 1)[0][:80] or None,
                 "output": s.output if s.purpose.startswith(OPEN_PURPOSES) else None,
             }
@@ -404,8 +380,11 @@ def collect(cid: uuid.UUID) -> dict[str, Any]:
                     "title": ap.title,
                     "evidence_segment_ids": [str(x) for x in ap.evidence_segment_ids],
                     "assignees": [
-                        {"display_name": a.display_name, "confirmed": a.confirmed,
-                         "speaker_label": a.speaker_label}
+                        {
+                            "display_name": a.display_name,
+                            "confirmed": a.confirmed,
+                            "speaker_label": a.speaker_label,
+                        }
                         for a in assignees
                     ],  # fmt: skip
                     "deadline": None
@@ -427,7 +406,7 @@ def collect(cid: uuid.UUID) -> dict[str, Any]:
                 "pass_rate": summary.pass_rate,
                 "items": items,
             },
-            "summary_dropped": _provenance_dropped(summary),
+            "summary_dropped": _provenance_dropped(summary, scratch),
             "actions": {
                 "proposed_and_kept": points,
                 "calls": extraction.calls if extraction else [],
@@ -436,12 +415,10 @@ def collect(cid: uuid.UUID) -> dict[str, Any]:
         }
 
 
-def _provenance_dropped(summary: Any) -> list[dict[str, Any]]:  # noqa: ANN401
+def _provenance_dropped(summary: Any, scratch: Scratch) -> list[dict[str, Any]]:  # noqa: ANN401
     if summary is None or not summary.raw_output_key:
         return []
-    from smriti_backend.storage import get_storage
-
-    with get_storage().open(summary.raw_output_key) as f:
+    with scratch.storage.open(summary.raw_output_key) as f:
         return json.load(f).get("dropped", [])
 
 

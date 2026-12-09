@@ -80,7 +80,9 @@ def fetch(conversation_id: str | None, username: str, api_base: str = DEFAULT_AP
         raise BakeoffStop("that meeting has no Claude summary of its current transcript")
     segments = api.get(f"/conversations/{cid}/segments?script=original")
     changes = transcript_changes(summary, segments)
-    print(f"meeting {cid}  created {conversation['created_at'][:10]}  title: {conversation['title']}")
+    print(
+        f"meeting {cid}  created {conversation['created_at'][:10]}  title: {conversation['title']}"
+    )
     if changes:
         raise BakeoffStop(
             "the transcript changed after Claude's summary was made: "
