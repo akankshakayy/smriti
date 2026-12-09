@@ -9,6 +9,8 @@ import { SourcesButton } from "../components/SourcesButton";
 import { ErrorAlert, Loading } from "../components/ui";
 import { formatDateTime, formatTimestamp } from "../lib/format";
 import { useAsync, useInterval } from "../lib/useAsync";
+import { usePageTitle } from "../lib/title";
+import { toast } from "../lib/toast";
 
 const SOURCES: { key: SwitchableSource; label: string }[] = [
   { key: "glossary", label: "Glossary" },
@@ -32,6 +34,7 @@ const SOURCE_LABEL: Record<string, string> = {
 const working = (q: Question | undefined) => q?.status === "pending" || q?.status === "running";
 
 export function AskPage() {
+  usePageTitle("Ask");
   const [params, setParams] = useSearchParams();
   const scope = params.get("conversation");
   const openId = params.get("q");
@@ -190,8 +193,9 @@ function AnswerCard({ question: q }: { question: Question }) {
       await navigator.clipboard.writeText(body);
       setCopied(true);
       void api.sendEvent({ type: "answer_copied", resource_type: "question", resource_id: q.id, properties: { claims: q.claims.length } });
+      toast("Answer copied.");
     } catch {
-      /* clipboard refused: nothing to report */
+      toast("Couldn't copy: the browser blocked the clipboard.", "error");
     }
   }
 

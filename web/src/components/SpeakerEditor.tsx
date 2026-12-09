@@ -4,6 +4,7 @@ import { useState } from "react";
 import * as api from "../api/endpoints";
 import type { EditorSpeaker, Segment, SpeakerEditorView } from "../api/types";
 import { ErrorAlert } from "./ui";
+import { toast, toastError } from "../lib/toast";
 
 const STATE: Record<EditorSpeaker["state"], { label: string; tone: string }> = {
   confirmed: { label: "Confirmed", tone: "pill pill-mint" },
@@ -45,8 +46,10 @@ export function SpeakerEditor({
     setBusy(true);
     try {
       onChange(await action());
+      toast("Speakers updated.");
     } catch (err) {
       setError((err as Error).message);
+      toastError(err, "Couldn't update the speakers");
     } finally {
       setBusy(false);
     }
@@ -61,8 +64,10 @@ export function SpeakerEditor({
       await api.reidentifySpeakers(conversationId, n);
       setQueued(n);
       onReidentify?.();
+      toast(`Re-identifying speakers (target ${n}).`);
     } catch (err) {
       setError((err as Error).message);
+      toastError(err, "Couldn't re-identify the speakers");
     } finally {
       setBusy(false);
     }

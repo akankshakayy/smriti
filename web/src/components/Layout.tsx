@@ -116,7 +116,7 @@ export function Layout() {
     <div className="shell">
       <header className="topbar">
         <Link to="/" className="brand">
-          {logoUrl ? <img className="brand-logo" src={logoUrl} alt="" width={36} height={36} /> : <Logo size={36} />}
+          {logoUrl ? <img className="brand-logo" src={logoUrl} decoding="async" alt="" width={36} height={36} /> : <Logo size={36} />}
           <span className="brand-name">{brandName}</span>
         </Link>
         <span className="spacer" />
@@ -124,7 +124,7 @@ export function Layout() {
           <Search size={21} />
         </button>
         <Link to="/settings" className="avatar avatar-sm" aria-label="Your profile and settings">
-          {photo ? <img src={photo} alt="" width={32} height={32} /> : initials(user.display_name || user.username)}
+          {photo ? <img src={photo} decoding="async" alt="" width={32} height={32} /> : initials(user.display_name || user.username)}
         </Link>
         <button
           type="button"
@@ -144,7 +144,7 @@ export function Layout() {
         </button>
         <Link to="/" className="brand">
           {logoUrl ? (
-            <img className="brand-logo" src={logoUrl} alt="" width={46} height={46} />
+            <img className="brand-logo" src={logoUrl} decoding="async" alt="" width={46} height={46} />
           ) : (
             <Logo size={46} />
           )}
@@ -196,7 +196,7 @@ export function Layout() {
 
         <div className="user-chip clay-sunken">
           <Link to="/settings" className="avatar" aria-label="Your profile and settings">
-            {photo ? <img src={photo} alt="" width={40} height={40} /> : initials(user.display_name || user.username)}
+            {photo ? <img src={photo} decoding="async" alt="" width={40} height={40} /> : initials(user.display_name || user.username)}
           </Link>
           <div className="user-chip-meta" style={{ minWidth: 0, flex: 1 }}>
             <div className="user-chip-name">{user.display_name || user.username}</div>

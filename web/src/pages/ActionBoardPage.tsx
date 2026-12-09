@@ -6,6 +6,8 @@ import type { ActionPoint, ActionStatus } from "../api/types";
 import { ActionCard, STATUS_LABEL } from "../components/ActionCard";
 import { Empty, ErrorAlert, Loading } from "../components/ui";
 import { useAsync } from "../lib/useAsync";
+import { usePageTitle } from "../lib/title";
+import { toast, toastError } from "../lib/toast";
 
 type View = "mine" | "all" | "meeting";
 
@@ -14,6 +16,7 @@ const FILTERS: (ActionStatus | "all")[] = ["all", "open", "in_progress", "blocke
 
 
 export function ActionBoardPage() {
+  usePageTitle("Action points");
   const [view, setViewState] = useState<View>("mine");
   const chosen = useRef(false);
   const setView = (v: View) => {
@@ -53,8 +56,10 @@ export function ActionBoardPage() {
     try {
       const updated = await run();
       setPoints((prev) => ({ ...prev, [updated.id]: updated }));
+      toast("Saved.");
     } catch (err) {
       setError((err as Error).message);
+      toastError(err, "Couldn't save");
     }
   }
 

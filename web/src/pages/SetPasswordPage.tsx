@@ -5,6 +5,7 @@ import * as api from "../api/endpoints";
 import type { SetupLinkInfo } from "../api/types";
 import { ErrorAlert, Loading, Logo } from "../components/ui";
 import { formatDateTime } from "../lib/format";
+import { usePageTitle } from "../lib/title";
 
 const MIN_LENGTH = 12;
 
@@ -16,6 +17,7 @@ export function tokenFromHash(hash: string): string {
 /** A one-time link from an admin (17.8): the person chooses their own password. No
  *  sign-in needed; the link is used up once the password is saved. */
 export function SetPasswordPage() {
+  usePageTitle("Set your password");
   const [token] = useState(() => tokenFromHash(window.location.hash));
   const [info, setInfo] = useState<SetupLinkInfo>();
   const [invalid, setInvalid] = useState<string>();

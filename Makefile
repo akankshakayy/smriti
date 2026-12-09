@@ -1,4 +1,4 @@
-.PHONY: up down migrate db-backup db-scratch-setup dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-sarvam eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check notices notices-check qa-photos qa-photo-check bakeoff-fetch bakeoff-report bakeoff-review
+.PHONY: up down migrate db-backup db-scratch-setup dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-sarvam eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check notices notices-check qa-photos qa-photo-check qa-app-check bakeoff-fetch bakeoff-report bakeoff-review
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -177,6 +177,11 @@ qa-photos:
 
 qa-photo-check:
 	uv run --no-project --with playwright python -I qa/photo_check.py --base-url $(QA_BASE_URL) --photos $(QA_PHOTOS) --out qa/out/check
+
+# App check (14.18/14.21, qa/README.md): made-up data on a scratch database, the real API
+# and web build, crawled in Chromium as member and admin, screenshots in light and dark.
+qa-app-check: web-build
+	uv run python qa/app_check/run.py $(QA_APP_ARGS)
 
 lint:
 	uv run ruff check .

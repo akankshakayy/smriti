@@ -11,6 +11,7 @@ import { Empty, ErrorAlert, Loading, Modal, StatusPill } from "../components/ui"
 import { formatDate, greeting } from "../lib/format";
 import { displayStatus, hasText, MEETING_LABEL, pipelineStatus, type PipelineStatus } from "../lib/status";
 import { useAsync, useInterval } from "../lib/useAsync";
+import { usePageTitle } from "../lib/title";
 
 // "transcribed": has text to read; "transcribing": the worker is still on it (its jobs say running).
 type Filter = "all" | MeetingType | "transcribed" | "transcribing";
@@ -31,6 +32,7 @@ function matches(c: Conversation, filter: Filter): boolean {
 }
 
 export function ConversationsPage() {
+  usePageTitle("Meetings");
   const user = useUser();
   const { data, error, loading, reload } = useAsync(api.listConversations, []);
   const [filter, setFilter] = useState<Filter>("all");

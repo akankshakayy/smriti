@@ -6,6 +6,7 @@ import type { Conversation, Track } from "../api/types";
 import { MeetingRecorder } from "./MeetingRecorder";
 import { UploadPanel } from "./UploadPanel";
 import { ErrorAlert } from "./ui";
+import { toastError } from "../lib/toast";
 
 interface Props {
   conversation: Conversation;
@@ -33,6 +34,7 @@ export function ContinueRecording({ conversation, tracks, isOwner, canEdit, onCh
       await onChange();
     } catch (err) {
       setError((err as Error).message);
+      toastError(err);
     } finally {
       setBusy(false);
     }

@@ -5,6 +5,7 @@ import { useConfirm } from "./ConfirmDialog";
 import * as api from "../api/endpoints";
 import type { Attendee, AttendeeInput, DirectoryUser, SuggestedUser } from "../api/types";
 import { ErrorAlert } from "./ui";
+import { toast, toastError } from "../lib/toast";
 
 /** Pick Smriti users (from the directory) or type a guest's name. */
 export function AttendeePicker({ onAdd, disabled }: { onAdd: (who: AttendeeInput, label: string) => void; disabled?: boolean }) {
@@ -92,8 +93,10 @@ export function AttendeesPanel({ conversationId, attendees, canEdit, onChange }:
     setError(undefined);
     try {
       onChange(await action());
+      toast("Attendees updated.");
     } catch (err) {
       setError((err as Error).message);
+      toastError(err, "Couldn't update the attendees");
     }
   }
 

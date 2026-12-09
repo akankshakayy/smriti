@@ -7,6 +7,7 @@ import * as api from "../../api/endpoints";
 import { ErrorAlert } from "../../components/ui";
 import { SHORTCUTS } from "../../lib/shortcuts";
 import { useAsync } from "../../lib/useAsync";
+import { AppFooter } from "../../components/AppFooter";
 
 export function HelpSection({ onStartTour }: { onStartTour?: () => void }) {
   const about = useAsync(() => api.getAbout(), []);
@@ -91,6 +92,7 @@ export function HelpSection({ onStartTour }: { onStartTour?: () => void }) {
           <ErrorAlert error={about.error} />
         )}
         <p className="faint settings-hint">Organizational memory for Eko: on-premises transcription, summaries with sources, and questions about past meetings.</p>
+        <AppFooter supportEmail={about.data?.support_email} />
       </section>
     </div>
   );

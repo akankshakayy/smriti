@@ -4,10 +4,13 @@ import { useEffect, useState, type FormEvent } from "react";
 import * as api from "../api/endpoints";
 import type { SignInProviders } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
+import { AppFooter } from "../components/AppFooter";
 import { ErrorAlert, Logo } from "../components/ui";
 import { signinErrorMessage, takeSigninError } from "../lib/signin";
+import { usePageTitle } from "../lib/title";
 
 export function LoginPage() {
+  usePageTitle("Sign in");
   const { signIn } = useAuth();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -141,6 +144,7 @@ export function LoginPage() {
           )}
         </div>
       </form>
+      <AppFooter version={providers?.version} release={providers?.release} supportEmail={providers?.support_email} />
     </div>
   );
 }

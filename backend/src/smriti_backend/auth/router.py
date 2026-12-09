@@ -23,6 +23,7 @@ from smriti_backend.auth.service import (
 )
 from smriti_backend.auth.setup_links import InvalidSetupLinkError, check_link, redeem_link
 from smriti_backend.settings import Settings
+from smriti_backend.version import app_version, release
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -110,6 +111,10 @@ class ProvidersOut(BaseModel):
     # organizations sign in here (the page then says "your work Google account").
     google_domain: str | None
     password: bool
+    # For the sign-in page's footer (14.18): what is running and who to ask for help.
+    version: str = ""
+    release: str | None = None
+    support_email: str | None = None
 
 
 @router.get("/providers", response_model=ProvidersOut)
@@ -121,6 +126,9 @@ def providers(db: DbSession, settings: AppSettings) -> ProvidersOut:
         google=settings.google_configured,
         google_domain=domains[0] if len(domains) == 1 else None,
         password=settings.password_login_on,
+        version=app_version(),
+        release=release(),
+        support_email=settings.support_email,
     )
 
 

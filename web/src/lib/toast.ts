@@ -15,3 +15,9 @@ export function onToast(listener: Listener): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
+
+/** A failure, always said (14.18: never silent): "Couldn't save: <the server's reason>". */
+export function toastError(err: unknown, what = "That didn't work"): void {
+  const reason = err instanceof Error ? err.message : typeof err === "string" ? err : "";
+  toast(reason ? `${what}: ${reason}` : `${what}.`, "error");
+}

@@ -19,6 +19,7 @@ BASELINE = {
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
     "referrer-policy": "no-referrer",
+    "x-robots-tag": "noindex, nofollow",
 }
 
 

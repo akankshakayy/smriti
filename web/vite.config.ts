@@ -44,7 +44,17 @@ export default defineConfig(({ mode }) => {
     // A deployment serves the app under a path (eko-deploy: /<project>/); VITE_BASE_PATH
     // sets it at build time, e.g. VITE_BASE_PATH=/smriti/ npm run build. Default: /.
     base: env.VITE_BASE_PATH || "/",
-    plugins: [react(), buildVersion()],
+    plugins: [
+      react(),
+      buildVersion(),
+      {
+        // The sign-in link preview's image needs an absolute URL (14.18): the site's
+        // origin (VITE_SITE_ORIGIN, set by the deployment) before the base path. Unset
+        // (development): a path only.
+        name: "smriti-site-origin",
+        transformIndexHtml: (html: string) => html.replaceAll("__SITE_ORIGIN__", env.VITE_SITE_ORIGIN || ""),
+      },
+    ],
     server: {
       port: Number(env.WEB_PORT || 5173),
       proxy: {

@@ -4,6 +4,8 @@
   plain HTTP, so development is unaffected; behind nginx's TLS it pins HTTPS.
 - X-Content-Type-Options: nosniff; X-Frame-Options: DENY (and CSP frame-ancestors);
   Referrer-Policy: no-referrer (no URL, e.g. a meeting id, leaks to another site).
+- X-Robots-Tag: noindex, nofollow (14.18: an internal tool; search engines keep it
+  out even of a robots.txt that sits below the domain root, as /smriti/robots.txt does).
 - Permissions-Policy: the microphone for this origin only (the browser recorder and
   voice enrollment); camera, location and the rest off.
 - Content-Security-Policy: only our own scripts, styles, fonts and API. The web
@@ -74,6 +76,7 @@ def baseline(hsts_seconds: int, csp: str) -> list[tuple[str, str]]:
         ("x-content-type-options", "nosniff"),
         ("x-frame-options", "DENY"),
         ("referrer-policy", "no-referrer"),
+        ("x-robots-tag", "noindex, nofollow"),
         ("permissions-policy", PERMISSIONS),
         ("cross-origin-opener-policy", "same-origin"),
         ("content-security-policy", csp),

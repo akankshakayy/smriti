@@ -5,6 +5,7 @@ import type { Segment, TrackSource } from "../api/types";
 import { formatTimestamp } from "../lib/format";
 import { SOURCE_LABEL } from "../lib/status";
 import { InlineEdit } from "./InlineEdit";
+import { toast } from "../lib/toast";
 
 interface Props {
   segments: Segment[];
@@ -132,9 +133,10 @@ function SegmentBubble({
     try {
       await navigator.clipboard.writeText(`[seg:${segment.id}]`);
       setCopied(true);
+      toast("Citation copied.");
       window.setTimeout(() => setCopied(false), 1400);
     } catch {
-      // Clipboard blocked; nothing else to do.
+      toast("Couldn't copy: the browser blocked the clipboard.", "error");
     }
   }
 

@@ -8,8 +8,6 @@ change, reviewed like code. No endpoints, secrets or meeting data are shown.
 """
 
 import json
-import os
-from importlib import metadata
 from pathlib import Path
 
 from fastapi import APIRouter, Request
@@ -19,6 +17,7 @@ from smriti_backend.api.deps import AppSettings, DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import AdminUser, CurrentUser
+from smriti_backend.version import app_version, release
 
 router = APIRouter(tags=["settings"])
 
@@ -118,6 +117,8 @@ class AboutOut(BaseModel):
     # development, where Vite serves the app). An open app whose own build differs offers
     # "A new version is available – Reload" (14.17).
     web_build: str | None = None
+    # Who to contact for help (SUPPORT_EMAIL), shown under About and on the sign-in page.
+    support_email: str | None = None
 
 
 def web_build(web_dir: Path | None) -> str | None:
@@ -132,13 +133,10 @@ def web_build(web_dir: Path | None) -> str | None:
 
 @router.get("/about", response_model=AboutOut)
 def about(user: CurrentUser, settings: AppSettings) -> AboutOut:
-    try:
-        version = metadata.version("smriti-backend")
-    except metadata.PackageNotFoundError:
-        version = "unknown"
     return AboutOut(
-        version=version,
-        release=os.environ.get("EKO_RELEASE"),
+        version=app_version(),
+        release=release(),
         environment=settings.environment,
+        support_email=settings.support_email,
         web_build=web_build(settings.web_dist_dir),
     )

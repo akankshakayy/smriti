@@ -6,6 +6,7 @@ import { CLOUD_LABELS } from "../components/CloudBadge";
 import { FALLBACK_REASONS } from "../components/FallbackBanner";
 import { ErrorAlert, Loading } from "../components/ui";
 import { useAsync } from "../lib/useAsync";
+import { usePageTitle } from "../lib/title";
 
 function gb(bytes: number | null | undefined): string {
   return bytes == null ? "–" : `${(bytes / 1024 ** 3).toFixed(1)} GB`;
@@ -29,6 +30,7 @@ function State({ ok, children }: { ok: boolean | null | undefined; children: Rea
 
 /** Admins: is the deployment healthy right now (plan 17.3)? Counts and times only. */
 export function AdminStatusPage() {
+  usePageTitle("Admin", "Status");
   const { data: s, error, loading, reload } = useAsync(api.getSystemStatus, []);
   return (
     <>

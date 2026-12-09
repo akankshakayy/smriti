@@ -46,6 +46,29 @@
   border-radius: var(--radius-xl);
 }
 
+.login .app-footer {
+  grid-column: 1 / -1;
+  justify-content: center;
+}
+
+/* Version, © year, support contact (14.18): sign-in page and Settings > Help. */
+.app-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  font-size: 13px;
+  color: var(--text-faint);
+}
+
+.app-footer a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--accent-text);
+}
+
 .input-icon {
   position: relative;
 }
@@ -1551,4 +1574,31 @@ input[type="checkbox"] { width: 20px; height: 20px; flex: none; accent-color: va
   .settings-nav { flex-wrap: wrap; overflow-x: visible; }
   .chips { display: flex; flex-wrap: wrap; overflow-x: visible; border-radius: var(--radius-md); }
   .cite { min-height: 32px; }
+}
+
+/* ---------- Crash page (14.18) ---------- */
+
+.crash-page {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  padding: 24px 16px;
+}
+
+.crash-card {
+  max-width: 480px;
+  padding: 32px 24px;
+  text-align: center;
+}
+
+.crash-icon {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 16px;
+}
+
+.crash-actions {
+  justify-content: center;
+  flex-wrap: wrap;
+  margin-top: 24px;
 }

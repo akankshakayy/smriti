@@ -1008,3 +1008,9 @@
   flex-wrap: wrap;
   margin-bottom: 16px;
 }
+
+/* mailto: / tel: links (14.18) keep the surrounding text's size. */
+.contact-link {
+  color: var(--accent-text);
+  overflow-wrap: anywhere;
+}

@@ -14,6 +14,8 @@ import { formatDate, formatDateTime } from "../lib/format";
 import { markRedirected, refreshCounts, shouldRedirectOnLanding } from "../lib/landing";
 import { useAsync } from "../lib/useAsync";
 import { NewMeetingModal } from "./ConversationsPage";
+import { usePageTitle } from "../lib/title";
+import { toast, toastError } from "../lib/toast";
 
 const SUMMARY_STATUS: Record<MyMeeting["summary_status"], { label: string; tone: string }> = {
   ready: { label: "Summary ready", tone: "pill pill-mint" },
@@ -25,6 +27,7 @@ const SUMMARY_STATUS: Record<MyMeeting["summary_status"], { label: string; tone:
 /** My Smriti (plan 14.8): what is mine to do, to decide and to know, from meetings I
  *  may see. Facts only: no scores, no rankings of people. */
 export function HomePage() {
+  usePageTitle("My Smriti");
   const user = useUser();
   const navigate = useNavigate();
   const home = useAsync(() => api.getMyHome(), []);
@@ -46,10 +49,12 @@ export function HomePage() {
     setError(undefined);
     try {
       await run();
+      toast("Saved.");
       await home.reload();
       refreshCounts();
     } catch (err) {
       setError((err as Error).message);
+      toastError(err, "Couldn't save");
     }
   }
   const actOnPoint = (run: () => Promise<ActionPoint>) => act(run);

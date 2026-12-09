@@ -6,6 +6,8 @@ import * as api from "../api/endpoints";
 import type { OrganizationSettings, OrgSetting } from "../api/types";
 import { ErrorAlert, Loading } from "../components/ui";
 import { useAsync } from "../lib/useAsync";
+import { usePageTitle } from "../lib/title";
+import { toast } from "../lib/toast";
 
 const SOURCE: Record<OrgSetting<unknown>["source"], string> = {
   organization: "set here",
@@ -30,6 +32,7 @@ export function parseList(text: string): string[] | null {
  *  retention; the sign-in domain and cloud allow-list are shown, and only the
  *  operator's admins can change them. */
 export function AdminOrganizationPage() {
+  usePageTitle("Admin", "Organization");
   const org = useAsync(api.adminGetOrganization, []);
   return (
     <>
@@ -81,6 +84,7 @@ function OrganizationForm({ org, onSaved }: { org: OrganizationSettings; onSaved
         ...(operator && allLlm !== allLlmNow ? { cloud_llm_all_meetings: allLlm } : {}),
       });
       setSaved(true);
+      toast("Organization settings saved.");
       onSaved();
     } catch (err) {
       setError((err as Error).message);
@@ -219,6 +223,7 @@ function LogoEditor({ hasLogo, onChanged }: { hasLogo: boolean; onChanged: () =>
     try {
       await api.adminUploadLogo(file);
       onChanged();
+      toast("Logo saved.");
     } catch (err) {
       setError((err as Error).message);
     }
@@ -228,6 +233,7 @@ function LogoEditor({ hasLogo, onChanged }: { hasLogo: boolean; onChanged: () =>
     try {
       await api.adminDeleteLogo();
       onChanged();
+      toast("Logo removed.");
     } catch (err) {
       setError((err as Error).message);
     }
