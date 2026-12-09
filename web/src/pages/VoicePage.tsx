@@ -11,6 +11,8 @@ import { SpeechMeter, rms } from "../lib/speech";
 import { useAsync, useInterval } from "../lib/useAsync";
 import { usePageTitle } from "../lib/title";
 import { toast, toastError } from "../lib/toast";
+import { VoiceArt } from "../components/Art";
+import { LiveWaveform } from "../components/LiveWaveform";
 
 /** One finished recording, joined from all its chunks (10.41). */
 interface Clip {
@@ -54,6 +56,7 @@ export function VoicePage() {
   const status = useAsync(() => api.getMyVoice(), []);
   const [current, setCurrent] = useState<VoiceStatus>();
   const [error, setError] = useState<string>();
+  const [analyser, setAnalyser] = useState<AnalyserNode>();
   const [confirmDialog, ask] = useConfirm();
   const [agreed, setAgreed] = useState(false);
   const [recording, setRecording] = useState<EnrollmentKind>();
@@ -94,6 +97,7 @@ export function VoicePage() {
     if (audio.current) {
       window.clearInterval(audio.current.timer);
       void audio.current.context.close().catch(() => undefined);
+      setAnalyser(undefined);
       audio.current = undefined;
     }
     stream.current?.getTracks().forEach((t) => t.stop());
@@ -116,6 +120,7 @@ export function VoicePage() {
       const analyser = context.createAnalyser();
       analyser.fftSize = 2048;
       context.createMediaStreamSource(stream.current).connect(analyser);
+      setAnalyser(analyser);
       const samples = new Float32Array(analyser.fftSize);
       let last = Date.now();
       const timer = window.setInterval(() => {
@@ -226,7 +231,7 @@ export function VoicePage() {
   if (c && !c.enabled) {
     return (
       <div className="clay">
-        <Empty icon={<Mic2 size={30} />} title="Voice enrollment is not switched on">
+        <Empty art={<VoiceArt />} title="Voice enrollment is not switched on">
           An administrator has not configured it on this server yet.
         </Empty>
       </div>
@@ -243,6 +248,7 @@ export function VoicePage() {
           <span className="rec-dot" /> Recording · {formatLength(elapsed)} (up to {formatLength(maxSeconds)}){speaking ? " · hearing you" : ""}
         </p>
       )}
+      {recording && <LiveWaveform analyser={analyser} />}
       {(recording || clip) && (
         <div className="stack" style={{ gap: 6, marginBottom: 12 }}>
           <div className="level-meter" role="meter" aria-label="Speech heard" aria-valuemin={0} aria-valuemax={target}
@@ -279,6 +285,7 @@ export function VoicePage() {
           <h1 className="page-title">My voice</h1>
           <p className="page-sub">Optional. With a voiceprint, Smriti can suggest your name when you speak in meetings you attend; a person always confirms it.</p>
         </div>
+        <span className="page-art"><VoiceArt /></span>
       </header>
       <ErrorAlert error={error ?? consent.error ?? status.error} />
 

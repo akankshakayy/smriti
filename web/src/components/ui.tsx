@@ -65,18 +65,21 @@ export function Loading({ label = "Loading", lines = 3 }: { label?: string; line
 
 export function Empty({
   icon,
+  art,
   tone = "",
   title,
   children,
 }: {
-  icon: ReactNode;
+  icon?: ReactNode;
+  /** An illustration (components/Art.tsx) in place of the icon. */
+  art?: ReactNode;
   tone?: string;
   title: string;
   children?: ReactNode;
 }) {
   return (
     <div className="empty">
-      <div className={`orb ${tone}`}>{icon}</div>
+      {art ?? <div className={`orb ${tone}`}>{icon}</div>}
       <h3>{title}</h3>
       {children && <div className="muted" style={{ maxWidth: 420, fontWeight: 650 }}>{children}</div>}
     </div>

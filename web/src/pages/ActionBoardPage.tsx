@@ -1,4 +1,4 @@
-import { ListChecks } from "lucide-react";
+import {  } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import * as api from "../api/endpoints";
@@ -8,6 +8,7 @@ import { Empty, ErrorAlert, Loading } from "../components/ui";
 import { useAsync } from "../lib/useAsync";
 import { usePageTitle } from "../lib/title";
 import { toast, toastError } from "../lib/toast";
+import { ActionsArt } from "../components/Art";
 
 type View = "mine" | "all" | "meeting";
 
@@ -98,7 +99,7 @@ export function ActionBoardPage() {
       {list.loading && !list.data && <Loading label="Loading action points" />}
       {list.data?.length === 0 && (
         <div className="clay">
-          <Empty icon={<ListChecks size={30} />} title="No action points here">
+          <Empty art={<ActionsArt />} title="No action points here">
             They appear after a meeting is processed, with the lines they come from.
           </Empty>
         </div>

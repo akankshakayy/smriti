@@ -17,6 +17,7 @@ import { formatTimestamp } from "../lib/format";
 import { InlineEdit } from "./InlineEdit";
 import { SourcesButton } from "./SourcesButton";
 import { Empty } from "./ui";
+import { SummaryArt } from "./Art";
 
 /** One tab of the meeting page (plan 14.9): the summary's points, or its decisions,
  *  commitments or action items. */
@@ -80,7 +81,7 @@ export function SummaryPanel({
   return (
     <section aria-label={tab.title}>
       {summary.items.length === 0 ? (
-        <Empty icon={<Sparkles size={30} />} title="Nothing to summarize">
+        <Empty art={<SummaryArt />} title="Nothing to summarize">
           No speech was found in this recording.
         </Empty>
       ) : items.length > 0 ? (

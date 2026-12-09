@@ -43,6 +43,10 @@ Use a test member account, never a real person's. The browser is Playwright's Ch
    and sideways scrolling at 360 and 390 px; then robots.txt, the noindex meta and the
    sign-in link preview. Full-page screenshots of every page at 360, 390, 768, 1024 and
    1440 px in light and dark.
+5. **First-load budget** (14.19): a cold load of the sign-in page, My Smriti and a
+   meeting page on a throttled phone (CPU 4×, 1.6 Mbps, 150 ms round trip); the largest
+   contentful paint must be under 2.5 s. The report gives each time, the late element
+   and every file's download window.
 
 Report: `qa/out/app/report.md` and `report.json`, screenshots in `qa/out/app/shots/`
 (`<role>-<page>-<width>-<light|dark>.png`). Exit code 0 only when nothing was found.

@@ -3,6 +3,7 @@ import "@fontsource-variable/baloo-2";
 import "./styles/theme.css";
 import "./styles/components.css";
 import "./styles/pages.css";
+import "./styles/motion.css";
 
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";

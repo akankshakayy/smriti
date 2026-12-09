@@ -159,9 +159,9 @@
   background: transparent;
   cursor: pointer;
   transition:
-    background 0.2s,
-    color 0.2s,
-    transform 0.25s var(--ease-squish);
+    background var(--dur-2),
+    color var(--dur-2),
+    transform var(--dur-3) var(--ease-squish);
 }
 
 .chip:hover {
@@ -186,7 +186,7 @@
   gap: 16px;
   padding: 22px;
   text-decoration: none;
-  transition: transform 0.35s var(--ease-squish);
+  transition: transform var(--dur-3) var(--ease-squish);
 }
 
 .meeting-card:hover {
@@ -231,8 +231,8 @@
   box-shadow: var(--clay-sm);
   cursor: pointer;
   transition:
-    transform 0.25s var(--ease-squish),
-    box-shadow 0.2s;
+    transform var(--dur-3) var(--ease-squish),
+    box-shadow var(--dur-2);
 }
 
 .type-option[aria-pressed="true"] {
@@ -420,8 +420,8 @@
   box-shadow: var(--clay-sm);
   cursor: pointer;
   transition:
-    transform 0.25s var(--ease-squish),
-    box-shadow 0.2s;
+    transform var(--dur-3) var(--ease-squish),
+    box-shadow var(--dur-2);
 }
 
 .seg.system .seg-bubble {
@@ -435,16 +435,13 @@
     0 0 0 3px var(--violet);
 }
 
+/* The line a citation points to: a steady highlight (no flashing), until another is chosen. */
 .seg.flash .seg-bubble {
-  animation: flash 1.8s ease 2;
-}
-
-@keyframes flash {
-  50% {
-    box-shadow:
-      var(--clay-sm),
-      0 0 0 4px var(--sun);
-  }
+  background: var(--sun-soft);
+  box-shadow:
+    var(--clay-sm),
+    0 0 0 3px var(--sun);
+  transition: background var(--dur-3) var(--ease-out), box-shadow var(--dur-3) var(--ease-out);
 }
 
 .seg-head {
@@ -469,7 +466,7 @@
 
 .seg-tools {
   opacity: 0;
-  transition: opacity 0.15s;
+  transition: opacity var(--dur-1);
 }
 
 .seg-bubble:hover .seg-tools,
@@ -519,7 +516,7 @@ mark {
   height: 100%;
   border-radius: inherit;
   background: var(--violet);
-  transition: width 0.15s linear;
+  transition: width var(--dur-1) linear;
 }
 
 .dropzone {
@@ -535,9 +532,9 @@ mark {
   background: var(--surface-sunken);
   cursor: pointer;
   transition:
-    transform 0.25s var(--ease-squish),
-    border-color 0.2s,
-    background 0.2s;
+    transform var(--dur-3) var(--ease-squish),
+    border-color var(--dur-2),
+    background var(--dur-2);
 }
 
 .dropzone.over {
@@ -645,7 +642,7 @@ mark {
   padding: 12px 14px;
   border-radius: var(--radius-sm);
   text-decoration: none;
-  transition: background 0.15s;
+  transition: background var(--dur-1);
 }
 
 .hit:hover {
@@ -760,7 +757,7 @@ mark {
   color: var(--accent-text);
   background: var(--violet-soft);
   cursor: pointer;
-  transition: transform 0.25s var(--ease-squish);
+  transition: transform var(--dur-3) var(--ease-squish);
 }
 
 .cite:hover:not(:disabled) {

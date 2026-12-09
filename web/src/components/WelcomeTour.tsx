@@ -1,16 +1,17 @@
-import { ArrowRight, ListChecks, MessageCircleQuestion, Mic, Quote } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import { ActionsArt, RecordArt, SearchArt, TranscriptArt } from "./Art";
 import { Modal } from "./ui";
 
-const STEPS: { title: string; text: string; icon: ReactNode }[] = [
-  { title: "Record or upload", icon: <Mic size={26} />,
+const STEPS: { title: string; text: string; art: ReactNode }[] = [
+  { title: "Record or upload", art: <RecordArt />,
     text: "Start a meeting from My Smriti or Conversations. A red dot shows while Smriti is recording, always." },
-  { title: "Read the transcript first", icon: <Quote size={26} />,
+  { title: "Read the transcript first", art: <TranscriptArt />,
     text: "Each meeting opens on its transcript. Tabs above it show the summary, decisions, commitments and action points; every point cites the lines it rests on." },
-  { title: "Track what you owe", icon: <ListChecks size={26} />,
+  { title: "Track what you owe", art: <ActionsArt />,
     text: "Action points list what is yours and what waits on you. Smriti never sets a binding deadline: you accept or change the ones it suggests." },
-  { title: "Ask about past meetings", icon: <MessageCircleQuestion size={26} />,
+  { title: "Ask about past meetings", art: <SearchArt />,
     text: "Ask a question and get an answer with sources, only from meetings you can open. Press / to search anything." },
 ];  // prettier-ignore
 
@@ -24,7 +25,7 @@ export function WelcomeTour({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="Welcome to Smriti" onClose={onClose}>
       <div className="tour">
-        <div className="tour-icon" aria-hidden>{s.icon}</div>
+        <div className="tour-art">{s.art}</div>
         <h3 className="tour-title">{s.title}</h3>
         <p className="tour-text">{s.text}</p>
         <div className="tour-dots" aria-label={`Step ${step + 1} of ${STEPS.length}`}>

@@ -1,4 +1,4 @@
-import { Info, MessageSquareQuote, Mic, MonitorSpeaker, Search, Users } from "lucide-react";
+import { Info, Mic, MonitorSpeaker, Search, Users } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -8,6 +8,7 @@ import { Empty, ErrorAlert, Loading } from "../components/ui";
 import { formatDate, formatTimestamp } from "../lib/format";
 import { splitMarked, splitMatches } from "../lib/highlight";
 import { usePageTitle } from "../lib/title";
+import { SearchArt } from "../components/Art";
 
 const MIN_QUERY = 2;
 
@@ -86,7 +87,7 @@ export function SearchPage() {
 
       {results === undefined && !searching && (
         <div className="clay">
-          <Empty icon={<MessageSquareQuote size={30} />} title="Ask your meetings">
+          <Empty art={<SearchArt />} title="Ask your meetings">
             Search runs across every transcript you have access to, and only those.
           </Empty>
         </div>
@@ -94,7 +95,7 @@ export function SearchPage() {
 
       {results?.length === 0 && (
         <div className="clay">
-          <Empty icon={<Search size={30} />} title="No matches">
+          <Empty art={<SearchArt />} title="No matches">
             Nothing in your meetings mentions “{query.trim()}”.
           </Empty>
         </div>

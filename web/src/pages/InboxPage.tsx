@@ -1,4 +1,4 @@
-import { Bell, Check, CheckCheck, Inbox, Link2, Pencil, Wrench, X } from "lucide-react";
+import { Bell, Check, CheckCheck, Link2, Pencil, Wrench, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -10,6 +10,7 @@ import { formatDateTime } from "../lib/format";
 import { useAsync } from "../lib/useAsync";
 import { usePageTitle } from "../lib/title";
 import { toast, toastError } from "../lib/toast";
+import { InboxArt } from "../components/Art";
 
 /** One place for what waits on me (plan 14.6): tool calls agents want to make for
  *  me, status changes proposed from later meetings, and notifications. */
@@ -94,7 +95,7 @@ export function InboxPage() {
         <ErrorAlert error={notifications.error} />
         {notifications.loading && !notifications.data && <Loading label="Loading notifications" />}
         {notifications.data?.length === 0 && (
-          <Empty icon={<Inbox size={28} />} title="No notifications">You'll hear here when something needs you.</Empty>
+          <Empty art={<InboxArt />} title="No notifications">You'll hear here when something needs you.</Empty>
         )}
         <ul className="inbox-list">
           {notes.map((n) => (

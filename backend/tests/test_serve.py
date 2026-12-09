@@ -61,3 +61,17 @@ def test_about_names_the_web_build_the_server_serves(tmp_path: Path) -> None:
     assert served_build(tmp_path) is None
     (tmp_path / "version.json").unlink()
     assert served_build(tmp_path) is None
+
+
+def test_web_files_are_compressed_and_api_answers_are_not(tmp_path: Path) -> None:
+    """14.19: the web build is gzip-compressed for phones on 4G; API answers are not
+    (tokens next to text people typed: compression could leak them, BREACH)."""
+    web = web_build(tmp_path)
+    (web / "assets" / "big.js").write_text("const x = 1;\n" * 2000)
+    client = TestClient(create_served_app(web))
+    asset = client.get("/assets/big.js", headers={"Accept-Encoding": "gzip"})
+    assert asset.headers["content-encoding"] == "gzip"
+    assert asset.text == "const x = 1;\n" * 2000  # decoded by the client
+    assert asset.headers["cache-control"] == "public, max-age=31536000, immutable"
+    api = client.get("/api/auth/providers", headers={"Accept-Encoding": "gzip"})
+    assert "content-encoding" not in api.headers

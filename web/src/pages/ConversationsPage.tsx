@@ -1,4 +1,4 @@
-import { AudioLines, CheckCircle2, Clock3, Mic, MonitorSpeaker, Plus, Sparkles, Users } from "lucide-react";
+import { AudioLines, CheckCircle2, Clock3, MonitorSpeaker, Plus, Sparkles, Users } from "lucide-react";
 import { useMemo, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
@@ -12,6 +12,7 @@ import { formatDate, greeting } from "../lib/format";
 import { displayStatus, hasText, MEETING_LABEL, pipelineStatus, type PipelineStatus } from "../lib/status";
 import { useAsync, useInterval } from "../lib/useAsync";
 import { usePageTitle } from "../lib/title";
+import { MeetingsArt } from "../components/Art";
 
 // "transcribed": has text to read; "transcribing": the worker is still on it (its jobs say running).
 type Filter = "all" | MeetingType | "transcribed" | "transcribing";
@@ -103,7 +104,7 @@ export function ConversationsPage() {
         <Loading label="Loading meetings" />
       ) : shown.length === 0 ? (
         <div className="clay">
-          <Empty icon={<Mic size={30} />} title={conversations.length ? "Nothing matches this filter" : "No meetings yet"}>
+          <Empty art={<MeetingsArt />} title={conversations.length ? "Nothing matches this filter" : "No meetings yet"}>
             {conversations.length
               ? "Try another filter."
               : "Record a meeting with the desktop app, or create one here and upload its audio."}

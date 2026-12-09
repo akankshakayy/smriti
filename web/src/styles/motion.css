@@ -1,0 +1,60 @@
+/* Motion (14.19, docs/design-guide.md): purposeful only, 150-250 ms, ease-out.
+   Page and tab changes fade in, sheets and dialogs rise, list items ease in a little
+   staggered, buttons give tap feedback. Nothing loops except progress, loading and
+   recording indicators. With prefers-reduced-motion everything stops (no flicker:
+   looping indicators stand still). styles/motion.test.ts checks the limits. */
+
+:root {
+  --dur-1: 150ms;
+  --dur-2: 200ms;
+  --dur-3: 250ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+
+/* A new page: key the wrapper by path so it runs on every navigation. */
+.page-enter {
+  animation: enter var(--dur-2) var(--ease-out) both;
+}
+
+/* A new tab panel. */
+.tab-enter {
+  animation: fade-in var(--dur-1) var(--ease-out) both;
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Tap feedback. */
+.btn:active:not(:disabled),
+.chip:active,
+.cite:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+  .btn:active:not(:disabled),
+  .chip:active,
+  .cite:active:not(:disabled) {
+    transform: none;
+  }
+}
