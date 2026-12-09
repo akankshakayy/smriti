@@ -127,6 +127,16 @@ golden-correct: .env
 bakeoff-fetch: .env
 	uv run python -m smriti_eval bakeoff-fetch $(MEETING)
 
+# Bake-off numbers (numbers only) and the blind review page (local, git-ignored).
+bakeoff-report: .env
+	uv run python -m smriti_eval bakeoff-report $(MEETING)
+
+# Serve the blind review page on 127.0.0.1:8767 only: make bakeoff-review MEETING=<id>
+bakeoff-review:
+	@test -n "$(MEETING)" || { echo "MEETING=<conversation id> needed"; exit 1; }
+	@echo "open http://127.0.0.1:8767/review.html"
+	python3 -m http.server 8767 --bind 127.0.0.1 --directory eval/bakeoff/$(MEETING)
+
 compare-page: .env
 	uv run python -m smriti_eval compare
 

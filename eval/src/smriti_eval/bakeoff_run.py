@@ -143,10 +143,10 @@ def import_meeting(folder: Path, scratch: Scratch) -> uuid.UUID:
         Conversation,
         MeetingType,
         SpeakerName,
+        TrackSource,
         Transcript,
         TranscriptKind,
         TranscriptSegment,
-        TrackSource,
     )
     from smriti_backend.orgs.models import Organization
 
@@ -228,7 +228,7 @@ def run_stage(name: str, fn: Any) -> dict[str, Any]:  # noqa: ANN401
     from smriti_backend.llm.client import LLMConfigError
 
     attempts = []
-    for attempt in range(1, MAX_ATTEMPTS + 1):
+    for _attempt in range(1, MAX_ATTEMPTS + 1):
         start = time.monotonic()
         try:
             fn()

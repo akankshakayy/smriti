@@ -158,7 +158,7 @@ def model_numbers(
             p["prompt_tokens"] += c.get("prompt_tokens") or 0
             p["completion_tokens"] += c.get("completion_tokens") or 0
             p["seconds"] += (c.get("latency_ms") or 0) / 1000
-            p["failed"] += c.get("status") != "succeeded"
+            p["failed"] += c.get("status") not in ("ok", "succeeded")
         return out
 
     return {
