@@ -92,23 +92,83 @@ describe("VoicePage", () => {
     render(<VoicePage />);
     await user.click(await screen.findByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: /Start recording/ }));
-    await screen.findByText(/Recording · 0 s/);
+    await screen.findByText(/Recording · 0:00/);
     await act(async () => void vi.advanceTimersByTime(12_000));
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/Recording · 1\d s · hearing you/));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/Recording · 0:1\d \(up to 2:00\) · hearing you/));
     await user.click(screen.getByRole("button", { name: /Stop/ }));
-    expect(screen.getByRole("button", { name: /Use this recording/ })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: /Use this recording/ })).toBeDisabled();
     expect(screen.getByText(/keep talking/)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: /Record again/ }));
-    await screen.findByText(/Recording · 0 s/);
+    await user.click(await screen.findByRole("button", { name: /Record again/ }));
+    await screen.findByText(/Recording · 0:00/);
     await act(async () => void vi.advanceTimersByTime(41_000));
     expect(screen.getByText(/Speech heard: 4\d s of at least 30 s \(aim for 40 s\) · enough/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Stop/ }));
-    await user.click(screen.getByRole("button", { name: /Use this recording/ }));
+    await user.click(await screen.findByRole("button", { name: /Use this recording/ }));
     await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
     const form = calls.find((c) => c.method === "POST")!.body as FormData;
     expect(form.get("kind")).toBe("replace");
     expect(form.get("agree")).toBe("true");
+  });
+
+  it.each([
+    [35, ["H35"], "0:35", false],
+    [78, ["H25", "H25", "H25", "H3"], "1:18", false], // pieces that are each a file: still one recording
+    [120, Array.from({ length: 120 }, (_, i) => (i ? "C1" : "H1")), "2:00", false],
+    [150, Array.from({ length: 150 }, (_, i) => (i ? "C1" : "H1")), "2:00", true],
+  ] as const)("uploads a %i s recording as ONE WAV of its full length (10.41)", async (seconds, pieces, shown, trimmed) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    fakeMedia(0.3);
+    // The recorder hands over these chunks; the browser's decoder reads one file at a time.
+    class ChunkRecorder {
+      mimeType = "audio/webm";
+      timeslice?: number;
+      ondataavailable: ((e: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start(ms?: number) {
+        this.timeslice = ms;
+      }
+      stop() {
+        pieces.forEach((t) => this.ondataavailable?.({ data: new Blob([t], { type: "audio/webm" }) }));
+        this.onstop?.();
+      }
+    }
+    const Base = window.AudioContext as unknown as new () => object;
+    class DecodingContext extends Base {
+      async decodeAudioData(data: ArrayBuffer) {
+        const parts = new TextDecoder().decode(data).match(/[HC]\d+/g) ?? [];
+        if (parts[0]?.[0] !== "H") throw new Error("not a file");
+        let total = Number(parts[0].slice(1));
+        for (const p of parts.slice(1)) {
+          if (p[0] === "H") break;
+          total += Number(p.slice(1));
+        }
+        const samples = new Float32Array(total * 16000);
+        return { numberOfChannels: 1, sampleRate: 16000, getChannelData: () => samples };
+      }
+    }
+    vi.stubGlobal("MediaRecorder", ChunkRecorder);
+    vi.stubGlobal("AudioContext", DecodingContext);
+    const calls = serve(NONE);
+    render(<VoicePage />);
+    await user.click(await screen.findByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: /Start recording/ }));
+    await screen.findByText(/Recording · 0:00/);
+    await act(async () => void vi.advanceTimersByTime(Math.min(seconds, 119) * 1000));
+    if (seconds < 120) await user.click(screen.getByRole("button", { name: /Stop/ }));
+    else await act(async () => void vi.advanceTimersByTime(2_000)); // stops by itself at 2:00
+    const use = await screen.findByRole("button", { name: /Use this recording/ });
+    expect(screen.getByText((_, el) => el?.tagName === "SPAN" && el.textContent?.startsWith(`Your recording: ${shown}`) === true)).toBeInTheDocument();
+    expect(screen.queryByText(/trimmed to the first 2:00/) !== null).toBe(trimmed);
+    await user.click(use);
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    const posts = calls.filter((c) => c.method === "POST");
+    expect(posts).toHaveLength(1); // one recording, never parts
+    const file = (posts[0].body as FormData).get("file") as File;
+    expect(file.type).toBe("audio/wav");
+    const v = new DataView(await file.arrayBuffer());
+    expect(v.getUint32(40, true) / 2 / 16000).toBeCloseTo(trimmed ? 120 : seconds, 1);
   });
 
   it("silence does not count as speech", async () => {
@@ -119,11 +179,11 @@ describe("VoicePage", () => {
     render(<VoicePage />);
     await user.click(await screen.findByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: /Start recording/ }));
-    await screen.findByText(/Recording · 0 s/);
+    await screen.findByText(/Recording · 0:00/);
     await act(async () => void vi.advanceTimersByTime(45_000));
     await user.click(screen.getByRole("button", { name: /Stop/ }));
-    expect(screen.getByText(/Speech heard: 0 s/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Use this recording/ })).toBeDisabled();
+    expect(await screen.findByText(/Speech heard: 0 s/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Use this recording/ })).toBeDisabled();
   });
 
   it("offers an optional second recording on another device, sent as an addition", async () => {
@@ -136,11 +196,12 @@ describe("VoicePage", () => {
     const card = screen.getByLabelText("Second recording");
     await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: /Record on this device/ }));
-    await screen.findByText(/Recording · 0 s/);
+    await screen.findByText(/Recording · 0:00/);
     await act(async () => void vi.advanceTimersByTime(35_000));
     await user.click(screen.getByRole("button", { name: /Stop/ }));
+    const add = await screen.findByRole("button", { name: /Add this recording/ });
     expect(card).toHaveTextContent(/Speech heard: 3\d s/);
-    await user.click(screen.getByRole("button", { name: /Add this recording/ }));
+    await user.click(add);
     await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
     expect((calls.find((c) => c.method === "POST")!.body as FormData).get("kind")).toBe("add");
   });
@@ -164,10 +225,10 @@ describe("VoicePage", () => {
     render(<VoicePage />);
     await user.click(await screen.findByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: /Start recording/ }));
-    await screen.findByText(/Recording · 0 s/);
+    await screen.findByText(/Recording · 0:00/);
     await act(async () => void vi.advanceTimersByTime(41_000));
     await user.click(screen.getByRole("button", { name: /Stop/ }));
-    expect(screen.getByText(/Listen to your recording before saving it/)).toBeInTheDocument();
+    expect(await screen.findByText(/Listen to it before saving it/)).toBeInTheDocument();
     expect(screen.getByLabelText("Your recording")).toHaveAttribute("src", "blob:clip");
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });

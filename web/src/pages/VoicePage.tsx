@@ -6,10 +6,22 @@ import * as api from "../api/endpoints";
 import type { EnrollmentKind, VoiceQuality, VoiceStatus, VoiceVersion } from "../api/types";
 import { Empty, ErrorAlert, Loading } from "../components/ui";
 import { formatDateTime } from "../lib/format";
+import { formatLength, joinRecording } from "../lib/recording";
 import { SpeechMeter, rms } from "../lib/speech";
 import { useAsync, useInterval } from "../lib/useAsync";
 
+/** One finished recording, joined from all its chunks (10.41). */
+interface Clip {
+  blob: Blob;
+  kind: EnrollmentKind;
+  speech: number;
+  seconds: number;
+  trimmed: boolean;
+}
+
 const TICK_MS = 100;
+// The recorder hands over a chunk every second; they are joined into one recording.
+const CHUNK_MS = 1000;
 
 /** What made each version of the voiceprint (10.38). */
 const CHANGE: Record<VoiceVersion["change"], string> = {
@@ -45,7 +57,8 @@ export function VoicePage() {
   const [elapsed, setElapsed] = useState(0);
   const [speech, setSpeech] = useState(0);
   const [speaking, setSpeaking] = useState(false);
-  const [clip, setClip] = useState<{ blob: Blob; kind: EnrollmentKind; speech: number }>();
+  const [clip, setClip] = useState<Clip>();
+  const [joining, setJoining] = useState<EnrollmentKind>();
   const [busy, setBusy] = useState(false);
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
@@ -116,12 +129,28 @@ export function VoicePage() {
     const rec = new MediaRecorder(stream.current);
     rec.ondataavailable = (e) => e.data.size && chunks.current.push(e.data);
     rec.onstop = () => {
-      setClip({ blob: new Blob(chunks.current, { type: rec.mimeType || "audio/webm" }), kind, speech: meter.speechMs / 1000 });
       release();
       setSpeaking(false);
+      const type = rec.mimeType || "audio/webm";
+      const recorded = (Date.now() - startedAt.current) / 1000;
+      const parts = chunks.current;
+      setJoining(kind);
+      // ONE recording from every chunk (10.41): joined, trimmed past the limit, never split.
+      void joinRecording(parts, type, maxSeconds, Math.min(recorded, maxSeconds))
+        .catch(() => null)
+        .then((joined) => {
+          const speechHeard = meter.speechMs / 1000;
+          setClip(
+            joined
+              ? { blob: joined.blob, kind, speech: speechHeard, seconds: joined.seconds, trimmed: joined.trimmed }
+              : // No decoder in this browser: the chunks as one file, as recorded (the server joins them).
+                { blob: new Blob(parts, { type }), kind, speech: speechHeard, seconds: Math.min(recorded, maxSeconds), trimmed: false },
+          );
+        })
+        .finally(() => setJoining(undefined));
     };
     recorder.current = rec;
-    rec.start();
+    rec.start(CHUNK_MS);
     startedAt.current = Date.now();
     setElapsed(0);
     setRecording(kind);
@@ -203,7 +232,7 @@ export function VoicePage() {
     <>
       {recording && (
         <p className="recording-indicator" role="status" aria-live="polite">
-          <span className="rec-dot" /> Recording · {elapsed} s{speaking ? " · hearing you" : ""}
+          <span className="rec-dot" /> Recording · {formatLength(elapsed)} (up to {formatLength(maxSeconds)}){speaking ? " · hearing you" : ""}
         </p>
       )}
       {(recording || clip) && (
@@ -222,7 +251,11 @@ export function VoicePage() {
   );
   const review = clip && !recording && (
     <>
-      <span className="faint my-hint">Listen to your recording before saving it (it stays on this device until you save):</span>
+      <span className="faint my-hint">
+        Your recording: <strong>{formatLength(clip.seconds)}</strong>
+        {clip.trimmed ? ` (trimmed to the first ${formatLength(maxSeconds)})` : ""}. Listen to it before saving it (it stays on this
+        device until you save):
+      </span>
       <audio controls src={clipUrl} aria-label="Your recording" />
       <button className="btn btn-primary" type="button" disabled={busy || !agreed || !enough} onClick={() => void submit()}>
         {clip.kind === "add" ? "Add this recording" : "Use this recording"}
@@ -319,11 +352,12 @@ export function VoicePage() {
           {recording === "replace" ? (
             <button className="btn" type="button" onClick={stop}><Square size={15} /> Stop</button>
           ) : (
-            <button className="btn btn-primary" type="button" disabled={!agreed || busy || working || !!recording} onClick={() => void start("replace")}>
+            <button className="btn btn-primary" type="button" disabled={!agreed || busy || working || !!recording || !!joining} onClick={() => void start("replace")}>
               {clip?.kind === "replace" ? <RotateCcw size={15} /> : <Mic2 size={15} />} {clip?.kind === "replace" ? "Record again" : "Start recording"}
             </button>
           )}
           {activeKind === "replace" && review}
+          {joining === "replace" && <span className="faint my-hint" role="status">Preparing your recording…</span>}
         </div>
       </section>
 
@@ -339,11 +373,12 @@ export function VoicePage() {
             {recording === "add" ? (
               <button className="btn" type="button" onClick={stop}><Square size={15} /> Stop</button>
             ) : (
-              <button className="btn" type="button" disabled={!agreed || busy || working || !!recording} onClick={() => void start("add")}>
+              <button className="btn" type="button" disabled={!agreed || busy || working || !!recording || !!joining} onClick={() => void start("add")}>
                 <Plus size={15} /> {clip?.kind === "add" ? "Record again on this device" : "Record on this device"}
               </button>
             )}
             {activeKind === "add" && review}
+            {joining === "add" && <span className="faint my-hint" role="status">Preparing your recording…</span>}
           </div>
         </section>
       )}

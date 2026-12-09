@@ -534,8 +534,9 @@ def diarize_conversation(
     """Create the diarized transcript version and enqueue `screen` in the same
     transaction. Returns its id, or None if it already existed (a retried job is a
     no-op). `reidentify` (plan 10.20, {"num_speakers", "requested_at"}): diarize the
-    current raw version again from the audio into exactly that many speakers, as a
-    new diarized version (no re-transcription; done once per request)."""
+    current raw version again from the audio with that many speakers as the target
+    (never a cap: more voices found are kept), as a new diarized version (no
+    re-transcription; done once per request)."""
     echo_config = echo_config or EchoConfig()
     if reidentify is not None and _reidentified(sessions, conversation_id, reidentify):
         logger.info("conversation %s: speakers already re-identified", conversation_id)
@@ -553,7 +554,6 @@ def diarize_conversation(
     # they are used as they are (its segments were cut along them).
     given = {} if reidentify is not None or data.audio_parts > 1 else provider_turns(data)
     target = int(reidentify["num_speakers"]) if reidentify is not None else data.speakers_hint
-    exact = reidentify is not None
     model_name = diarizer.model_name
     if given:
         model_name = str((data.provider_output or {}).get("diarization_model") or "provider")
@@ -569,7 +569,7 @@ def diarize_conversation(
         wanted = track_target(target, online)
         with storage.open(track.storage_key) as audio:
             if wanted:
-                turns[track.source] = diarizer.diarize(audio, num_speakers=wanted, exact=exact)
+                turns[track.source] = diarizer.diarize(audio, num_speakers=wanted)
             else:
                 turns[track.source] = diarizer.diarize(audio)
 

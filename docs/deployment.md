@@ -136,6 +136,15 @@ meeting(s)` and the meeting's id.
 e.g. `{"conversation_id": "<id>", "stages": ["summarize"]}` (the later stages follow);
 once per request, audited; the log shows `ops run stages: <n> of <m> stage(s) queued`.
 
+Voice checks (10.40-10.42, `ops/voice_check.py`, plain env in `eko-deploy.toml`), each
+once (audited), numbers only in the log: every start logs `VOICE ENROLLMENT REPORT`;
+`OPS_VOICE_RERECORD_NOTICE=true` sends the re-record notice (`VOICE RERECORD NOTICE`);
+`OPS_RERUN_VOICE_MATCHING_SINCE=<YYYY-MM-DD>` logs `VOICE MATCHING REPORT` (phase
+before), re-runs matching (`VOICE MATCHING RERUN`) and logs the report again (phase
+after) once the jobs are done; `OPS_REIDENTIFY_MEETING=<title>` logs `MEETING SPEAKERS`
+before, Re-identify with the saved count if not run since (`MEETING REIDENTIFY`), and
+after. Read them with `python scripts/eko_deploy.py logs | grep -E "VOICE|MEETING"`.
+
 ## Update to a new version
 
 Merge to `main` as usual, then:

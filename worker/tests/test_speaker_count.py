@@ -1,8 +1,8 @@
 """Speaker count (plan 10.20), with fakes and synthetic audio bytes: the number of
 speakers is a target for diarization (raised to it, never capped), the attendees are
 the default hint, an online meeting's system track holds everyone but "Me", and
-Re-identify diarizes the current raw version again into exactly N as a new version,
-once, clearing names confirmed for the old labels."""
+Re-identify diarizes the current raw version again with N as the target (never a
+cap) as a new version, once, clearing names confirmed for the old labels."""
 
 import uuid
 from typing import Any, BinaryIO
@@ -88,11 +88,10 @@ def test_more_voices_than_the_target_are_kept(engine: Any) -> None:  # noqa: ANN
     assert fake.runs == [None] and len({t.speaker for t in turns}) == 5  # not a cap
 
 
-def test_reidentify_asks_for_exactly_n(engine: Any) -> None:  # noqa: ANN401
+def test_the_engine_goes_back_to_the_threshold_after_a_target(engine: Any) -> None:  # noqa: ANN401
     d, fake = engine
-    fake.natural = 5
-    assert len({t.speaker for t in d.diarize(b"x", num_speakers=3, exact=True)}) == 3
-    assert fake.runs == [3]
+    assert len({t.speaker for t in d.diarize(b"x", num_speakers=19)}) == 19
+    assert fake.runs == [None, 19]
     assert d.diarize(b"x") and fake.runs[-1] is None  # back to the threshold
 
 
@@ -118,7 +117,7 @@ class RecordingDiarizer:
 pytestmark = pytest.mark.integration
 
 
-def test_the_attendees_or_the_meeting_number_are_the_target_and_reidentify_is_exact(
+def test_the_attendees_or_the_meeting_number_are_the_target_and_reidentify_too(
     sessions: sessionmaker[Session],
     storage: LocalFileStorage,  # noqa: F811
     queue: PostgresJobQueue,  # noqa: F811
@@ -134,7 +133,9 @@ def test_the_attendees_or_the_meeting_number_are_the_target_and_reidentify_is_ex
     d = RecordingDiarizer()
     first = diarize_conversation(cid, sessions, storage, d, queue)
     assert first is not None
-    assert {a["num_speakers"] for a in d.asked} == {3} and not any(a["exact"] for a in d.asked)
+    assert {a["num_speakers"] for a in d.asked} == {3} and all(
+        a.keys() == {"num_speakers"} for a in d.asked
+    )
 
     with sessions.begin() as db:
         db.get(Conversation, cid).expected_speakers = 5  # type: ignore[union-attr]
@@ -143,7 +144,7 @@ def test_the_attendees_or_the_meeting_number_are_the_target_and_reidentify_is_ex
     request = {"num_speakers": 2, "requested_at": datetime.now(UTC).isoformat()}
     again = diarize_conversation(cid, sessions, storage, d, queue, reidentify=request)
     assert again is not None and again != first
-    assert d.asked and all(a == {"num_speakers": 2, "exact": True} for a in d.asked)
+    assert d.asked and all(a == {"num_speakers": 2} for a in d.asked)  # a target, as always
     with sessions() as db:
         diarized = db.scalars(
             select(Transcript).where(

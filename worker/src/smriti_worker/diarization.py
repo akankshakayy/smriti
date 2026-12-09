@@ -42,11 +42,9 @@ class Diarizer(Protocol):
         """Identifies the engine and models, e.g. "sherpa-onnx:<segmentation>+<embedding>"."""
         ...
 
-    def diarize(
-        self, audio: BinaryIO, num_speakers: int | None = None, exact: bool = False
-    ) -> list[SpeakerTurn]:
-        """Speaker turns of one track, ordered by start time; `num_speakers` a target
-        (exact with `exact`)."""
+    def diarize(self, audio: BinaryIO, num_speakers: int | None = None) -> list[SpeakerTurn]:
+        """Speaker turns of one track, ordered by start time; `num_speakers` a target,
+        never a cap (more voices than it are kept)."""
         ...
 
 
@@ -113,13 +111,11 @@ class SherpaOnnxDiarizer:
         )
         engine.set_config(self._config)
 
-    def diarize(
-        self, audio: BinaryIO, num_speakers: int | None = None, exact: bool = False
-    ) -> list[SpeakerTurn]:
-        """Speaker turns. `num_speakers` (plan 10.20) is a target, not a cap: the
-        track is clustered by similarity first, and only if that finds fewer voices
-        is it clustered again into `num_speakers`; more voices than the target are
-        kept. `exact` (Re-identify speakers): exactly that many."""
+    def diarize(self, audio: BinaryIO, num_speakers: int | None = None) -> list[SpeakerTurn]:
+        """Speaker turns. `num_speakers` (plan 10.20; Re-identify speakers too, 10.42)
+        is a target, never a cap: the track is clustered by similarity first, and only
+        if that finds fewer voices is it clustered again into `num_speakers`; more
+        voices than the target are kept."""
         import av
         from faster_whisper.audio import decode_audio
 
@@ -129,20 +125,16 @@ class SherpaOnnxDiarizer:
         except av.error.InvalidDataError as exc:
             raise UnreadableAudioError(str(exc)) from exc
         with self._lock:
-            if num_speakers and exact:
+            self._clusters(engine, None)
+            result = engine.process(samples)
+            found = result.num_speakers if num_speakers else 0
+            if num_speakers and found < num_speakers:
+                logger.info(
+                    "diarization found %d voice(s), fewer than the %d expected: clustering "
+                    "again into %d", found, num_speakers, num_speakers,
+                )  # fmt: skip
                 self._clusters(engine, num_speakers)
                 result = engine.process(samples)
-            else:
-                self._clusters(engine, None)
-                result = engine.process(samples)
-                found = result.num_speakers if num_speakers else 0
-                if num_speakers and found < num_speakers:
-                    logger.info(
-                        "diarization found %d voice(s), fewer than the %d expected: clustering "
-                        "again into %d", found, num_speakers, num_speakers,
-                    )  # fmt: skip
-                    self._clusters(engine, num_speakers)
-                    result = engine.process(samples)
             self._clusters(engine, None)
         result = result.sort_by_start_time()
         return [SpeakerTurn(_ms(t.start), _ms(t.end), t.speaker) for t in result]

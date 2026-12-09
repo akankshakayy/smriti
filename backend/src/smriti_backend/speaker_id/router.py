@@ -356,10 +356,12 @@ def reidentify_speakers(
     queue: AppJobQueue,
     request: Request,
 ) -> ReidentifyOut:
-    """Re-identify speakers (10.20): diarize the finished meeting again into exactly
-    `num_speakers` (no re-transcription), as a new version; then voice matching runs
-    again. Names confirmed for the old speakers are cleared (they would point at other
-    voices now). Owners and editors; 409 while speaker labelling or transcription runs."""
+    """Re-identify speakers (10.20): diarize the finished meeting again with
+    `num_speakers` as the target, never a cap (10.42: more voices found are kept; fewer
+    are clustered again into it), with no re-transcription, as a new version; then
+    voice matching runs again. Names confirmed for the old speakers are cleared (they
+    would point at other voices now). Owners and editors; 409 while speaker labelling
+    or transcription runs."""
     from datetime import UTC, datetime
 
     from smriti_backend.conversations.models import Transcript, TranscriptKind
