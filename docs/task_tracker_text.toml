@@ -29,6 +29,7 @@ p0 = [
   "13.2.5", "21.6",                                 # meeting deletion
   "14.4", "18.4",                                   # accepting Smriti-set deadlines (action points)
   "14.7",                                           # light/dark mode
+  "14.18", "14.19", "14.20", "14.21",               # quality checklist, polish, sign-in page, page checks
   "14.8",                                           # My Smriti personal home page
   "14.9", "14.10", "14.11", "14.12", "14.13", "14.14", "14.15",  # app polish: tabs, mobile, settings
   "14.16",                                          # profile photo upload fix
@@ -296,6 +297,10 @@ p0 = [
 "14.15" = { outcome = "Employees use a clean, mobile-friendly app", name = "Check every page on desktop and phone, light and dark", notes = "reports/2026-12-04-app-polish.md" }
 "14.16" = { outcome = "Anyone can add a profile photo from their phone or laptop", name = "Fix profile photo upload for every normal phone photo", notes = "reports/2026-12-07-profile-photo.md" }
 "14.17" = { outcome = "Apps left open from an older release still save photos and offer a reload", name = "Make old open apps save photos and show when a new version is out", notes = "reports/2026-12-07-photo-post-and-new-version.md" }
+"14.18" = { outcome = "Every page works, has a clear title and fits a phone; nothing fails silently", name = "Quality check of every page and fix what is broken" }
+"14.19" = { outcome = "The app looks calm and polished and stays fast on phones", name = "Polish the look: motion, colours, illustrations, waveform" }
+"14.20" = { outcome = "The sign-in page shows what Smriti does at a glance", name = "Show what Smriti does on the sign-in page" }
+"14.21" = { outcome = "Broken pages and phone layouts are caught before every release", name = "Check every page automatically before each release" }
 
 # Phase 15
 "15.1" = { name = "Decide which AI model the admin assistant uses", needs = "decide which model may see admin data" }
