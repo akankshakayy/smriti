@@ -75,41 +75,89 @@ def setup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Settings:
     return get_settings()
 
 
-def build(sessions: sessionmaker[Session], storage: LocalFileStorage, settings: Settings,
-          tones: list[int], people: list[str]) -> tuple[uuid.UUID, uuid.UUID]:  # fmt: skip
+def build(
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    settings: Settings,
+    tones: list[int],
+    people: list[str],
+) -> tuple[uuid.UUID, uuid.UUID]:
     """A meeting whose 10 s blocks are `tones`, labelled `people` ("A" enrolled, "g1" a
     guest); A's voiceprint is tone 200."""
     model = f"sherpa-onnx:{settings.diarization_embedding_model.stem}"
     with sessions.begin() as db:
         a = create_local_user(db, username=f"a{uuid.uuid4().hex[:6]}", password="x" * 12)
-        c = Conversation(title="T", owner_id=a.id, meeting_type=MeetingType.IN_ROOM,
-                         recording_completed_at=datetime.now(UTC))  # fmt: skip
+        c = Conversation(
+            title="T",
+            owner_id=a.id,
+            meeting_type=MeetingType.IN_ROOM,
+            recording_completed_at=datetime.now(UTC),
+        )
         db.add(c)
         db.flush()
         key = f"conversations/{c.id}/audio/mic.wav"
         storage.save(key, wav(tones))
-        db.add(AudioTrack(conversation_id=c.id, source=TrackSource.MIC, storage_key=key,
-                          content_type="audio/wav", size_bytes=1, sha256="0" * 64))  # fmt: skip
+        db.add(
+            AudioTrack(
+                conversation_id=c.id,
+                source=TrackSource.MIC,
+                storage_key=key,
+                content_type="audio/wav",
+                size_bytes=1,
+                sha256="0" * 64,
+            )
+        )
         t = Transcript(conversation_id=c.id, kind=TranscriptKind.DIARIZED)
         db.add(t)
         db.flush()
         lines = []
         for i, who in enumerate(people):
-            db.add(TranscriptSegment(conversation_id=c.id, transcript_id=t.id,
-                                     source=TrackSource.MIC, speaker_label=f"Speaker {who}",
-                                     start_ms=i * BLOCK, end_ms=(i + 1) * BLOCK, text="x"))  # fmt: skip
-            sp = ({"kind": "person", "user_id": str(a.id)} if who == "A"
-                  else {"kind": "guest", "guest": int(who[1:])})  # fmt: skip
-            lines.append({"id": str(i), "source": "mic", "start_ms": i * BLOCK,
-                          "end_ms": (i + 1) * BLOCK, "speaker": sp, "text": ""})  # fmt: skip
-        db.add(AnswerKeyVersion(conversation_id=c.id, number=1, source="editor", lines=lines,
-                                labelled=[[0, len(people) * BLOCK]], created_by=a.id))  # fmt: skip
+            db.add(
+                TranscriptSegment(
+                    conversation_id=c.id,
+                    transcript_id=t.id,
+                    source=TrackSource.MIC,
+                    speaker_label=f"Speaker {who}",
+                    start_ms=i * BLOCK,
+                    end_ms=(i + 1) * BLOCK,
+                    text="x",
+                )
+            )
+            sp = (
+                {"kind": "person", "user_id": str(a.id)}
+                if who == "A"
+                else {"kind": "guest", "guest": int(who[1:])}
+            )
+            lines.append(
+                {
+                    "id": str(i),
+                    "source": "mic",
+                    "start_ms": i * BLOCK,
+                    "end_ms": (i + 1) * BLOCK,
+                    "speaker": sp,
+                    "text": "",
+                }
+            )
+        db.add(
+            AnswerKeyVersion(
+                conversation_id=c.id,
+                number=1,
+                source="editor",
+                lines=lines,
+                labelled=[[0, len(people) * BLOCK]],
+                created_by=a.id,
+            )
+        )
         profile = VoiceProfile(
             user_id=a.id,
             embedding_encrypted=crypto.encrypt_vector(TONES[200], a.id, settings),
-            model=model, dimension=3, samples=1, enrolled_seconds=30.0,
-            consent_version="test", consent_at=datetime.now(UTC),
-        )  # fmt: skip
+            model=model,
+            dimension=3,
+            samples=1,
+            enrolled_seconds=30.0,
+            consent_version="test",
+            consent_at=datetime.now(UTC),
+        )
         db.add(profile)
         learning.record_version(db, profile, learning.VoiceChange.ENROLLED, a.id, first=True)
         return c.id, a.id
@@ -132,8 +180,9 @@ def test_learns_enrolled_never_guests_and_rolls_back(
         assert update.applied and update.speaker_label == "answer key v1"
         learning.rollback(db, profile, 1, a)
         assert profile.version == 3
-        versions = db.scalars(select(VoiceProfileVersion.change)
-                              .where(VoiceProfileVersion.user_id == a)).all()  # fmt: skip
+        versions = db.scalars(
+            select(VoiceProfileVersion.change).where(VoiceProfileVersion.user_id == a)
+        ).all()
         assert sorted(versions) == ["enrolled", "learned", "rolled_back"]
         assert db.scalars(select(AnswerKeyScore.kind)).all() == ["learning"]
     # Once per key: the same key does not teach twice.

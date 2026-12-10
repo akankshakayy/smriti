@@ -12,6 +12,7 @@ from smriti_backend.actions.models import (
     StatusProposal,
 )
 from smriti_backend.agent.models import AgentRun, AgentStep, ToolApproval, ToolSetting
+from smriti_backend.answer_key.models import AnswerKeyScore, AnswerKeyVersion
 from smriti_backend.asr_usage import ProviderUsageDay
 from smriti_backend.audit.models import AuditLog
 from smriti_backend.auth.models import RefreshToken, User
@@ -47,7 +48,6 @@ from smriti_backend.pii.models import PiiScreening, PiiSpan
 from smriti_backend.qa.models import Question, QuestionSource
 from smriti_backend.recordings.models import AudioTrack, TrackChunk
 from smriti_backend.remote_asr.models import ServiceToken
-from smriti_backend.answer_key.models import AnswerKeyScore, AnswerKeyVersion
 from smriti_backend.scripts_view.models import SegmentScript, TranscriptViewChoice
 from smriti_backend.search.models import SearchChunk
 from smriti_backend.speaker_id.models import (

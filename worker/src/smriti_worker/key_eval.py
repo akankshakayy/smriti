@@ -69,15 +69,11 @@ class Span:
     person: str | None  # u:<user> (enrolled), n:p<user> (no voiceprint), n:g<guest>
 
 
-def clip(
-    spans: Sequence[tuple[int, int]], start: int, end: int
-) -> list[tuple[int, int]]:
+def clip(spans: Sequence[tuple[int, int]], start: int, end: int) -> list[tuple[int, int]]:
     return [(max(s, start), min(e, end)) for s, e in spans if min(e, end) > max(s, start)]
 
 
-def subtract(
-    a: Sequence[tuple[int, int]], b: Sequence[tuple[int, int]]
-) -> list[tuple[int, int]]:
+def subtract(a: Sequence[tuple[int, int]], b: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
     """Time in `a` that is not in `b`."""
     out: list[tuple[int, int]] = []
     holes = interval_union(b)
@@ -111,10 +107,12 @@ def key_spans(
     out = []
     for x in lines:
         speaker = x.get("speaker") or {}
-        for s, e in clip([(int(a), int(b)) for a, b in labelled], int(x["start_ms"]),
-                         int(x["end_ms"])):  # fmt: skip
-            out.append(Span(x["source"], s, e, speaker.get("kind", "none"),
-                            person_of(speaker, voiced)))  # fmt: skip
+        for s, e in clip(
+            [(int(a), int(b)) for a, b in labelled], int(x["start_ms"]), int(x["end_ms"])
+        ):
+            out.append(
+                Span(x["source"], s, e, speaker.get("kind", "none"), person_of(speaker, voiced))
+            )
     return out
 
 
@@ -140,12 +138,16 @@ def reference(
     seconds = Counter()
     for sp in spans:
         seconds[sp.kind] += (sp.end_ms - sp.start_ms) / 1000
-    return ref, kept, {
-        "labelled_seconds": round(sum(b - a for a, b in ranges) / 1000, 1),
-        "overlap_seconds": round(seconds["overlap"], 1),
-        "unsure_seconds": round(seconds["unsure"], 1),
-        "unlabelled_seconds": round(seconds["none"], 1),
-    }
+    return (
+        ref,
+        kept,
+        {
+            "labelled_seconds": round(sum(b - a for a, b in ranges) / 1000, 1),
+            "overlap_seconds": round(seconds["overlap"], 1),
+            "unsure_seconds": round(seconds["unsure"], 1),
+            "unlabelled_seconds": round(seconds["none"], 1),
+        },
+    )
 
 
 def _load(db: Session, conversation_id: uuid.UUID, number: int | None) -> Any:  # noqa: ANN401
@@ -180,8 +182,14 @@ def _current_segments(db: Session, conversation_id: uuid.UUID) -> tuple[Any, lis
     )
 
 
-def _store(sessions: sessionmaker[Session], cid: uuid.UUID, number: int, kind: str,
-           result: dict[str, Any], requested_by: str | None) -> None:  # fmt: skip
+def _store(
+    sessions: sessionmaker[Session],
+    cid: uuid.UUID,
+    number: int,
+    kind: str,
+    result: dict[str, Any],
+    requested_by: str | None,
+) -> None:
     from smriti_backend.answer_key.models import AnswerKeyScore
 
     with sessions.begin() as db:
@@ -197,9 +205,11 @@ def _store(sessions: sessionmaker[Session], cid: uuid.UUID, number: int, kind: s
 
 
 def separation(
-    sessions: sessionmaker[Session], conversation_id: uuid.UUID, number: int | None,
+    sessions: sessionmaker[Session],
+    conversation_id: uuid.UUID,
+    number: int | None,
     requested_by: str | None = None,
-) -> dict[str, Any] | None:  # fmt: skip
+) -> dict[str, Any] | None:
     with sessions() as db:
         key = _load(db, conversation_id, number)
         if key is None or not key.labelled:
@@ -221,9 +231,7 @@ def separation(
     return result
 
 
-def segment_people(
-    segments: Sequence[Any], spans: Sequence[Span]
-) -> dict[uuid.UUID, str]:
+def segment_people(segments: Sequence[Any], spans: Sequence[Span]) -> dict[uuid.UUID, str]:
     """{line id: the key person holding at least half of it}, persons and guests only."""
     by_source: dict[str, list[Span]] = defaultdict(list)
     for sp in spans:
@@ -247,9 +255,13 @@ def segment_people(
 
 
 def matching(
-    sessions: sessionmaker[Session], storage: Storage, settings: Settings,
-    conversation_id: uuid.UUID, number: int | None, requested_by: str | None = None,
-) -> dict[str, Any] | None:  # fmt: skip
+    sessions: sessionmaker[Session],
+    storage: Storage,
+    settings: Settings,
+    conversation_id: uuid.UUID,
+    number: int | None,
+    requested_by: str | None = None,
+) -> dict[str, Any] | None:
     from smriti_backend.speaker_id.answer_key import MeetingKey
     from smriti_backend.speaker_id.matching import ORGANIZATION, rules_for
     from smriti_worker.speakers import SpeakerAudio, clean_speech_by_label
@@ -290,8 +302,15 @@ def matching(
         conversation_id=conversation_id,
         key=MeetingKey(conversation_id, base.id, [], {}),
         lines=[
-            Line(s.id, s.start_ms, s.end_ms, s.source, s.speaker_label, people.get(s.id),
-                 s.id in clean)  # fmt: skip
+            Line(
+                s.id,
+                s.start_ms,
+                s.end_ms,
+                s.source,
+                s.speaker_label,
+                people.get(s.id),
+                s.id in clean,
+            )
             for s in segments
         ],
         audio={k: v for k, v in tracks.items() if v is not None},
@@ -316,14 +335,16 @@ def matching(
         "key_number": number,
         **tally(outcomes, clusters),
         "wrong_names_to_guests": sum(
-            1 for o, c in zip(outcomes, clusters, strict=True)
+            1
+            for o, c in zip(outcomes, clusters, strict=True)
             if o == "wrong_not_enrolled" and c.truth and c.truth.startswith("n:g")
         ),
         "enrolled_prints": len(prints),
         "threshold": prod.threshold,
         "margin": prod.margin,
-        "speakers_left_out": len({s.speaker_label for s in segments if s.speaker_label}) - len(clusters),
-    }  # fmt: skip
+        "speakers_left_out": len({s.speaker_label for s in segments if s.speaker_label})
+        - len(clusters),
+    }
     _log("MATCHING", result)
     _store(sessions, conversation_id, number, "matching", result, requested_by)
     return result
@@ -383,8 +404,12 @@ def not_worse(before: dict[str, Any], after: dict[str, Any]) -> bool:
     return after["wrong"] <= before["wrong"] and after["wrong_rate"] <= before["wrong_rate"]
 
 
-def candidate_print(profile: Any, voice: Sequence[float], weight: float,  # noqa: ANN401
-                    settings: Settings) -> np.ndarray:  # fmt: skip
+def candidate_print(
+    profile: Any,  # noqa: ANN401
+    voice: Sequence[float],
+    weight: float,
+    settings: Settings,
+) -> np.ndarray:
     """The voiceprint `learning.learn` would make, computed without changing anything."""
     from smriti_backend.speaker_id import crypto, learning
 
@@ -405,9 +430,13 @@ def candidate_print(profile: Any, voice: Sequence[float], weight: float,  # noqa
 
 
 def learn(
-    sessions: sessionmaker[Session], storage: Storage, settings: Settings,
-    conversation_id: uuid.UUID, number: int | None, requested_by: str | None = None,
-) -> dict[str, Any] | None:  # fmt: skip
+    sessions: sessionmaker[Session],
+    storage: Storage,
+    settings: Settings,
+    conversation_id: uuid.UUID,
+    number: int | None,
+    requested_by: str | None = None,
+) -> dict[str, Any] | None:
     from smriti_backend.audit.logger import record
     from smriti_backend.audit.models import AuditAction
     from smriti_backend.speaker_id import crypto, learning
@@ -491,14 +520,20 @@ def learn(
                 continue
             weight = learning.meeting_weight(seconds, settings)
             candidates[user] = (
-                candidate_print(profile, list(v), weight, settings), list(v), weight, seconds,
-            )  # fmt: skip
+                candidate_print(profile, list(v), weight, settings),
+                list(v),
+                weight,
+                seconds,
+            )
 
     def evaluate(changed: dict[uuid.UUID, np.ndarray]) -> dict[str, Any]:
         merged = {**prints, **changed}
         sc = Scorer(merged, None, 0)
-        return rates([(p, sc.scores(v, lambda u: True)) for p, v in trials],
-                     rules.threshold, settings.speaker_match_margin)  # fmt: skip
+        return rates(
+            [(p, sc.scores(v, lambda u: True)) for p, v in trials],
+            rules.threshold,
+            settings.speaker_match_margin,
+        )
 
     before = evaluate({})
     accepted: dict[uuid.UUID, Any] = {}
@@ -526,24 +561,48 @@ def learn(
                 _, voice, weight, seconds = c
                 learning.learn(profile, voice, weight, settings)
                 version = learning.record_version(
-                    db, profile, VoiceChange.LEARNED,
+                    db,
+                    profile,
+                    VoiceChange.LEARNED,
                     uuid.UUID(requested_by) if requested_by else None,
-                )  # fmt: skip
+                )
                 applied += 1
-                db.add(VoiceProfileUpdate(
-                    user_id=user, conversation_id=conversation_id, speaker_label=label,
-                    seconds=round(seconds, 1), applied=True, weight=round(weight, 1),
-                    version=version.version,
-                    taught_by=uuid.UUID(requested_by) if requested_by else None))  # fmt: skip
+                db.add(
+                    VoiceProfileUpdate(
+                        user_id=user,
+                        conversation_id=conversation_id,
+                        speaker_label=label,
+                        seconds=round(seconds, 1),
+                        applied=True,
+                        weight=round(weight, 1),
+                        version=version.version,
+                        taught_by=uuid.UUID(requested_by) if requested_by else None,
+                    )
+                )
             else:
-                db.add(VoiceProfileUpdate(
-                    user_id=user, conversation_id=conversation_id, speaker_label=label,
-                    seconds=round(c[3], 1), applied=False, reason="held_out_worse",
-                    taught_by=uuid.UUID(requested_by) if requested_by else None))  # fmt: skip
-            record(db, actor_id=uuid.UUID(requested_by) if requested_by else None,
-                   action=AuditAction.EDIT, resource_type="voice_profile", resource_id=user,
-                   details={"learned_from_answer_key": str(conversation_id),
-                            "key_number": number, "applied": user in accepted})  # fmt: skip
+                db.add(
+                    VoiceProfileUpdate(
+                        user_id=user,
+                        conversation_id=conversation_id,
+                        speaker_label=label,
+                        seconds=round(c[3], 1),
+                        applied=False,
+                        reason="held_out_worse",
+                        taught_by=uuid.UUID(requested_by) if requested_by else None,
+                    )
+                )
+            record(
+                db,
+                actor_id=uuid.UUID(requested_by) if requested_by else None,
+                action=AuditAction.EDIT,
+                resource_type="voice_profile",
+                resource_id=user,
+                details={
+                    "learned_from_answer_key": str(conversation_id),
+                    "key_number": number,
+                    "applied": user in accepted,
+                },
+            )
     result = {
         "key_number": number,
         "people_considered": len(teach),
@@ -560,8 +619,9 @@ def learn(
     return result
 
 
-def handle_scoring(payload: dict[str, Any], sessions: sessionmaker[Session], storage: Storage,
-                   settings: Settings) -> None:  # fmt: skip
+def handle_scoring(
+    payload: dict[str, Any], sessions: sessionmaker[Session], storage: Storage, settings: Settings
+) -> None:
     """Separation (no audio) then voice matching on the key's labelled stretches."""
     cid = uuid.UUID(payload["conversation_id"])
     number, by = payload.get("key_number"), payload.get("requested_by")
@@ -569,7 +629,14 @@ def handle_scoring(payload: dict[str, Any], sessions: sessionmaker[Session], sto
     matching(sessions, storage, settings, cid, number, by)
 
 
-def handle_learning(payload: dict[str, Any], sessions: sessionmaker[Session], storage: Storage,
-                    settings: Settings) -> None:  # fmt: skip
-    learn(sessions, storage, settings, uuid.UUID(payload["conversation_id"]),
-          payload.get("key_number"), payload.get("requested_by"))  # fmt: skip
+def handle_learning(
+    payload: dict[str, Any], sessions: sessionmaker[Session], storage: Storage, settings: Settings
+) -> None:
+    learn(
+        sessions,
+        storage,
+        settings,
+        uuid.UUID(payload["conversation_id"]),
+        payload.get("key_number"),
+        payload.get("requested_by"),
+    )

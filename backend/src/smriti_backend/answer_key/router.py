@@ -4,10 +4,21 @@ editor: admins get no meeting content by role). Every read and write is audited
 (counts only, never text)."""
 
 import uuid
+from array import array
 from datetime import datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile, status
+from fastapi import (
+    APIRouter,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from pydantic import BaseModel
 from sqlalchemy import select
 
@@ -22,7 +33,7 @@ from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import TrackSource
 from smriti_backend.jobs import Job, JobStatus
-from smriti_backend.recordings.parts import current_audio
+from smriti_backend.recordings.parts import AudioRef, current_audio
 
 router = APIRouter(tags=["answer-key"])
 
@@ -75,10 +86,23 @@ class QueuedOut(BaseModel):
     queued: list[str]
 
 
-def _audit(db: DbSession, user: User, cid: uuid.UUID, action: AuditAction, request: Request,
-           **details: Any) -> None:  # fmt: skip  # noqa: ANN401
-    record(db, actor_id=user.id, action=action, resource_type="answer_key", resource_id=cid,
-           details=details, request=request)  # fmt: skip
+def _audit(
+    db: DbSession,
+    user: User,
+    cid: uuid.UUID,
+    action: AuditAction,
+    request: Request,
+    **details: Any,  # noqa: ANN401
+) -> None:
+    record(
+        db,
+        actor_id=user.id,
+        action=action,
+        resource_type="answer_key",
+        resource_id=cid,
+        details=details,
+        request=request,
+    )
 
 
 def _name(db: DbSession, user_id: uuid.UUID | None) -> str | None:
@@ -109,8 +133,9 @@ def get_key(
         sources=sources,
         duration_ms=duration,
     )
-    _audit(db, user, conversation.id, AuditAction.READ, request, number=out.number,
-           lines=len(lines))  # fmt: skip
+    _audit(
+        db, user, conversation.id, AuditAction.READ, request, number=out.number, lines=len(lines)
+    )
     db.commit()
     return out
 
@@ -132,8 +157,15 @@ def save_key(
         ) from exc
     except service.KeyError_ as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
-    _audit(db, user, conversation.id, AuditAction.EDIT, request, number=version.number,
-           **service.counts(version.lines, version.labelled))  # fmt: skip
+    _audit(
+        db,
+        user,
+        conversation.id,
+        AuditAction.EDIT,
+        request,
+        number=version.number,
+        **service.counts(version.lines, version.labelled),
+    )
     db.commit()
     return SavedOut(number=version.number, created_at=version.created_at)
 
@@ -155,8 +187,16 @@ async def import_key(
         version = service.save(db, conversation, key, user, source="file")
     except (service.KeyError_, ValueError) as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)[:200]) from exc
-    _audit(db, user, conversation.id, AuditAction.CREATE, request, number=version.number,
-           imported=True, **service.counts(version.lines, version.labelled))  # fmt: skip
+    _audit(
+        db,
+        user,
+        conversation.id,
+        AuditAction.CREATE,
+        request,
+        number=version.number,
+        imported=True,
+        **service.counts(version.lines, version.labelled),
+    )
     db.commit()
     return SavedOut(number=version.number, created_at=version.created_at)
 
@@ -186,8 +226,14 @@ def versions(
     return out
 
 
-def _stretch(db: DbSession, storage: AppStorage, cid: uuid.UUID, source: TrackSource,
-             start_ms: int, end_ms: int):  # fmt: skip  # noqa: ANN202
+def _stretch(
+    db: DbSession,
+    storage: AppStorage,
+    cid: uuid.UUID,
+    source: TrackSource,
+    start_ms: int,
+    end_ms: int,
+) -> tuple[array, AudioRef]:
     if end_ms <= start_ms or end_ms - start_ms > MAX_CLIP_MS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="stretch too long")
     track = current_audio(db, cid).get(source)
@@ -209,13 +255,27 @@ def clip(
     end_ms: Annotated[int, Query(gt=0)],
 ) -> Response:
     samples, track = _stretch(db, storage, conversation.id, source, start_ms, end_ms)
-    record(db, actor_id=user.id, action=AuditAction.READ, resource_type="audio_track",
-           resource_id=track.id, request=request,
-           details={"conversation_id": str(conversation.id), "source": source.value,
-                    "start_ms": start_ms, "end_ms": end_ms, "clip": True})  # fmt: skip
+    record(
+        db,
+        actor_id=user.id,
+        action=AuditAction.READ,
+        resource_type="audio_track",
+        resource_id=track.id,
+        request=request,
+        details={
+            "conversation_id": str(conversation.id),
+            "source": source.value,
+            "start_ms": start_ms,
+            "end_ms": end_ms,
+            "clip": True,
+        },
+    )
     db.commit()
-    return Response(wav_bytes(samples), media_type="audio/wav",
-                    headers={"Cache-Control": "private, max-age=600"})  # fmt: skip
+    return Response(
+        wav_bytes(samples),
+        media_type="audio/wav",
+        headers={"Cache-Control": "private, max-age=600"},
+    )
 
 
 class PeaksOut(BaseModel):
@@ -237,10 +297,21 @@ def waveform(
     bins: Annotated[int, Query(ge=10, le=2000)] = 400,
 ) -> PeaksOut:
     samples, track = _stretch(db, storage, conversation.id, source, start_ms, end_ms)
-    record(db, actor_id=user.id, action=AuditAction.READ, resource_type="audio_track",
-           resource_id=track.id, request=request,
-           details={"conversation_id": str(conversation.id), "source": source.value,
-                    "start_ms": start_ms, "end_ms": end_ms, "peaks": True})  # fmt: skip
+    record(
+        db,
+        actor_id=user.id,
+        action=AuditAction.READ,
+        resource_type="audio_track",
+        resource_id=track.id,
+        request=request,
+        details={
+            "conversation_id": str(conversation.id),
+            "source": source.value,
+            "start_ms": start_ms,
+            "end_ms": end_ms,
+            "peaks": True,
+        },
+    )
     db.commit()
     return PeaksOut(start_ms=start_ms, end_ms=end_ms, peaks=peaks(samples, bins))
 
@@ -278,15 +349,15 @@ def score(
 ) -> QueuedOut:
     """Speaker separation and voice matching on the labelled stretches (numbers only)."""
     key = _labelled_key(db, conversation.id)
-    payload = {"conversation_id": str(conversation.id), "key_number": key.number,
-               "requested_by": str(user.id)}  # fmt: skip
-    queued = [
-        stage
-        for stage in ("key_eval",)
-        if _queue_once(db, queue, stage, payload)
-    ]
-    _audit(db, user, conversation.id, AuditAction.CREATE, request, number=key.number,
-           scoring=queued)  # fmt: skip
+    payload = {
+        "conversation_id": str(conversation.id),
+        "key_number": key.number,
+        "requested_by": str(user.id),
+    }
+    queued = [stage for stage in ("key_eval",) if _queue_once(db, queue, stage, payload)]
+    _audit(
+        db, user, conversation.id, AuditAction.CREATE, request, number=key.number, scoring=queued
+    )
     db.commit()
     return QueuedOut(queued=queued)
 
@@ -302,11 +373,21 @@ def learn(
     """Teach enrolled people's voiceprints from the labelled stretches, kept only if
     held-out wrong names do not rise (guests never get a voiceprint)."""
     key = _labelled_key(db, conversation.id)
-    payload = {"conversation_id": str(conversation.id), "key_number": key.number,
-               "requested_by": str(user.id)}  # fmt: skip
+    payload = {
+        "conversation_id": str(conversation.id),
+        "key_number": key.number,
+        "requested_by": str(user.id),
+    }
     queued = ["learn_from_key"] if _queue_once(db, queue, "learn_from_key", payload) else []
-    _audit(db, user, conversation.id, AuditAction.CREATE, request, number=key.number,
-           learning=bool(queued))  # fmt: skip
+    _audit(
+        db,
+        user,
+        conversation.id,
+        AuditAction.CREATE,
+        request,
+        number=key.number,
+        learning=bool(queued),
+    )
     db.commit()
     return QueuedOut(queued=queued)
 
@@ -323,5 +404,7 @@ def scores(
     ).all()
     _audit(db, user, conversation.id, AuditAction.READ, request, scores=len(rows))
     db.commit()
-    return [ScoreOut(key_number=r.key_number, kind=r.kind, result=r.result,
-                     created_at=r.created_at) for r in rows]  # fmt: skip
+    return [
+        ScoreOut(key_number=r.key_number, kind=r.kind, result=r.result, created_at=r.created_at)
+        for r in rows
+    ]

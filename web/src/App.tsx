@@ -29,10 +29,12 @@ const pages = {
   SetPasswordPage: () => import("./pages/SetPasswordPage").then((m) => ({ default: m.SetPasswordPage })),
   SettingsPage: () => import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
   VoicePage: () => import("./pages/VoicePage").then((m) => ({ default: m.VoicePage })),
+  LabellingPage: () => import("./pages/LabellingPage").then((m) => ({ default: m.LabellingPage })),
 };
 
 /** The page the browser opened, fetched at once next to the sign-in check instead of after it. */
 const FIRST_PAGE: [RegExp, keyof typeof pages][] = [
+  [/^\/conversations\/[^/]+\/label/, "LabellingPage"],
   [/^\/conversations\/[^/]+/, "ConversationPage"],
   [/^\/conversations\/?$/, "ConversationsPage"],
   [/^\/(ask)/, "AskPage"],
@@ -63,6 +65,7 @@ const ActionBoardPage = lazy(load("ActionBoardPage"));
 const InboxPage = lazy(load("InboxPage"));
 const AskPage = lazy(load("AskPage"));
 const ConversationPage = lazy(load("ConversationPage"));
+const LabellingPage = lazy(load("LabellingPage"));
 const ConversationsPage = lazy(load("ConversationsPage"));
 const GoogleSignInPage = lazy(load("GoogleSignInPage"));
 const SearchPage = lazy(load("SearchPage"));
@@ -112,6 +115,7 @@ function SignedInApp() {
           <Route index element={<HomePage />} />
           <Route path="conversations" element={<ConversationsPage />} />
           <Route path="conversations/:id" element={<ConversationPage />} />
+          <Route path="conversations/:id/label" element={<LabellingPage />} />
           <Route path="search" element={<SearchPage />} />
           <Route path="ask" element={<AskPage />} />
           <Route path="actions" element={<ActionBoardPage />} />

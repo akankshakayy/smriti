@@ -5,7 +5,8 @@ Numbers only on stdout (one JSON line per model): speakers found, turns, CPU sec
 real-time factor, peak memory. With --turns-out, the turns (start, end, anonymous
 speaker) are written to that file for scoring; never text or audio.
 
---offline proves the models run with no network: HF_HUB_OFFLINE=1, no token, and
+--offline proves the models run with no network: started with HF_HUB_OFFLINE=1 and
+no token (checked), and
 every outgoing connection refused inside this process (any download attempt fails).
 
     python pyannote_run.py --audio call.mp3 --cache ./hf [--offline] [--turns-out t.json]
@@ -75,8 +76,10 @@ def main() -> int:
     ap.add_argument("--turns-out")
     args = ap.parse_args()
     if args.offline:
-        os.environ["HF_HUB_OFFLINE"] = "1"
-        os.environ.pop("HF_TOKEN", None)
+        # Started as `env -u HF_TOKEN HF_HUB_OFFLINE=1 python pyannote_run.py --offline`.
+        if os.environ.get("HF_HUB_OFFLINE") != "1" or os.environ.get("HF_TOKEN"):
+            print("--offline needs HF_HUB_OFFLINE=1 and no HF_TOKEN", file=sys.stderr)
+            return 2
         block_network()
     import torch
     from pyannote.audio import Pipeline

@@ -11,6 +11,7 @@ from smriti_backend.actions.router import router as action_points_router
 from smriti_backend.admin.console import router as console_router
 from smriti_backend.admin.router import router as admin_router
 from smriti_backend.agent.router import router as approvals_router
+from smriti_backend.answer_key.router import router as answer_key_router
 from smriti_backend.api import health
 from smriti_backend.api.ui_settings import router as ui_settings_router
 from smriti_backend.auth.router import router as auth_router
@@ -37,7 +38,6 @@ from smriti_backend.recordings.router import router as recordings_router
 from smriti_backend.remote_asr.admin_api import router as service_tokens_router
 from smriti_backend.remote_asr.api import router as remote_worker_router
 from smriti_backend.scripts_view.router import router as scripts_router
-from smriti_backend.answer_key.router import router as answer_key_router
 from smriti_backend.search.router import router as search_router
 from smriti_backend.security_headers import SecurityHeaders
 from smriti_backend.settings import get_settings

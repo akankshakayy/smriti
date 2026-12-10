@@ -61,12 +61,26 @@ def world(
     key = f"conversations/{cid}/audio/mic.wav"
     store.save(key, wav(60))
     with sessions.begin() as db:
-        db.add(AudioTrack(conversation_id=cid, source=TrackSource.MIC, storage_key=key,
-                          content_type="audio/wav", size_bytes=1, sha256="0" * 64))  # fmt: skip
+        db.add(
+            AudioTrack(
+                conversation_id=cid,
+                source=TrackSource.MIC,
+                storage_key=key,
+                content_type="audio/wav",
+                size_bytes=1,
+                sha256="0" * 64,
+            )
+        )
         db.add(ConversationAccess(conversation_id=cid, user_id=editor.id, level=AccessLevel.EDITOR))
         db.add(ConversationAccess(conversation_id=cid, user_id=viewer.id, level=AccessLevel.VIEWER))
-        db.add(SpeakerName(conversation_id=cid, speaker_label="Speaker 1", user_id=editor.id,
-                           display_name="editor"))  # fmt: skip
+        db.add(
+            SpeakerName(
+                conversation_id=cid,
+                speaker_label="Speaker 1",
+                user_id=editor.id,
+                display_name="editor",
+            )
+        )
     return {"cid": cid, "owner": owner, "editor": editor, "viewer": viewer, "admin": admin}
 
 
@@ -76,11 +90,26 @@ def url(cid: uuid.UUID, tail: str = "") -> str:
 
 def many_speakers(owner: Actor, n: int) -> list[dict[str, Any]]:
     """n lines, each a different speaker: one person and n-1 guests."""
-    out = [{"id": "a0", "source": "mic", "start_ms": 0, "end_ms": 1000,
-            "speaker": {"kind": "person", "user_id": str(owner.id)}, "text": "x"}]  # fmt: skip
+    out = [
+        {
+            "id": "a0",
+            "source": "mic",
+            "start_ms": 0,
+            "end_ms": 1000,
+            "speaker": {"kind": "person", "user_id": str(owner.id)},
+            "text": "x",
+        }
+    ]
     for i in range(1, n):
-        out.append({"id": f"a{i}", "source": "mic", "start_ms": i * 1000,
-                    "end_ms": i * 1000 + 900, "speaker": {"kind": "guest", "guest": i}})  # fmt: skip
+        out.append(
+            {
+                "id": f"a{i}",
+                "source": "mic",
+                "start_ms": i * 1000,
+                "end_ms": i * 1000 + 900,
+                "speaker": {"kind": "guest", "guest": i},
+            }
+        )
     return out
 
 
@@ -103,15 +132,21 @@ def test_versions_any_number_of_speakers_and_conflict(
 ) -> None:
     cid, owner, editor = world["cid"], world["owner"], world["editor"]
     lines = many_speakers(owner, 25)
-    r = client.put(url(cid), json={"lines": lines, "labelled": [[0, 25000]], "base_number": None},
-                   headers=owner.headers)  # fmt: skip
+    r = client.put(
+        url(cid),
+        json={"lines": lines, "labelled": [[0, 25000]], "base_number": None},
+        headers=owner.headers,
+    )
     assert r.status_code == 200, r.text
     assert r.json()["number"] == 1
     # The editor still on "no version" is told someone saved meanwhile.
     stale = client.put(url(cid), json={"lines": lines, "base_number": None}, headers=editor.headers)
     assert stale.status_code == 409
-    r2 = client.put(url(cid), json={"lines": lines[:3], "labelled": [[0, 2000], [1500, 3000]],
-                                    "base_number": 1}, headers=editor.headers)  # fmt: skip
+    r2 = client.put(
+        url(cid),
+        json={"lines": lines[:3], "labelled": [[0, 2000], [1500, 3000]], "base_number": 1},
+        headers=editor.headers,
+    )
     assert r2.status_code == 200 and r2.json()["number"] == 2
     got = client.get(url(cid), headers=owner.headers).json()
     assert got["number"] == 2 and got["created_by"] == "editor" and got["labelled"] == [[0, 3000]]
@@ -119,8 +154,11 @@ def test_versions_any_number_of_speakers_and_conflict(
     assert [v["number"] for v in versions] == [2, 1]
     assert versions[1]["lines"] == 25
     with sessions() as db:
-        audit = db.scalars(select(AuditLog).where(AuditLog.resource_type == "answer_key",
-                                                  AuditLog.action == "edit")).all()  # fmt: skip
+        audit = db.scalars(
+            select(AuditLog).where(
+                AuditLog.resource_type == "answer_key", AuditLog.action == "edit"
+            )
+        ).all()
         assert audit and all("text" not in str(a.details) for a in audit)
         assert max(a.details["guests"] for a in audit) == 24
         # Append-only: a saved version cannot be changed.
@@ -129,8 +167,9 @@ def test_versions_any_number_of_speakers_and_conflict(
             db.flush()
 
 
-def test_bad_keys_are_refused(client: TestClient, world: dict[str, Any],
-                              make_actor: MakeActor) -> None:  # fmt: skip
+def test_bad_keys_are_refused(
+    client: TestClient, world: dict[str, Any], make_actor: MakeActor
+) -> None:
     cid, owner = world["cid"], world["owner"]
     base = {"id": "a", "source": "mic", "start_ms": 100, "end_ms": 50, "speaker": {"kind": "none"}}
     assert client.put(url(cid), json={"lines": [base]}, headers=owner.headers).status_code == 422
@@ -161,8 +200,9 @@ def test_import_time_ranges(client: TestClient, world: dict[str, Any]) -> None:
         "13,14,unsure\n"
         "0:00:14,0:00:20,priya\n"
     )
-    r = client.post(url(cid, "/import"), files={"file": ("k.csv", data.encode())},
-                    headers=owner.headers)  # fmt: skip
+    r = client.post(
+        url(cid, "/import"), files={"file": ("k.csv", data.encode())}, headers=owner.headers
+    )
     assert r.status_code == 200, r.text
     key = client.get(url(cid), headers=owner.headers).json()
     assert key["source"] == "file" and key["labelled"] == [[0, 20000]]
@@ -172,8 +212,9 @@ def test_import_time_ranges(client: TestClient, world: dict[str, Any]) -> None:
     assert sp[1] == {"kind": "guest", "guest": 2} and sp[5] == sp[1]
     assert sp[2] == {"kind": "guest", "guest": 1}
     assert sp[3]["kind"] == "overlap" and sp[4]["kind"] == "unsure"
-    bad = client.post(url(cid, "/import"), files={"file": ("k.csv", b"5,1,x\n")},
-                      headers=owner.headers)  # fmt: skip
+    bad = client.post(
+        url(cid, "/import"), files={"file": ("k.csv", b"5,1,x\n")}, headers=owner.headers
+    )
     assert bad.status_code == 422
 
 
@@ -183,14 +224,19 @@ def test_clip_and_peaks(client: TestClient, world: dict[str, Any]) -> None:
     assert r.status_code == 200 and r.headers["content-type"] == "audio/wav"
     with wave.open(io.BytesIO(r.content)) as w:
         assert w.getframerate() == RATE and abs(w.getnframes() - 2.5 * RATE) < RATE * 0.05
-    p = client.get(url(cid, "/peaks?source=mic&start_ms=20000&end_ms=40000&bins=20"),
-                   headers=owner.headers).json()  # fmt: skip
+    p = client.get(
+        url(cid, "/peaks?source=mic&start_ms=20000&end_ms=40000&bins=20"), headers=owner.headers
+    ).json()
     assert len(p["peaks"]) == 20
     assert max(p["peaks"][:10]) < 0.01 < min(p["peaks"][11:])  # silent, then the tone at 30 s
     too_long = url(cid, "/audio?source=mic&start_ms=0&end_ms=400000")
     assert client.get(too_long, headers=owner.headers).status_code == 422
-    assert client.get(url(cid, "/audio?source=system&start_ms=0&end_ms=10"),
-                      headers=owner.headers).status_code == 404  # fmt: skip
+    assert (
+        client.get(
+            url(cid, "/audio?source=system&start_ms=0&end_ms=10"), headers=owner.headers
+        ).status_code
+        == 404
+    )
 
 
 def test_score_and_learn_need_a_labelled_stretch(
@@ -198,8 +244,11 @@ def test_score_and_learn_need_a_labelled_stretch(
 ) -> None:
     cid, owner = world["cid"], world["owner"]
     assert client.post(url(cid, "/score"), headers=owner.headers).status_code == 409
-    client.put(url(cid), json={"lines": many_speakers(owner, 3), "labelled": [[0, 3000]]},
-               headers=owner.headers)  # fmt: skip
+    client.put(
+        url(cid),
+        json={"lines": many_speakers(owner, 3), "labelled": [[0, 3000]]},
+        headers=owner.headers,
+    )
     assert client.post(url(cid, "/score"), headers=owner.headers).json() == {"queued": ["key_eval"]}
     assert client.post(url(cid, "/score"), headers=owner.headers).json() == {"queued": []}
     learn = client.post(url(cid, "/learn"), headers=owner.headers).json()
@@ -216,8 +265,9 @@ def test_deleting_the_meeting_deletes_its_keys(
 ) -> None:
     cid, owner = world["cid"], world["owner"]
     client.put(url(cid), json={"lines": many_speakers(owner, 2)}, headers=owner.headers)
-    r = client.post(f"/conversations/{cid}/delete", json={"confirm_title": "Planning"},
-                    headers=owner.headers)  # fmt: skip
+    r = client.post(
+        f"/conversations/{cid}/delete", json={"confirm_title": "Planning"}, headers=owner.headers
+    )
     assert r.status_code == 200, r.text
     with sessions() as db:
         assert db.scalar(select(AnswerKeyVersion.id)) is None

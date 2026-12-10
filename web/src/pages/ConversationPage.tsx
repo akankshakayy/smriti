@@ -416,6 +416,15 @@ export function ConversationPage() {
             <>
               <section className="card" aria-label="Speakers" id={SPEAKERS_CARD_ID} tabIndex={-1}>
                 <ErrorAlert error={speakerEditor.error} />
+                {canEdit && (
+                  <div className="row wrap label-entry">
+                    <span className="muted">Check who spoke each line, any number of speakers, and score Smriti on it.</span>
+                    <div className="spacer" />
+                    <Link className="btn btn-sm" to={`/conversations/${c.id}/label`}>
+                      Label speakers line by line
+                    </Link>
+                  </div>
+                )}
                 <SpeakerEditor conversationId={c.id} view={speakers} canEdit={canEdit} onChange={onSpeakers} ownerName={ownerName}
                                lines={segments.data ?? []} onReidentify={() => void reloadAll()} />
               </section>

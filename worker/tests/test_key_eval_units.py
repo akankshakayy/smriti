@@ -19,8 +19,13 @@ A, B = uuid.uuid4(), uuid.uuid4()
 
 
 def line(start: int, end: int, speaker: dict, source: str = "mic") -> dict:
-    return {"id": f"{start}", "source": source, "start_ms": start, "end_ms": end,
-            "speaker": speaker}  # fmt: skip
+    return {
+        "id": f"{start}",
+        "source": source,
+        "start_ms": start,
+        "end_ms": end,
+        "speaker": speaker,
+    }
 
 
 def test_subtract() -> None:

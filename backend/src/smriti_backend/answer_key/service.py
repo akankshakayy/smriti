@@ -143,9 +143,7 @@ def people(db: Session, conversation: Conversation) -> list[Person]:
             User.organization_id == conversation.organization_id, User.is_active.is_(True)
         )
     ).all()
-    out = [
-        Person(u.id, u.display_name or u.username, u.id in voiced, u.id in used) for u in users
-    ]
+    out = [Person(u.id, u.display_name or u.username, u.id in voiced, u.id in used) for u in users]
     return sorted(out, key=lambda p: (not p.in_meeting, p.name.lower()))
 
 
@@ -256,9 +254,7 @@ def save(
     source: str = "editor",
 ) -> AnswerKeyVersion:
     lines = check(db, conversation, key)
-    db.execute(
-        select(Conversation.id).where(Conversation.id == conversation.id).with_for_update()
-    )
+    db.execute(select(Conversation.id).where(Conversation.id == conversation.id).with_for_update())
     newest = db.scalar(
         select(func.max(AnswerKeyVersion.number)).where(
             AnswerKeyVersion.conversation_id == conversation.id
