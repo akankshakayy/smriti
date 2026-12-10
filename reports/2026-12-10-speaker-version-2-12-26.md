@@ -38,7 +38,26 @@ See voice matching on 2/12/26 in the app at once, before labelling:
 - **Results:** below, in this report.
 
 ## Results
-(filled in when the run finishes)
+Run on release r0048 (commit `637650b`). Numbers only.
+
+**Separation (R730, pyannote community-1, 24 threads)**
+- Audio: 4,841 s (80.7 min), one mic track; saved count (target) 19.
+- Free run: 16 voices in 4,200 s. Fewer than the target, so it re-ran with `min_speakers=19`: 19 voices in 3,859 s.
+- Wall time 8,116 s (2 h 15 min), real-time factor 1.68; CPU 100,116 s (74,450 CPU-s per audio hour); peak memory 3.15 GB.
+- 1,580 turns stored as Voice 1..19.
+
+**Matching (app worker, 17 enrolled people, threshold 0.65, margin 0.1, 204 s)**
+- Sure: 0 · Likely: 1 (Voice 18) · Could be A or B: 18 · Unknown: 0.
+- Clean speech per voice: 102–409 s, so every voice had enough.
+- Best scores 0.78–0.93, second best 0.76–0.90. The lead over the second person was 0.005–0.063 for the 18 ambiguous voices; only Voice 18 cleared the 0.1 margin (0.918 vs 0.818).
+
+**What this means**
+- No wrong name was forced: the margin rule did its job.
+- But raw cosine scores do not tell people apart on this meeting's room mic: every voice scores 0.76+ against at least two enrolled people. The threshold (0.65) is far below where the scores sit, so the margin alone decides, and it almost always says "could be A or B".
+- Next: score normalization against an outside cohort (10.45, AS-norm) and stronger embedding models (10.46) before this version can name people. The labelling page (10.54–10.57) can now give the answer key to measure them on 2/12/26.
+- Separation is slow (2 h 15 min for 81 min of audio on CPU) and the free run found 16 of 19 voices; compare with the other candidates in 10.50.
+
+Open it: `/conversations/<id>?tab=speakers&speakers=new` for 2/12/26.
 
 ## Checks
 - Tests: `backend/tests/integration/test_speaker_versions.py` (2). They cover:
