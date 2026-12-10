@@ -11,6 +11,7 @@ from smriti_backend.actions.router import router as action_points_router
 from smriti_backend.admin.console import router as console_router
 from smriti_backend.admin.router import router as admin_router
 from smriti_backend.agent.router import router as approvals_router
+from smriti_backend.answer_key.router import router as answer_key_router
 from smriti_backend.api import health
 from smriti_backend.api.ui_settings import router as ui_settings_router
 from smriti_backend.auth.router import router as auth_router
@@ -100,6 +101,7 @@ def create_app() -> FastAPI:
     app.include_router(context_admin_router)
     app.include_router(workspaces_router)
     app.include_router(scripts_router)
+    app.include_router(answer_key_router)
     app.add_middleware(SecurityHeaders, hsts_seconds=get_settings().security_hsts_seconds)
     return app
 

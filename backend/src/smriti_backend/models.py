@@ -12,6 +12,7 @@ from smriti_backend.actions.models import (
     StatusProposal,
 )
 from smriti_backend.agent.models import AgentRun, AgentStep, ToolApproval, ToolSetting
+from smriti_backend.answer_key.models import AnswerKeyScore, AnswerKeyVersion
 from smriti_backend.asr_usage import ProviderUsageDay
 from smriti_backend.audit.models import AuditLog
 from smriti_backend.auth.models import RefreshToken, User
@@ -68,6 +69,8 @@ from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryIte
 from smriti_backend.telemetry.models import TelemetryEvent
 
 __all__ = [
+    "AnswerKeyScore",
+    "AnswerKeyVersion",
     "SegmentLevel",
     "SegmentScript",
     "TranscriptViewChoice",

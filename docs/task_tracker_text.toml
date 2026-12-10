@@ -24,6 +24,7 @@ p0 = [
   "10.36", "10.37", "10.38", "10.39", "10.40", "10.41", "10.42",  # voice matching and transcript precision
   "10.43", "10.44", "10.45", "10.46", "10.47", "10.48",  # open-set voice matching
   "10.49", "10.50", "10.51", "10.52", "10.53",  # speaker separation on 2/12/26
+  "10.54", "10.55", "10.56", "10.57",           # labelling mode and answer key
   "4.11",                                           # transcription fallback
   "4.12", "4.13", "4.14", "4.15", "4.16", "4.17",   # open-source speech-to-text plan, speaker identification
   "5.8",                                            # development-only cloud providers
@@ -261,6 +262,10 @@ p0 = [
 "10.51" = { outcome = "Enrolled voices help separate speakers, never forcing a name", name = "Use enrolled voices to move, split and merge speakers" }
 "10.52" = { outcome = "Speaker changes fall at pauses and sentence ends", name = "Keep sentences with one speaker unless voices overlap" }
 "10.53" = { notes = "reports/2026-12-10-speaker-separation.md", outcome = "2/12/26 re-separated with the best setup and every confirmed name kept", name = "Apply the best speaker separation and re-run 2/12/26 keeping confirmed names" }
+"10.54" = { notes = "reports/2026-12-10-labelling-mode.md", outcome = "2/12/26 can be labelled line by line on phone and laptop", name = "Label who spoke each line of a meeting, with any number of speakers" }
+"10.55" = { notes = "reports/2026-12-10-labelling-mode.md", outcome = "Every saved labelling is a version with who and when; files of time ranges import", name = "Keep every version of the answer key and import time-range files" }
+"10.56" = { notes = "reports/2026-12-10-labelling-mode.md", outcome = "Voiceprints learn from labelled speech only when wrong names do not rise", name = "Learn voices from labelled speech, checked on held-out speech" }
+"10.57" = { notes = "reports/2026-12-10-labelling-mode.md", outcome = "Separation and naming scored on the labelled stretch, wrong names counted", name = "Score speaker separation and naming on the labelled stretch" }
 
 # Phase 11
 "11.1" = { name = "Question-answering assistant built on the recorded AI steps", notes = "reports/2026-11-22-qa-agent.md" }

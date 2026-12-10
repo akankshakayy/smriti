@@ -405,6 +405,21 @@ def diar_eval(payload: dict[str, Any]) -> None:
     handle(payload, get_sessionmaker(), get_storage(), get_settings())
 
 
+def key_eval(payload: dict[str, Any]) -> None:
+    """Speaker separation and voice matching scored on a meeting's answer key (10.57)."""
+    from smriti_worker.key_eval import handle_scoring
+
+    handle_scoring(payload, get_sessionmaker(), get_storage(), get_settings())
+
+
+def learn_from_key(payload: dict[str, Any]) -> None:
+    """Teach enrolled voiceprints from an answer key, kept only if held-out wrong names
+    do not rise (10.56)."""
+    from smriti_worker.key_eval import handle_learning
+
+    handle_learning(payload, get_sessionmaker(), get_storage(), get_settings())
+
+
 def enroll_voice(payload: dict[str, Any]) -> None:
     """Turn an enrollment recording into a voiceprint, then delete it (10.12)."""
     try:
@@ -497,6 +512,8 @@ HANDLERS: dict[str, Handler] = {
     "identify_speakers": identify_speakers,
     "voice_eval": voice_eval,
     "diar_eval": diar_eval,
+    "key_eval": key_eval,
+    "learn_from_key": learn_from_key,
     "enroll_voice": enroll_voice,
     "learn_voice": learn_voice,
     "recalibrate_voice": recalibrate_voice,
