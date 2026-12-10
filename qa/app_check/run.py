@@ -36,6 +36,22 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def git(*argv: str) -> str:
+    done = subprocess.run(["git", *argv], cwd=ROOT, capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def record_pass(out: Path, code: int, screenshots: bool) -> None:
+    """`passed.json` names the commit that passed (14.21), so a deploy of that same commit
+    need not run the checks twice. Written only for a clean checkout: with uncommitted
+    changes the checked code is not what `upload` sends."""
+    marker = out / "passed.json"
+    marker.unlink(missing_ok=True)
+    clean = git("status", "--porcelain") == ""
+    if code == 0 and clean and screenshots:
+        marker.write_text(json.dumps({"commit": git("rev-parse", "HEAD"), "at": time.time()}))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, default=ROOT / "qa" / "out" / "app")
@@ -113,6 +129,7 @@ def main() -> int:
         if args.no_shots:
             crawl.append("--no-shots")
         code = subprocess.run(crawl, cwd=ROOT, check=False).returncode
+        record_pass(args.out, code, screenshots=not args.no_shots)
         if args.keep:
             print(f"server still running at {url} (Ctrl-C to stop)")
             server.wait()

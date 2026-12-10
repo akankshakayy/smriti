@@ -5,9 +5,14 @@ For every route (the known ones plus every internal link found on them) it recor
 the tab title, console errors, API calls that failed (4xx/5xx), buttons and links that
 do nothing (no click handler, not a submit button, no href), e-mail addresses and phone
 numbers shown without a mailto:/tel: link, placeholder text (lorem, TODO, FIXME), images
-not in WebP/AVIF/SVG or not lazy below the fold, and sideways scrolling at 360 and
-390 px. Screenshots at 360/390/768/1024/1440 px in light and dark. Also: robots.txt,
-the noindex meta, the sign-in link preview and the 404 page.
+not in WebP/AVIF/SVG, not lazy below the fold, without width/height, much larger than
+shown or heavier than 300 KB, links that lead to the "Page not found" page or carry
+"undefined"/"null", a logo that does not link home, and sideways scrolling at 360, 390,
+768 and 1280 px. Screenshots at 360/390/768/1024/1440 px in light and dark, each checked
+for the crash page. Also: robots.txt, the noindex meta, the sign-in link preview, the
+404 page, the footer year and the first-load budget (median of 3 cold loads).
+
+14.21: `scripts/eko_deploy.py deploy` runs this before every deploy and stops on failure.
 
 Exit code 0 only when nothing was found. Uses made-up data only (seed.py).
 """
@@ -25,7 +30,7 @@ from urllib.parse import urljoin, urlparse
 from playwright.sync_api import Browser, Page, sync_playwright
 
 WIDTHS = [360, 390, 768, 1024, 1440]
-OVERFLOW_WIDTHS = [360, 390]
+OVERFLOW_WIDTHS = [360, 390, 768, 1280]
 TABS = ["summary", "decisions", "commitments", "actions", "speakers", "metrics"]
 SECTIONS = ["notifications", "voice", "privacy", "sessions", "help"]
 PLACEHOLDER = re.compile(r"\b(lorem ipsum|TODO|FIXME|TBD|xxx+)\b", re.IGNORECASE)
@@ -74,9 +79,46 @@ CONTACTS = """
 """
 
 IMAGES = """
-() => [...document.images].map((i) => ({ src: i.currentSrc || i.src, lazy: i.loading === 'lazy',
-  below: i.getBoundingClientRect().top > innerHeight, w: i.naturalWidth, shown: i.clientWidth }))
+() => { const sizes = Object.fromEntries(performance.getEntriesByType('resource')
+    .map((r) => [r.name, r.encodedBodySize || r.transferSize || 0]));
+  return [...document.images].map((i) => ({ src: i.currentSrc || i.src, lazy: i.loading === 'lazy',
+    below: i.getBoundingClientRect().top > innerHeight, w: i.naturalWidth, shown: i.clientWidth,
+    sized: i.hasAttribute('width') && i.hasAttribute('height'), bytes: sizes[i.currentSrc || i.src] || 0 })); }
 """
+
+# The logo (built-in mark or the organization's logo) must sit inside a link to home.
+LOGO = """
+(home) => { const marks = [...document.querySelectorAll('.orb-brand, .brand-logo')]
+    .filter((m) => m.getBoundingClientRect().width > 0);
+  if (!marks.length) return null;
+  return marks.some((m) => { const a = m.closest('a[href]'); return a && new URL(a.href, location.href).href === home; }); }
+"""
+
+IMAGE_MAX_BYTES = 300 * 1024
+IMAGE_MAX_SCALE = 2.5  # natural width over shown width (2x screens included)
+BAD_HREF = re.compile(r"undefined|\bnull\b|^mailto:$|^tel:$")
+CRASH = ".crash-page"
+
+
+def image_problems(images: list[dict]) -> list[dict]:
+    """Images in an old format, not lazy below the fold, without width/height (layout
+    shift), much larger than shown, or heavier than IMAGE_MAX_BYTES."""
+    out = []
+    for i in images:
+        why = []
+        if not re.search(r"\.(webp|avif|svg)(\?|$)|^data:|^blob:", i["src"]):
+            why.append("format")
+        if i["below"] and not i["lazy"]:
+            why.append("not lazy")
+        if not i.get("sized", True):
+            why.append("no width/height")
+        if i["shown"] and i["w"] > IMAGE_MAX_SCALE * i["shown"]:
+            why.append(f"{i['w']} px shown at {i['shown']} px")
+        if i.get("bytes", 0) > IMAGE_MAX_BYTES:
+            why.append(f"{i['bytes'] // 1024} KB")
+        if why:
+            out.append({"src": i["src"][-80:], "why": why})
+    return out
 
 
 def sign_in(page: Page, base: str, username: str, password: str, user_id: str) -> None:
@@ -126,7 +168,9 @@ def crawl(page: Page, base: str, role: str, seed: dict, out: Path, shots: bool) 
         ),
     )
     queue = routes_for(role, seed)
+    linked_from: dict[str, str] = {}  # a link found on a page -> the first page it was on
     seen: set[str] = set()
+    home = base + "/"
     while queue and len(seen) < 120:
         path = queue.pop(0)
         if path in seen:
@@ -142,21 +186,31 @@ def crawl(page: Page, base: str, role: str, seed: dict, out: Path, shots: bool) 
         text = page.evaluate(CONTACTS)
         body = page.inner_text("body")
         overflow = {}
+        logo_missing = []
         for w in OVERFLOW_WIDTHS:
             page.set_viewport_size({"width": w, "height": 800})
             page.wait_for_timeout(250)
             sw = page.evaluate("document.documentElement.scrollWidth")
             if sw > w + 1:
                 overflow[w] = sw
+            if page.evaluate(LOGO, home) is False:
+                logo_missing.append(w)
         images = page.evaluate(IMAGES)
-        for href in page.eval_on_selector_all(
-            "a[href]", "els => els.map(e => e.getAttribute('href'))"
-        ):
+        hrefs = page.eval_on_selector_all("a[href]", "els => els.map(e => e.getAttribute('href'))")
+        bad_hrefs = sorted({h for h in hrefs if BAD_HREF.search(h)})
+        for href in hrefs:
             full = urljoin(base + path, href)
             if full.startswith(base) and "/api/" not in full and not full.endswith(".json"):
                 rel = full[len(base) :] or "/"
                 if rel not in seen and rel not in queue and not rel.startswith("/signin"):
                     queue.append(rel)
+                    linked_from.setdefault(rel, path)
+        not_found = title.startswith("Page not found")
+        footer_year = None
+        if path == "/settings/help":
+            footer_year = page.evaluate(
+                "() => (document.querySelector('.app-footer')?.innerText.match(/© (\\d{4})/) || [])[1] || ''"
+            )
         entry = {
             "role": role,
             "path": path,
@@ -168,9 +222,17 @@ def crawl(page: Page, base: str, role: str, seed: dict, out: Path, shots: bool) 
             "plain_phones": sorted({p.strip() for p in PHONE.findall(text) if len(re.sub(r"\D", "", p)) >= 10}),
             "placeholders": sorted(set(m.group(0) for m in PLACEHOLDER.finditer(body))),
             "overflow": overflow,
-            "images": [i for i in images if not re.search(r"\.(webp|avif|svg)(\?|$)|^data:|^blob:", i["src"])
-                       or (i["below"] and not i["lazy"])],
+            "images": image_problems(images),
+            "broken_link_from": linked_from.get(path) if not_found and path != "/no-such-page" else None,
+            "bad_hrefs": bad_hrefs,
+            "logo_missing": logo_missing,
+            "footer_year": footer_year,
+            "crashed": [],
         }  # fmt: skip
+        if path == "/no-such-page":
+            entry["not_found_page"] = (
+                not_found and page.locator("a[href]", has_text="My Smriti").count() > 0
+            )
         pages.append(entry)
         if shots:
             slug = path
@@ -186,27 +248,34 @@ def crawl(page: Page, base: str, role: str, seed: dict, out: Path, shots: bool) 
                     page.screenshot(
                         path=str(out / "shots" / f"{role}-{slug}-{w}-{scheme}.png"), full_page=True
                     )
+                    if page.locator(CRASH).count():
+                        entry["crashed"].append(f"{w}-{scheme}")
             page.emulate_media(color_scheme="light")
     return pages
 
 
-def signin_shots(page: Page, base: str, out: Path) -> dict:
-    """The sign-in page (public): screenshots, and sideways scrolling at 360/390."""
+def signin_checks(page: Page, base: str, out: Path, shots: bool) -> dict:
+    """The sign-in page (public): sideways scrolling and the logo link at every check
+    width, and screenshots in light and dark."""
     page.goto(base + "/")
     settle(page)
-    overflow = {}
-    for scheme in ("light", "dark"):
+    overflow: dict[int, int] = {}
+    logo_missing: list[int] = []
+    for scheme in ("light", "dark") if shots else ("light",):
         page.emulate_media(color_scheme=scheme)  # type: ignore[arg-type]
-        for w in WIDTHS:
+        for w in sorted(set(WIDTHS + OVERFLOW_WIDTHS) if shots else OVERFLOW_WIDTHS):
             page.set_viewport_size({"width": w, "height": 900})
             page.wait_for_timeout(200)
             sw = page.evaluate("document.documentElement.scrollWidth")
             if w in OVERFLOW_WIDTHS and sw > w + 1:
                 overflow[w] = sw
-            page.screenshot(
-                path=str(out / "shots" / f"public-signin-{w}-{scheme}.png"), full_page=True
-            )
-    return overflow
+            if w in OVERFLOW_WIDTHS and page.evaluate(LOGO, base + "/") is not True:
+                logo_missing.append(w)
+            if shots and w in WIDTHS:
+                page.screenshot(
+                    path=str(out / "shots" / f"public-signin-{w}-{scheme}.png"), full_page=True
+                )
+    return {"overflow": overflow, "logo_missing": sorted(set(logo_missing))}
 
 
 # First-load budget (14.19): a mid-range Android phone on 4G, as Lighthouse's mobile
@@ -235,7 +304,22 @@ LCP = """
 """
 
 
+FIRST_LOAD_RUNS = 3
+
+
 def first_load(
+    browser: Browser, base: str, path: str, sign_in_as: tuple[str, str, str] | None
+) -> dict:
+    """The median of FIRST_LOAD_RUNS cold loads (one slow run on a busy laptop must not
+    stop a deploy by chance; a page that is really over budget fails every time)."""
+    runs = [first_load_once(browser, base, path, sign_in_as) for _ in range(FIRST_LOAD_RUNS)]
+    runs.sort(key=lambda r: r["lcp_ms"] if r["lcp_ms"] > 0 else 10**9)
+    mid = dict(runs[len(runs) // 2])
+    mid["runs_ms"] = [r["lcp_ms"] for r in runs]
+    return mid
+
+
+def first_load_once(
     browser: Browser, base: str, path: str, sign_in_as: tuple[str, str, str] | None
 ) -> dict:
     """Largest contentful paint of a cold load of `path` on a throttled phone."""
@@ -274,7 +358,11 @@ def site_checks(page: Page, base: str) -> dict:
         """() => Object.fromEntries([...document.querySelectorAll('meta[name],meta[property]')]
              .map(m => [m.getAttribute('name') || m.getAttribute('property'), m.content]))"""
     )
+    footer = page.evaluate(
+        "() => (document.querySelector('.app-footer')?.innerText.match(/© (\\d{4})/) || [])[1] || ''"
+    )
     return {
+        "signin_footer_year": footer,
         "robots_disallows_all": bool(re.search(r"Disallow:\s*/\s*$", robots, re.M)),
         "noindex": "noindex" in (meta.get("robots") or ""),
         "description": bool(meta.get("description")),
@@ -283,8 +371,17 @@ def site_checks(page: Page, base: str) -> dict:
     }
 
 
+def this_year() -> str:
+    """The year as people here see it (the footer computes it in the browser)."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    return str(datetime.now(ZoneInfo(os.environ.get("LOCAL_TIMEZONE", "Asia/Kolkata"))).year)
+
+
 def problems(pages: list[dict], site: dict) -> list[str]:
     out = []
+    year = this_year()
     titles: dict[str, list[str]] = {}
     for p in pages:
         where = f"{p['role']} {p['path']}"
@@ -295,6 +392,20 @@ def problems(pages: list[dict], site: dict) -> list[str]:
                 out.append(f"{where}: {key} {json.dumps(p[key], ensure_ascii=False)[:300]}")
         if p["overflow"]:
             out.append(f"{where}: sideways scroll {p['overflow']}")
+        if p.get("broken_link_from"):
+            out.append(
+                f"{where}: broken link (leads to 'Page not found'), linked from {p['broken_link_from']}"
+            )
+        if p.get("bad_hrefs"):
+            out.append(f"{where}: links with a broken address {p['bad_hrefs']}")
+        if p.get("logo_missing"):
+            out.append(f"{where}: logo does not link home at {p['logo_missing']} px")
+        if p.get("crashed"):
+            out.append(f"{where}: crash page in screenshots {p['crashed']}")
+        if p.get("footer_year") is not None and p["footer_year"] != year:
+            out.append(f"{where}: footer year {p['footer_year']!r}, expected {year}")
+        if p["path"] == "/no-such-page" and not p.get("not_found_page"):
+            out.append(f"{where}: no 'Page not found' page with a link home")
         if not p["title"] or p["title"].strip().lower() == "smriti":
             out.append(f"{where}: no page title ({p['title']!r})")
     for load in site.get("first_load", []):
@@ -302,8 +413,13 @@ def problems(pages: list[dict], site: dict) -> list[str]:
             out.append(
                 f"site: first load of {load['path']} over {BUDGET_MS} ms on a phone over 4G: {load['lcp_ms']} ms ({load['largest']})"
             )
-    if site.get("signin_overflow"):
-        out.append(f"site: sign-in page sideways scroll {site['signin_overflow']}")
+    signin = site.get("signin", {})
+    if signin.get("overflow"):
+        out.append(f"site: sign-in page sideways scroll {signin['overflow']}")
+    if signin.get("logo_missing"):
+        out.append(f"site: sign-in page logo does not link home at {signin['logo_missing']} px")
+    if site.get("signin_footer_year") != year:
+        out.append(f"site: sign-in footer year {site.get('signin_footer_year')!r}, expected {year}")
     for key in ("robots_disallows_all", "noindex", "description", "og_image"):
         if not site[key]:
             out.append(f"site: {key} missing")
@@ -324,8 +440,8 @@ def main() -> int:
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=chrome if os.path.exists(chrome) else None)
         site = site_checks(browser.new_page(), args.base_url)
-        site["signin_overflow"] = (
-            {} if args.no_shots else signin_shots(browser.new_page(), args.base_url, args.out)
+        site["signin"] = signin_checks(
+            browser.new_page(), args.base_url, args.out, not args.no_shots
         )
         member = ("qa-member", seed["password"], seed["member_id"])
         site["first_load"] = [
