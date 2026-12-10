@@ -25,6 +25,7 @@ SUITES: dict[str, str] = {
     "asr-turns": "Transcription per speaker turn",
     "sarvam-reference": "Agreement with Sarvam (not accuracy)",
     "llm-compare": "Claude vs on-prem LLM, same meetings",
+    "speaker_separation": "Speaker separation on corrected meetings",
 }
 # Where each suite keeps its per-sample rows.
 SAMPLE_KEYS = ("samples", "questions", "meetings", "follow_ups", "tracks")

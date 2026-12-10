@@ -1,8 +1,10 @@
 """The open-set voice eval's arithmetic (plans 10.43-10.45). Synthetic numbers only."""
 
 import uuid
+from typing import Any
 
 import numpy as np
+import pytest
 
 from smriti_worker.voice_eval import (
     Scorer,
@@ -66,3 +68,25 @@ def test_calibration_keeps_the_wrong_name_rate_at_or_below_the_target() -> None:
 def test_equal_error_rate() -> None:
     scored = [(f"u:{A}", {A: 0.9, B: 0.1}), (f"u:{B}", {A: 0.2, B: 0.8})]
     assert equal_error_rate(scored) == 0.0
+
+
+def test_run_model_inside_a_daemonic_job_process_measures_inline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A job runs in a daemonic process, which may not start children (the r0045 crash):
+    the model is measured in that process instead."""
+    import multiprocessing
+
+    from smriti_worker import voice_eval
+
+    def fake_child(name: str, settings: object, meetings: object, queue: Any) -> None:  # noqa: ANN401
+        queue.put({"model": name, "eer": 0.1})
+
+    monkeypatch.setattr(voice_eval, "_model_child", fake_child)
+    monkeypatch.setattr(multiprocessing.current_process(), "daemon", True, raising=False)
+    try:
+        out = voice_eval.run_model("m", object(), [])  # type: ignore[arg-type]
+    finally:
+        monkeypatch.undo()
+    assert out["model"] == "m" and out["eer"] == 0.1
+    assert out["peak_memory_scope"] == "job process"

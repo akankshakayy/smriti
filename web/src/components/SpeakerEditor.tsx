@@ -91,8 +91,8 @@ export function SpeakerEditor({
         </button>
       )}
       <span className="faint my-hint">
-        A target, not a limit: more voices are kept if heard. Re-identify labels the speakers again (no new transcript); names
-        confirmed for the current speakers are cleared.
+        A target, not a limit: more voices are kept if heard. Re-identify labels the speakers again (no new transcript); speakers
+        you named, marked not enrolled or moved lines to are kept as they are.
       </span>
       {queued && <span className="faint my-hint" role="status">Re-identifying speakers (target {queued})… this page updates when it is done.</span>}
     </div>

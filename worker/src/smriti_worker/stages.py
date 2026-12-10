@@ -397,6 +397,14 @@ def voice_eval(payload: dict[str, Any]) -> None:
     handle(payload, get_sessionmaker(), get_storage(), get_settings())
 
 
+def diar_eval(payload: dict[str, Any]) -> None:
+    """Speaker separation measured on a labelled meeting and the diarizer variants
+    compared on it (10.49, 10.50): numbers only, logged and stored as an eval run."""
+    from smriti_worker.diar_eval import handle
+
+    handle(payload, get_sessionmaker(), get_storage(), get_settings())
+
+
 def enroll_voice(payload: dict[str, Any]) -> None:
     """Turn an enrollment recording into a voiceprint, then delete it (10.12)."""
     try:
@@ -488,6 +496,7 @@ HANDLERS: dict[str, Handler] = {
     "purge_files": purge_files,
     "identify_speakers": identify_speakers,
     "voice_eval": voice_eval,
+    "diar_eval": diar_eval,
     "enroll_voice": enroll_voice,
     "learn_voice": learn_voice,
     "recalibrate_voice": recalibrate_voice,

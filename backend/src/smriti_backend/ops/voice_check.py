@@ -598,6 +598,33 @@ def queue_voice_eval(db: Session, queue: JobQueue) -> dict:
     return {"status": "queued"}
 
 
+def queue_diar_eval(db: Session, queue: JobQueue, org: uuid.UUID, title: str) -> dict:
+    """10.49-10.50: speaker separation of the meeting with this title measured against
+    its corrected lines, once per release (unless one is waiting or running for it)."""
+    found = find_meeting(db, org, title)
+    if len(found) != 1:
+        return {"matches": len(found)}
+    busy = db.scalar(
+        select(func.count()).where(
+            Job.stage == "diar_eval",
+            Job.conversation_id == found[0],
+            Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
+        )
+    )
+    if busy:
+        return {"status": "already queued"}
+    job = queue.enqueue("diar_eval", {"conversation_id": str(found[0])}, session=db)
+    record(
+        db,
+        actor_id=None,
+        action=AuditAction.CREATE,
+        resource_type="diar_eval",
+        resource_id=found[0],
+        details={"job": str(job)},
+    )
+    return {"status": "queued"}
+
+
 # --- start-up orchestration ---------------------------------------------------------------
 
 
@@ -639,6 +666,10 @@ def run_voice_check(
     if settings.ops_voice_eval:
         with sessions.begin() as db:
             _log("VOICE EVAL QUEUED", queue_voice_eval(db, queue))
+    for title in (t.strip() for t in (settings.ops_diar_eval_meetings or "").split(",")):
+        if title:
+            with sessions.begin() as db:
+                _log("DIAR EVAL QUEUED", queue_diar_eval(db, queue, org, title))
     if settings.ops_voice_rerecord_notice:
         with sessions.begin() as db:
             _log("VOICE RERECORD NOTICE", send_rerecord_notice(db))

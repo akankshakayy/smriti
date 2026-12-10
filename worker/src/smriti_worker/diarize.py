@@ -56,6 +56,13 @@ from smriti_worker.echo import (
     envelope,
     find_echo,
 )
+from smriti_worker.keep_decided import (
+    PIN_BASE,
+    Decided,
+    carry,
+    load_decided,
+    pin_decided_pieces,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -211,6 +218,8 @@ class _Input:
     # audio is diarized here and labels follow the previous diarized version.
     audio_parts: int = 1
     previous: list[tuple[TrackSource, int, int, str]] = field(default_factory=list)
+    # Re-identify (10.53): what people decided on the current version, kept.
+    decided: "Decided | None" = None
 
 
 def _reidentified(
@@ -502,6 +511,7 @@ def _load_input(
             speakers_hint=speaker_hint(session, conversation),
             audio_parts=raw.audio_parts,
             previous=previous_labels(session, conversation_id) if raw.audio_parts > 1 else [],
+            decided=load_decided(session, conversation_id) if again else None,
         )
 
 
@@ -595,6 +605,11 @@ def diarize_conversation(
         # Audio added to the meeting (10.22): the same voices keep their labels, so
         # names confirmed before stay right.
         labels = carry_labels(labels, pieces, data.previous)
+    kept: dict = {}
+    if reidentify is not None and data.decided is not None:
+        # Speakers people decided keep their speech and naming; only the rest is
+        # clustered again (10.53).
+        pieces, labels, kept = pin_decided_pieces(pieces, labels, data.decided)
     removed_ms = sum(p.end_ms - p.start_ms for p in removed)
     with sessions() as session:
         pieces, normalization = normalize_pieces(
@@ -686,7 +701,7 @@ def diarize_conversation(
                 )
             )
             session.flush()
-            session.add_all(
+            new_segments = [
                 TranscriptSegment(
                     conversation_id=conversation_id,
                     transcript_id=transcript_id,
@@ -701,7 +716,8 @@ def diarize_conversation(
                     text=p.text,
                 )
                 for p in pieces
-            )
+            ]
+            session.add_all(new_segments)
             record(
                 session,
                 actor_id=None,  # the pipeline, not a user
@@ -720,15 +736,20 @@ def diarize_conversation(
                 },
             )
             if reidentify is not None:
-                # Names were confirmed for the old labels, which now mean other voices:
-                # they are cleared (audited) and voice matching runs again (10.20).
-                from smriti_backend.conversations.models import SpeakerName
-
-                names = session.scalars(
-                    select(SpeakerName).where(SpeakerName.conversation_id == conversation_id)
-                ).all()
-                for name in names:
-                    session.delete(name)
+                # Decided speakers kept their label: their names, naming edits and exact
+                # text corrections come along; only names of speakers that are gone are
+                # removed (10.53, audited). Voice matching runs again for the rest.
+                session.flush()
+                new_base = session.get(Transcript, transcript_id)
+                kept_labels = {labels[k] for k in labels if k[1] is not None and k[1] <= PIN_BASE}
+                carried = carry(
+                    session,
+                    conversation_id,
+                    new_base,
+                    new_segments,
+                    data.decided or Decided(),
+                    kept_labels,
+                )
                 record(
                     session,
                     actor_id=reidentify.get("actor_id") and uuid.UUID(reidentify["actor_id"]),
@@ -739,7 +760,9 @@ def diarize_conversation(
                         "event": "reidentified",
                         "num_speakers": target,
                         "speakers_found": len(labels),
-                        "names_cleared": len(names),
+                        "names_cleared": carried["names_removed"],
+                        **{k: v for k, v in kept.items()},
+                        **{k: v for k, v in carried.items() if k != "names_removed"},
                         "transcript_id": str(transcript_id),
                     },
                 )

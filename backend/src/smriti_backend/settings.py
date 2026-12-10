@@ -241,6 +241,10 @@ class Settings(BaseSettings):
     # 10.43-10.46: queue the open-set voice matching eval once per release at start-up
     # (`voice_eval` stage; numbers only, `VOICE EVAL …` log lines and an eval run).
     ops_voice_eval: bool = False
+    # 10.49-10.50: meetings (titles, comma-separated; operator organization) whose
+    # speaker separation is measured against their corrected lines at start-up
+    # (`diar_eval` stage; numbers only, `DIAR EVAL …` log lines and an eval run).
+    ops_diar_eval_meetings: str | None = None
     # The eval's cache (candidate models, public cohort embeddings: no meeting data),
     # CPU threads, time per model, and the wrong-name rate thresholds are calibrated for.
     voice_eval_dir: Path = Path("data/voice-eval")
