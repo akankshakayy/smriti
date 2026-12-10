@@ -83,6 +83,7 @@ from smriti_backend.speaker_id.models import (
     VoiceQuality,
 )
 from smriti_backend.storage import Storage
+from smriti_worker import score_norm
 from smriti_worker.asr import SAMPLE_RATE
 from smriti_worker.loudness import level_dbfs
 from smriti_worker.voiceprint import (
@@ -305,11 +306,32 @@ def identify_speakers(
         audio = SpeakerAudio(db, storage, conversation_id)
         speech = clean_speech_by_label(db, segments, labels, audio, settings)
         transcript_id = base.id
+        cohort: list = []
+        if settings.speaker_match_score_norm == "asnorm" and enrolled and wanted:
+            # 10.45: other meetings' not-enrolled voices, in memory for this run only.
+            cohort = score_norm.meeting_cohort(db, storage, settings, conversation, extractor.embed)
     voices: dict[uuid.UUID, list[float]] = {}
     if enrolled and crypto.enabled(settings):
         voices = {
             user_id: crypto.decrypt_vector(blob, user_id, settings) for user_id, blob in enrolled
         }
+    score = _scores
+    norm = "none"
+    if settings.speaker_match_score_norm == "asnorm" and voices:
+        import numpy as np
+
+        public = score_norm.public_cohort(settings, extractor.model_name)
+        parts = ([public] if public is not None else []) + ([np.stack(cohort)] if cohort else [])
+        if parts:
+            normalizer = score_norm.Normalizer(
+                voices, np.vstack(parts), settings.speaker_match_norm_top_k
+            )
+            score = normalizer.scores
+            rules = score_norm.normalized_rules(rules, settings)
+            norm = f"asnorm:{sum(len(p) for p in parts)}"
+        else:
+            logger.warning("no voice cohort yet (run the voice eval): plain scores")
+        del cohort  # never kept
     decisions: dict[str, tuple[Decision, Speech]] = {}
     for label in wanted:
         heard = speech.get(label) or Speech()
@@ -318,9 +340,9 @@ def identify_speakers(
             decisions[label] = (decide(mine and {u: 0.0 for u in mine}, [], heard, rules), heard)
             continue
         pcm, _ = audio.speech(heard.clean, settings.speaker_match_max_seconds)
-        whole = _scores(extractor.embed(pcm) if pcm is not None else None, mine)
+        whole = score(extractor.embed(pcm) if pcm is not None else None, mine)
         pieces = [
-            (seconds, _scores(extractor.embed(piece), mine))
+            (seconds, score(extractor.embed(piece), mine))
             for piece, seconds in audio.pieces(
                 heard.clean, settings.speaker_match_piece_seconds, settings.speaker_match_max_pieces
             )
@@ -396,6 +418,7 @@ def identify_speakers(
                 "threshold": rules.threshold,
                 "margin": rules.margin,
                 "min_speech": rules.min_speech,
+                "score_norm": norm,
             },
         )
     logger.info(

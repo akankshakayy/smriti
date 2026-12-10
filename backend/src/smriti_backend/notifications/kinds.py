@@ -24,6 +24,10 @@ MUTABLE: dict[str, tuple[str, str]] = {
     "asr_fallback": ("Transcription fell back to another recognizer", "admins"),
     "voice_enrollment": ("Someone recorded or re-recorded their voice", "admins"),
     "voice_enrollment_digest": ("Daily voice enrollment summary", "admins"),
+    "enroll_invite_suggested": (
+        "Someone named in several meetings has no voiceprint (suggest inviting them)",
+        "admins",
+    ),
     "feedback": ("Feedback sent from Settings", "admins"),
 }
 

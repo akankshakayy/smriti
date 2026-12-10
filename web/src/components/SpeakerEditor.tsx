@@ -191,6 +191,19 @@ function SpeakerRow({ s, view, canEdit, busy, ownerName, run, conversationId, li
             {" · "}{Math.round(s.match.clean_seconds)} s of clear speech
           </div>
         )}
+        {s.invite_suggested && (
+          <div className="faint inbox-meta">
+            <UserX size={13} /> Named in {s.named_meetings} meetings without a voiceprint.
+            {canEdit && (
+              <button className="btn btn-sm btn-ghost" type="button" disabled={busy}
+                      onClick={() => void api.suggestEnrollInvite(conversationId, s.label).then(
+                        (r) => toast(r.already ? "Your admins were already told." : "Your admins were asked to invite them."),
+                        (err) => toastError(err, "Couldn't send the suggestion"))}>
+                Suggest inviting them to enroll
+              </button>
+            )}
+          </div>
+        )}
         {s.merge_with.length > 0 && s.state !== "me" && (
           <div className="faint inbox-meta">
             <GitMerge size={13} /> Probably the same person as {s.merge_with.join(", ")}: consider merging.

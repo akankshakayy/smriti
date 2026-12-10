@@ -86,7 +86,7 @@ describe("SpeakerEditor", () => {
     const view: SpeakerEditorView = { ...VIEW, speakers: [
       ...VIEW.speakers,
       { label: "Speaker 5", source: "mic", lines: 2, seconds: 15, state: "not_enrolled", name: "Guest Rao", user_id: null,
-        suggestion: null, merge_with: [] },
+        named_meetings: 3, invite_suggested: true, suggestion: null, merge_with: [] },
       { label: "Speaker 6", source: "mic", lines: 2, seconds: 15, state: "confirmed", name: "Asha", user_id: "u-asha",
         enrolled: true, suggestion: null, merge_with: [] },
     ] };  // prettier-ignore
@@ -95,6 +95,9 @@ describe("SpeakerEditor", () => {
     expect(within(five).getByText("Not enrolled")).toBeInTheDocument();
     expect(five).toHaveTextContent("named for this meeting only, no voiceprint");
     expect(screen.getByRole("listitem", { name: "Speaker 6" })).toHaveTextContent("voice enrolled");
+    expect(five).toHaveTextContent("Named in 3 meetings without a voiceprint.");
+    await userEvent.click(within(five).getByRole("button", { name: "Suggest inviting them to enroll" }));
+    await waitFor(() => expect(calls.at(-1)!.url).toMatch(/\/speakers\/Speaker%205\/invite-suggestion$/));
 
     const four = screen.getByRole("listitem", { name: "Speaker 4" });
     await userEvent.click(within(four).getByRole("button", { name: /^Not enrolled$/ }));

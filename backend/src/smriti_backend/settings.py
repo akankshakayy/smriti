@@ -238,6 +238,15 @@ class Settings(BaseSettings):
     # organization): speakers labelled enrolled / not enrolled / unknown / unlabelled,
     # logged as ANSWER KEY at every start (numbers only).
     ops_answer_key_meetings: str | None = None
+    # 10.43-10.46: queue the open-set voice matching eval once per release at start-up
+    # (`voice_eval` stage; numbers only, `VOICE EVAL …` log lines and an eval run).
+    ops_voice_eval: bool = False
+    # The eval's cache (candidate models, public cohort embeddings: no meeting data),
+    # CPU threads, time per model, and the wrong-name rate thresholds are calibrated for.
+    voice_eval_dir: Path = Path("data/voice-eval")
+    voice_eval_threads: int = Field(default=4, ge=1)
+    voice_eval_model_seconds: float = Field(default=5400.0, gt=0)
+    voice_target_wrong_rate: float = Field(default=0.02, gt=0, lt=1)
     # Seconds after start-up before it runs (the previous release is gone by then).
     ops_delay_seconds: float = Field(default=300.0, ge=0)
     # sarvam: the API key (git-ignored .env, like every secret), base URL, model and
@@ -373,6 +382,16 @@ class Settings(BaseSettings):
     # A sub-segment agrees when its best person is the suggested one at or above this
     # score (short pieces score lower than all the speech together) [decide].
     speaker_match_piece_min_score: float = Field(default=0.3, ge=0, le=1)
+    # 10.45: open-set score normalization. "asnorm": every score is normalized against
+    # a cohort (public LibriSpeech voices cached by the voice eval in VOICE_EVAL_DIR, plus
+    # the not-enrolled speakers of up to SPEAKER_MATCH_COHORT_MEETINGS other recent
+    # meetings, embedded in memory for that run only, never stored) and judged by the
+    # normalized threshold and margin below (learned per-person bars do not apply).
+    speaker_match_score_norm: Literal["none", "asnorm"] = "none"
+    speaker_match_norm_top_k: int = Field(default=50, ge=1)
+    speaker_match_norm_threshold: float = 3.0
+    speaker_match_norm_margin: float = Field(default=0.5, ge=0)
+    speaker_match_cohort_meetings: int = Field(default=5, ge=0)
     # Share of the sub-segments' speech that must agree; less = "mixed voices" [decide].
     speaker_match_consistency: float = Field(default=0.8, gt=0, le=1)
     # An enrollment recording is free speech: it must hold at least this much detected

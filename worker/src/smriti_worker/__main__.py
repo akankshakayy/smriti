@@ -166,6 +166,9 @@ def main() -> None:
     commands.add_parser(
         "backfill-metrics", help="store transcription numbers (16.7) from existing raw ASR output"
     )
+    commands.add_parser(
+        "voice-eval", help="run the open-set voice matching eval here (numbers only, 10.43)"
+    )
     commands.add_parser("mark-overdue", help="store overdue statuses now (normally daily)")
     commands.add_parser(
         "backfill-follow-up", help="enqueue follow_up where the current version has none"
@@ -214,6 +217,11 @@ def main() -> None:
 
         filled = backfill_words(get_sessionmaker(), get_storage())
         print(f"word confidences stored for {filled} segment(s)")
+    elif args.command == "voice-eval":
+        from smriti_backend.storage import get_storage
+        from smriti_worker.voice_eval import run as run_voice_eval
+
+        run_voice_eval(get_sessionmaker(), get_storage(), get_settings())
     elif args.command == "mark-overdue":
         with get_sessionmaker().begin() as db:
             changed = mark_overdue(db)

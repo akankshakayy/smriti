@@ -456,6 +456,10 @@ export const markSpeakerUnknown = (id: string, label: string) =>
 export const markSpeakerNotEnrolled = (id: string, label: string, displayName: string | null) =>
   request<SpeakerEditorView>(speakerUrl(id, label, "not-enrolled"), { method: "POST", json: { display_name: displayName } });
 
+/** 10.47: tell the organization's admins that a typed name keeps coming back without a voiceprint. */
+export const suggestEnrollInvite = (id: string, label: string) =>
+  request<{ meetings: number; notified: number; already: boolean }>(speakerUrl(id, label, "invite-suggestion"), { method: "POST" });
+
 /** Split speaker (10.20): the chosen lines become one new speaker. */
 export const splitSpeaker = (id: string, label: string, segmentIds: string[]) =>
   request<SpeakerEditorView>(speakerUrl(id, label, "split"), { method: "POST", json: { segment_ids: segmentIds } });

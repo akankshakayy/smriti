@@ -15,7 +15,7 @@ import httpx
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.access.models import AccessLevel, ConversationAccess
@@ -1366,3 +1366,146 @@ def test_the_answer_key_and_its_start_up_report(
         "labelled_speech_share": 1.0,
     }
     assert "Planning" not in str(report)
+
+
+def test_the_open_set_voice_eval_counts_wrong_names_numbers_only(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """10.43-10.45 end to end on synthetic tones: Speaker 1 is Asha (enrolled);
+    Speaker 2 is someone NOT enrolled who sounds exactly like Ravi (enrolled): the
+    current rules name Ravi, a wrong name to a not-enrolled speaker; Speaker 3 is not
+    enrolled and sounds like nobody."""
+    from smriti_backend.metrics.models import EvalRun
+    from smriti_worker import voice_eval
+
+    cid, owner = world["cid"], world["owner"]
+    client.post(
+        f"/conversations/{cid}/speakers/Speaker 1/name",
+        json={"user_id": str(world["asha"].id)},
+        headers=owner.headers,
+    )
+    for label in ("Speaker 2", "Speaker 3"):
+        client.post(
+            f"/conversations/{cid}/speakers/{label}/not-enrolled",
+            json={"display_name": None},
+            headers=owner.headers,
+        )
+
+    class Fake:
+        def __init__(self, path: Path, threads: int) -> None:
+            self.name, self.seconds_in, self.seconds_spent = path.stem, 1.0, 0.1
+
+        def embed(self, pcm: np.ndarray | None) -> np.ndarray | None:
+            v = ToneExtractor().embed(pcm) if pcm is not None else None
+            return None if v is None else voice_eval.unit(np.asarray(v, dtype=float))
+
+    real_prints = voice_eval.enrolled_prints
+    monkeypatch.setattr(voice_eval, "Embedder", Fake)
+    monkeypatch.setattr(
+        voice_eval,
+        "enrolled_prints",
+        lambda s, st, org, model: real_prints(s, st, org, "fake:tones"),
+    )
+    rng = np.random.default_rng(0)
+    monkeypatch.setattr(
+        voice_eval,
+        "public_cohort",
+        lambda st, e: voice_eval.unit(rng.standard_normal((20, 3))),
+    )
+    caplog.set_level("INFO")
+    result = voice_eval.run(sessions, storage, get_settings(), models=False, batch=False)
+    now = result["matching_now"]
+    assert (now["speakers"], now["enrolled_speakers"], now["not_enrolled_speakers"]) == (3, 1, 2)
+    assert (now["correct"], now["wrong_to_not_enrolled"], now["wrong_to_enrolled"]) == (1, 1, 0)
+    assert now["wrong_name_rate"] == 0.5 and now["coverage"] == 1.0
+    assert result["answer_key"]["fully_labelled"] == 1
+    assert result["stored_diarization"]["people"] == [3]
+    assert result["stored_diarization"]["clusters"] == [3]
+    assert result["count_live_best"] is not None
+    assert "asnorm_top10" in result["open_set"]["variants"]
+    logged = " ".join(r.getMessage() for r in caplog.records if "VOICE EVAL" in r.getMessage())
+    assert "MATCHING NOW" in logged and "Planning" not in logged
+    for name in ("asha", "ravi", "outsider"):
+        assert world[name].username not in logged
+    with sessions() as db:
+        run = db.scalars(select(EvalRun).where(EvalRun.suite == "voice_matching")).one()
+        assert run.totals["matching_now.wrong_names"] == 1.0
+
+
+def test_a_recurring_typed_name_suggests_an_invite_to_the_admins_once(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    make_actor: MakeActor,
+) -> None:
+    owner = world["owner"]
+    admin = make_actor("root", Role.ADMIN)
+    meetings = [world["cid"]] + [
+        meeting(sessions, owner, f"Sync {i}", 21 + i, LINES) for i in range(2)
+    ]
+    url = "/conversations/{}/speakers/Speaker 2/invite-suggestion"
+    for n, cid in enumerate(meetings, start=1):
+        r = client.post(
+            f"/conversations/{cid}/speakers/Speaker 2/not-enrolled",
+            json={"display_name": " guest  RAO " if n == 2 else "Guest Rao"},
+            headers=owner.headers,
+        )
+        s2 = speaker(r.json(), "Speaker 2")
+        assert (s2["named_meetings"], s2["invite_suggested"]) == (n, n >= 3)
+        if n < 3:
+            assert client.post(url.format(cid), headers=owner.headers).status_code == 409
+    r = client.post(url.format(meetings[-1]), headers=owner.headers)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"meetings": 3, "notified": 1, "already": False}
+    again = client.post(url.format(meetings[0]), headers=owner.headers).json()
+    assert again["already"] is True and again["notified"] == 0
+    with sessions() as db:
+        notes = db.scalars(
+            select(Notification).where(Notification.kind == "enroll_invite_suggested")
+        ).all()
+        assert [n.user_id for n in notes] == [admin.id]
+        # Only the name's text was counted: no voiceprint for anyone new.
+        assert db.scalar(select(func.count()).select_from(VoiceProfile)) == 2
+    # Someone who can open only one of the meetings sees a count of one.
+    viewer = world["viewer"]
+    assert speaker(editor(client, viewer, world["cid"]), "Speaker 2")["named_meetings"] == 1
+
+
+def test_score_normalization_uses_a_public_cohort_and_keeps_no_voice(
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """10.45: with SPEAKER_MATCH_SCORE_NORM=asnorm, scores are normalized against the
+    cached public cohort; the run says so in its audit entry; nothing new is stored."""
+    settings = get_settings()
+    cohort = tmp_path / "cohort"
+    cohort.mkdir()
+    rng = np.random.default_rng(3)
+    vectors = rng.standard_normal((30, 3))
+    np.save(cohort / "librispeech-tones.npy", vectors / np.linalg.norm(vectors, axis=1)[:, None])
+    monkeypatch.setattr(settings, "voice_eval_dir", tmp_path)
+    monkeypatch.setattr(settings, "speaker_match_score_norm", "asnorm")
+    monkeypatch.setattr(settings, "speaker_match_norm_top_k", 10)
+    monkeypatch.setattr(settings, "speaker_match_norm_threshold", 1.0)
+    with sessions() as db:
+        profiles_before = db.scalar(select(func.count()).select_from(VoiceProfile))
+    found = identify(sessions, storage, world["cid"])
+    with sessions() as db:
+        audit = db.scalars(
+            select(AuditLog)
+            .where(AuditLog.resource_type == "speaker_suggestions")
+            .order_by(AuditLog.id.desc())
+        ).first()
+        assert audit is not None and audit.details["score_norm"] == "asnorm:30"
+        assert audit.details["threshold"] == 1.0
+        assert db.scalar(select(func.count()).select_from(VoiceProfile)) == profiles_before
+    # Asha's voice is clearly hers on the normalized scale too.
+    assert found == 1

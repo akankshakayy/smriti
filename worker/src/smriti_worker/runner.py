@@ -81,6 +81,7 @@ HEAVY_STAGES = frozenset(
         "enroll_voice",
         "learn_voice",
         "measure_levels",
+        "voice_eval",
     }
 )
 
