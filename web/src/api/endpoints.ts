@@ -451,6 +451,15 @@ export const mergeSpeaker = (id: string, label: string, into: string) =>
 export const markSpeakerUnknown = (id: string, label: string) =>
   request<SpeakerEditorView>(speakerUrl(id, label, "unknown"), { method: "POST" });
 
+/** A real person who has not enrolled their voice (10.43); the optional name is for
+ *  this meeting only and is never linked to a voice (10.47). */
+export const markSpeakerNotEnrolled = (id: string, label: string, displayName: string | null) =>
+  request<SpeakerEditorView>(speakerUrl(id, label, "not-enrolled"), { method: "POST", json: { display_name: displayName } });
+
+/** 10.47: tell the organization's admins that a typed name keeps coming back without a voiceprint. */
+export const suggestEnrollInvite = (id: string, label: string) =>
+  request<{ meetings: number; notified: number; already: boolean }>(speakerUrl(id, label, "invite-suggestion"), { method: "POST" });
+
 /** Split speaker (10.20): the chosen lines become one new speaker. */
 export const splitSpeaker = (id: string, label: string, segmentIds: string[]) =>
   request<SpeakerEditorView>(speakerUrl(id, label, "split"), { method: "POST", json: { segment_ids: segmentIds } });

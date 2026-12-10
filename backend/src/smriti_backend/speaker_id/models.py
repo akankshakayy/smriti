@@ -307,6 +307,9 @@ class SpeakerEditKind(StrEnum):
     MERGE = "merge"
     MOVE = "move"
     UNKNOWN = "unknown"
+    # A real person who has no voiceprint (10.43; optionally named for this meeting
+    # only, 10.47). Never matched again, never given a voiceprint.
+    NOT_ENROLLED = "not_enrolled"
 
 
 class SpeakerEdit(OrgScoped, Base):

@@ -561,6 +561,43 @@ def reidentify_with_saved_count(db: Session, queue: JobQueue, cid: uuid.UUID) ->
     return {"status": "queued", "num_speakers": n, "job": job_id}
 
 
+# --- 10.43: the answer key of labelled meetings ----------------------------------------------
+
+
+def answer_key_report(db: Session, organization_id: uuid.UUID, title: str, index: int) -> dict:
+    """Numbers only (the title is not logged: `meeting` is its position in the list)."""
+    from smriti_backend.speaker_id.answer_key import meeting_key
+
+    found = find_meeting(db, organization_id, title)
+    if len(found) != 1:
+        return {"meeting": index, "matches": len(found)}
+    key = meeting_key(db, found[0])
+    if key is None:
+        return {"meeting": index, "matches": 1, "transcript": False}
+    return {"meeting": index, "matches": 1, **key.counts()}
+
+
+def queue_voice_eval(db: Session, queue: JobQueue) -> dict:
+    """10.43-10.46: the open-set voice matching eval, unless one is waiting or running
+    (so every release measures the labels as they are then)."""
+    busy = db.scalar(
+        select(func.count()).where(
+            Job.stage == "voice_eval", Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING])
+        )
+    )
+    if busy:
+        return {"status": "already queued"}
+    job = queue.enqueue("voice_eval", {}, session=db)
+    record(
+        db,
+        actor_id=None,
+        action=AuditAction.CREATE,
+        resource_type="voice_eval",
+        details={"job": str(job)},
+    )
+    return {"status": "queued"}
+
+
 # --- start-up orchestration ---------------------------------------------------------------
 
 
@@ -594,6 +631,14 @@ def run_voice_check(
     with sessions.begin() as db:
         org = operator(db).id
         _log("VOICE ENROLLMENT REPORT", enrollment_report(db, org, settings))
+    for i, title in enumerate(
+        t.strip() for t in (settings.ops_answer_key_meetings or "").split(",") if t.strip()
+    ):
+        with sessions() as db:
+            _log("ANSWER KEY", answer_key_report(db, org, title, i))
+    if settings.ops_voice_eval:
+        with sessions.begin() as db:
+            _log("VOICE EVAL QUEUED", queue_voice_eval(db, queue))
     if settings.ops_voice_rerecord_notice:
         with sessions.begin() as db:
             _log("VOICE RERECORD NOTICE", send_rerecord_notice(db))

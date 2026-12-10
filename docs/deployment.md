@@ -143,7 +143,10 @@ once (audited), numbers only in the log: every start logs `VOICE ENROLLMENT REPO
 before), re-runs matching (`VOICE MATCHING RERUN`) and logs the report again (phase
 after) once the jobs are done; `OPS_REIDENTIFY_MEETING=<title>` logs `MEETING SPEAKERS`
 before, Re-identify with the saved count if not run since (`MEETING REIDENTIFY`), and
-after. Read them with `python scripts/eko_deploy.py logs | grep -E "VOICE|MEETING"`.
+after; `OPS_ANSWER_KEY_MEETINGS=<title>[,<title>…]` logs `ANSWER KEY` per meeting (10.43:
+speakers labelled enrolled / not enrolled / unknown / unlabelled, numbers only). Read them
+with `python scripts/eko_deploy.py logs --tail 100000 | grep -E "VOICE|MEETING|ANSWER"`
+(the log keeps the newest lines only: read it within the hour after a deploy).
 
 ## Update to a new version
 

@@ -53,9 +53,25 @@ used_in = "worker: speaker diarization (make diarization-models)"
 name = "WeSpeaker ResNet34-LM (VoxCeleb), sherpa-onnx export"
 id = "wespeaker_en_voxceleb_resnet34_LM.onnx"
 source = "https://github.com/wenet-e2e/wespeaker"
-licence = "verify"
+licence = "CC-BY-4.0"
 used_in = "worker: speaker embeddings for diarization and voiceprints (make diarization-models)"
-note = "WeSpeaker's code is Apache-2.0; the licence of the pretrained VoxCeleb weights must be checked on the model page before relying on it"
+note = "WeSpeaker's code is Apache-2.0; its docs/pretrained.md states that pretrained models follow their dataset's licence, CC BY 4.0 for VoxCeleb (checked 2026-12-10)"
+
+[[model]]
+name = "Speaker-embedding candidates for the voice eval (WeSpeaker ResNet152/221/293-LM and CAM++-LM; 3D-Speaker CAM++, ERes2Net, ERes2NetV2), sherpa-onnx exports"
+id = "sherpa-onnx speaker-recongition-models release"
+source = "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models"
+licence = "CC-BY-4.0 (WeSpeaker VoxCeleb weights); Apache-2.0 code, weights' licence not stated (3D-Speaker)"
+used_in = "worker: offline voice eval only (smriti_worker.voice_eval, plan 10.46); not used for matching"
+note = "Downloaded at eval time, sha256-pinned; a 3D-Speaker model needs its weights' licence confirmed before production use"
+
+[[model]]
+name = "LibriSpeech dev-clean and test-clean (public voices for score normalization)"
+id = "openslr-12"
+source = "https://www.openslr.org/12"
+licence = "CC-BY-4.0"
+used_in = "worker: voice eval and score-normalization cohort (one embedding per public speaker, plan 10.45)"
+note = "80 public speakers; no one from any organization"
 
 [[model]]
 name = "BGE-M3 embeddings"

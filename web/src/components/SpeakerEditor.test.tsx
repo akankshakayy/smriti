@@ -81,6 +81,39 @@ describe("SpeakerEditor", () => {
     expect(within(screen.getByRole("listitem", { name: "Speaker 3" })).getByText("Unknown")).toBeInTheDocument();
   });
 
+  it("marks a speaker as not enrolled, with a name for this meeting only or none", async () => {
+    const calls = serve();
+    const view: SpeakerEditorView = { ...VIEW, speakers: [
+      ...VIEW.speakers,
+      { label: "Speaker 5", source: "mic", lines: 2, seconds: 15, state: "not_enrolled", name: "Guest Rao", user_id: null,
+        named_meetings: 3, invite_suggested: true, suggestion: null, merge_with: [] },
+      { label: "Speaker 6", source: "mic", lines: 2, seconds: 15, state: "confirmed", name: "Asha", user_id: "u-asha",
+        enrolled: true, suggestion: null, merge_with: [] },
+    ] };  // prettier-ignore
+    render(<SpeakerEditor conversationId="c1" view={view} canEdit onChange={vi.fn()} ownerName="Owner" />);
+    const five = screen.getByRole("listitem", { name: "Speaker 5" });
+    expect(within(five).getByText("Not enrolled")).toBeInTheDocument();
+    expect(five).toHaveTextContent("named for this meeting only, no voiceprint");
+    expect(screen.getByRole("listitem", { name: "Speaker 6" })).toHaveTextContent("voice enrolled");
+    expect(five).toHaveTextContent("Named in 3 meetings without a voiceprint.");
+    await userEvent.click(within(five).getByRole("button", { name: "Suggest inviting them to enroll" }));
+    await waitFor(() => expect(calls.at(-1)!.url).toMatch(/\/speakers\/Speaker%205\/invite-suggestion$/));
+
+    const four = screen.getByRole("listitem", { name: "Speaker 4" });
+    await userEvent.click(within(four).getByRole("button", { name: /^Not enrolled$/ }));
+    await userEvent.click(within(four).getByRole("button", { name: "Save as not enrolled" }));
+    await waitFor(() => expect(calls.at(-1)!.url).toMatch(/\/speakers\/Speaker%204\/not-enrolled$/));
+    expect(JSON.parse(calls.at(-1)!.body!)).toEqual({ display_name: null });
+
+    await userEvent.click(within(five).getByRole("button", { name: /Not enrolled: edit/ }));
+    const input = within(five).getByLabelText("Name for Speaker 5 in this meeting only");
+    expect(input).toHaveValue("Guest Rao");
+    await userEvent.clear(input);
+    await userEvent.type(input, "Mr Rao");
+    await userEvent.click(within(five).getByRole("button", { name: "Save as not enrolled" }));
+    await waitFor(() => expect(JSON.parse(calls.at(-1)!.body!)).toEqual({ display_name: "Mr Rao" }));
+  });
+
   it("is read only for viewers and never shows a voiceprint", () => {
     render(<SpeakerEditor conversationId="c1" view={VIEW} canEdit={false} onChange={vi.fn()} ownerName="Owner" />);
     expect(screen.queryByRole("button")).toBeNull();

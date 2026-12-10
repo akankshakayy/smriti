@@ -12,9 +12,9 @@ from sqlalchemy.orm import Session
 
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import Conversation, MeetingType, SpeakerName
+from smriti_backend.speaker_id.labels import naming_states
 from smriti_backend.speaker_id.models import (
     MeetingAttendee,
-    SpeakerEdit,
     SpeakerEditKind,
     SpeakerMatchResult,
     SpeakerSuggestion,
@@ -105,10 +105,19 @@ class SpeakerOut(BaseModel):
     source: str | None
     lines: int
     seconds: float
-    # confirmed | unknown | unconfirmed | me ("Me": the person who recorded)
+    # confirmed | not_enrolled | unknown | unconfirmed | me ("Me": the person who
+    # recorded). not_enrolled: a real person with no voiceprint (10.43), maybe named
+    # for this meeting only.
     state: str
     name: str | None
     user_id: uuid.UUID | None
+    # A confirmed person who has a voiceprint (the answer key's "enrolled"); None when
+    # no Smriti user is named.
+    enrolled: bool | None = None
+    # 10.47: a typed name with no voiceprint: in how many meetings (that the viewer can
+    # open) that name was given, and whether to suggest inviting them to enroll.
+    named_meetings: int | None = None
+    invite_suggested: bool = False
     suggestion: SuggestionOut | None
     # Other speakers matched to the same person: probably one speaker split in two.
     merge_with: list[str] = []
@@ -169,13 +178,14 @@ def _editor_view(db: Session, conversation: Conversation) -> EditorOut:
             select(SpeakerName).where(SpeakerName.conversation_id == conversation.id)
         )
     }
-    last_edit: dict[str, SpeakerEditKind] = {}
-    for label, kind in db.execute(
-        select(SpeakerEdit.speaker_label, SpeakerEdit.kind)
-        .where(SpeakerEdit.conversation_id == conversation.id)
-        .order_by(SpeakerEdit.created_at)
-    ):
-        last_edit[label] = kind
+    last_edit = naming_states(db, meeting.base.id)
+    voiced = set(
+        db.scalars(
+            select(VoiceProfile.user_id).where(
+                VoiceProfile.user_id.in_([n.user_id for n in names.values() if n.user_id])
+            )
+        )
+    )
     suggestions = {
         s.speaker_label: s
         for s in db.scalars(
@@ -207,6 +217,8 @@ def _editor_view(db: Session, conversation: Conversation) -> EditorOut:
         named = names.get(label)
         if label == MIC_LABEL:  # the person who recorded (as in actions.assignment)
             state = "me"
+        elif last_edit.get(label) == SpeakerEditKind.NOT_ENROLLED:
+            state = "not_enrolled"  # a real person with no voiceprint (10.43)
         elif named is not None:
             state = "confirmed"
         elif last_edit.get(label) == SpeakerEditKind.UNKNOWN:
@@ -224,6 +236,7 @@ def _editor_view(db: Session, conversation: Conversation) -> EditorOut:
                 state=state,
                 name=named.display_name if named else None,
                 user_id=named.user_id if named else None,
+                enrolled=(named.user_id in voiced) if named and named.user_id else None,
                 suggestion=SuggestionOut(
                     id=s.id,
                     user_id=s.user_id,
@@ -250,11 +263,21 @@ def _editor_view(db: Session, conversation: Conversation) -> EditorOut:
     )
 
 
-def editor_view(db: Session, conversation: Conversation) -> EditorOut:
-    """The speaker editor, with the meeting's number of speakers (10.20)."""
+def editor_view(db: Session, conversation: Conversation, user: User | None = None) -> EditorOut:
+    """The speaker editor, with the meeting's number of speakers (10.20) and, for the
+    person looking, how often its typed names come back (10.47)."""
+    from smriti_backend.settings import get_settings
     from smriti_backend.speaker_id.attendees import speaker_hint
+    from smriti_backend.speaker_id.typed_names import name_key, recurring
 
     out = _editor_view(db, conversation)
+    typed = [s for s in out.speakers if s.name and s.enrolled is not True and s.state != "me"]
+    if user is not None and typed:
+        counts = recurring(db, user, conversation.organization_id, [s.name or "" for s in typed])
+        needed = get_settings().enroll_invite_after_meetings
+        for s in typed:
+            s.named_meetings = counts.get(name_key(s.name or ""), 0)
+            s.invite_suggested = s.named_meetings >= needed
     out.expected_speakers = conversation.expected_speakers
     out.speakers_hint = speaker_hint(db, conversation)
     return out

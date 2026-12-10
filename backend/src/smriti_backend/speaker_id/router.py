@@ -125,7 +125,7 @@ def remove_attendee(
 def get_editor(
     conversation: ViewableConversation, user: CurrentUser, db: DbSession, request: Request
 ) -> EditorOut:
-    out = editor_view(db, conversation)
+    out = editor_view(db, conversation, user)
     record(
         db,
         actor_id=user.id,
@@ -159,7 +159,13 @@ class MoveIn(BaseModel):
     to: str | None = Field(default=None, max_length=100)
 
 
-def _apply(db: DbSession, telemetry: Telemetry, conversation: object, run: object) -> EditorOut:
+def _apply(
+    db: DbSession,
+    telemetry: Telemetry,
+    conversation: object,
+    run: object,
+    user: object = None,
+) -> EditorOut:
     try:
         result = run()  # type: ignore[operator]
     except service.SpeakerEditError as exc:
@@ -168,7 +174,7 @@ def _apply(db: DbSession, telemetry: Telemetry, conversation: object, run: objec
     db.commit()
     for event in result.events:
         telemetry.emit(event)  # after the commit, never blocking the request
-    return editor_view(db, conversation)  # type: ignore[arg-type]
+    return editor_view(db, conversation, user)  # type: ignore[arg-type]
 
 
 @router.post(
@@ -196,6 +202,7 @@ def rename_speaker(
             display_name=body.display_name,
             user_id=body.user_id,
         ),
+        user=user,
     )
 
 
@@ -219,6 +226,7 @@ def decide_speaker_suggestion(
         lambda: service.decide_suggestion(
             db, queue, conversation, speaker_label, body.decision == "accept", user
         ),
+        user=user,
     )
 
 
@@ -239,6 +247,66 @@ def merge_speaker(
         telemetry,
         conversation,
         lambda: service.merge(db, queue, conversation, speaker_label, body.into, user),
+        user=user,
+    )
+
+
+class InviteSuggestionOut(BaseModel):
+    meetings: int
+    notified: int
+    already: bool
+
+
+@router.post(
+    "/conversations/{conversation_id}/speakers/{speaker_label}/invite-suggestion",
+    response_model=InviteSuggestionOut,
+)
+def suggest_enroll_invite(
+    speaker_label: str, conversation: EditableConversation, user: CurrentUser, db: DbSession
+) -> InviteSuggestionOut:
+    """10.47: a typed name that keeps coming back without a voiceprint: tell the
+    organization's admins (once per name)."""
+    from smriti_backend.settings import get_settings
+    from smriti_backend.speaker_id.typed_names import InviteError, suggest_invite
+
+    try:
+        out = suggest_invite(
+            db, user, conversation, speaker_label, get_settings().enroll_invite_after_meetings
+        )
+    except InviteError as exc:
+        db.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    db.commit()
+    return InviteSuggestionOut(**out)  # type: ignore[arg-type]
+
+
+class NotEnrolledIn(BaseModel):
+    # Optional: a name for this meeting only (10.47), never linked to a voice.
+    display_name: str | None = Field(default=None, max_length=200)
+
+
+@router.post(
+    "/conversations/{conversation_id}/speakers/{speaker_label}/not-enrolled",
+    response_model=EditorOut,
+)
+def speaker_not_enrolled(
+    speaker_label: str,
+    body: NotEnrolledIn,
+    conversation: EditableConversation,
+    user: CurrentUser,
+    db: DbSession,
+    queue: AppJobQueue,
+    telemetry: Telemetry,
+) -> EditorOut:
+    """A real person with no voiceprint (10.43): the answer key's "not enrolled"."""
+    return _apply(
+        db,
+        telemetry,
+        conversation,
+        lambda: service.mark_not_enrolled(
+            db, queue, conversation, speaker_label, user, display_name=body.display_name
+        ),
+        user=user,
     )
 
 
@@ -258,6 +326,7 @@ def speaker_unknown(
         telemetry,
         conversation,
         lambda: service.mark_unknown(db, queue, conversation, speaker_label, user),
+        user=user,
     )
 
 
@@ -278,6 +347,7 @@ def move_segment(
         telemetry,
         conversation,
         lambda: service.move_line(db, queue, conversation, segment_id, body.to, user),
+        user=user,
     )
 
 
@@ -304,6 +374,7 @@ def split_speaker(
         telemetry,
         conversation,
         lambda: service.split(db, queue, conversation, speaker_label, body.segment_ids, user),
+        user=user,
     )
 
 
@@ -334,7 +405,7 @@ def set_expected_speakers(
         request=request,
     )
     db.commit()
-    return editor_view(db, conversation)
+    return editor_view(db, conversation, user)
 
 
 class ReidentifyIn(BaseModel):

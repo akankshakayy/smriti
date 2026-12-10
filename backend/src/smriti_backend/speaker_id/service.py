@@ -1,5 +1,6 @@
 """The speaker editor (plan 10.14): rename a speaker, accept or reject a suggestion,
-merge speakers, move one line to another speaker, mark a speaker as unknown.
+merge speakers, move one line to another speaker, mark a speaker as unknown or as a
+person who is not enrolled (10.43; optionally named for that meeting only, 10.47).
 
 Every change:
 - is a `speaker_edits` row on the meeting's `corrected` transcript version (created
@@ -44,7 +45,7 @@ from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.guardrails.output import for_channel
 from smriti_backend.jobs import JobQueue
 from smriti_backend.notifications.models import Notification
-from smriti_backend.speaker_id.labels import effective_labels
+from smriti_backend.speaker_id.labels import effective_labels, naming_states
 from smriti_backend.speaker_id.models import (
     EnrollInvite,
     MeetingAttendee,
@@ -372,6 +373,10 @@ def merge(
                 set_by=actor.id,
             )
         )
+    states = naming_states(db, meeting.base.id)
+    if states.get(label) == SpeakerEditKind.NOT_ENROLLED and target is None and into not in states:
+        # Not enrolled carries over too (10.43), like a name.
+        _edit(db, meeting, SpeakerEditKind.NOT_ENROLLED, into, actor, merged_from=label)
     result = EditResult(edit)
     suggestion = _pending(db, conversation.id, label)
     if suggestion is not None:
@@ -479,6 +484,48 @@ def mark_unknown(
     if suggestion is not None:
         _settle(suggestion, SuggestionStatus.REJECTED, SuggestionOutcome.WRONG, actor, result,
                 negative=NegativeKind.UNKNOWN, db=db)  # fmt: skip
+    return _finish(db, queue, meeting, result, actor)
+
+
+def mark_not_enrolled(
+    db: Session,
+    queue: JobQueue,
+    conversation: Conversation,
+    label: str,
+    actor: User,
+    *,
+    display_name: str | None = None,
+) -> EditResult:
+    """A real person with no voiceprint (10.43). Optionally named, for THIS meeting
+    only (10.47): the typed name is not linked to a Smriti user, no voiceprint is made
+    and the voice is never recognized in another meeting. Its suggestion was wrong."""
+    meeting = load_meeting(db, conversation)
+    _check_label(meeting, label)
+    _check_not_me(meeting, label)
+    name = (display_name or "").strip() or None
+    named = db.get(SpeakerName, (conversation.id, label))
+    before = named.display_name if named else None
+    if name is None:
+        if named is not None:
+            db.delete(named)
+    elif named is None:
+        db.add(
+            SpeakerName(
+                conversation_id=conversation.id,
+                speaker_label=label,
+                display_name=name,
+                user_id=None,
+                set_by=actor.id,
+            )
+        )
+    else:
+        named.display_name, named.user_id, named.set_by = name, None, actor.id
+    edit = _edit(db, meeting, SpeakerEditKind.NOT_ENROLLED, label, actor, before=before, name=name)
+    result = EditResult(edit)
+    suggestion = _pending(db, conversation.id, label)
+    if suggestion is not None:
+        _settle(suggestion, SuggestionStatus.REJECTED, SuggestionOutcome.WRONG, actor, result,
+                negative=NegativeKind.REJECTED, db=db)  # fmt: skip
     return _finish(db, queue, meeting, result, actor)
 
 
