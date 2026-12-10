@@ -1,0 +1,272 @@
+"""A new speaker version (plan 10.58): queued once, claimed by the R730 host with the
+service token, turns back (numbers only), open-set voice matching of every voice against
+every enrolled person (a name only when clear), shown beside the current speakers; the
+current version, speaker names and suggestions are never touched. Synthetic audio."""
+
+import base64
+import io
+import uuid
+import wave
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from smriti_backend.conversations.models import (
+    Conversation,
+    MeetingType,
+    SpeakerName,
+    TrackSource,
+)
+from smriti_backend.jobs import Job, JobStatus, PostgresJobQueue
+from smriti_backend.ops.voice_check import queue_speaker_version
+from smriti_backend.orgs.models import Organization
+from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.remote_asr import api as remote_api
+from smriti_backend.remote_asr.service import bootstrap_token
+from smriti_backend.settings import get_settings
+from smriti_backend.speaker_id import crypto
+from smriti_backend.speaker_id.models import SpeakerSuggestion, VoiceProfile
+from smriti_backend.speaker_versions.models import SpeakerVersion
+from smriti_backend.storage import LocalFileStorage
+from smriti_worker.speaker_version import run as match_voices
+
+from .conftest import MakeActor
+
+pytestmark = pytest.mark.integration
+
+KEY = base64.b64encode(bytes(range(32))).decode()
+TOKEN = "swt_test_eko_" + "c" * 40
+RATE = 16_000
+MODEL = "fake:tones"
+VOICES = {200: [1.0, 0.0, 0.0], 400: [0.0, 1.0, 0.0], 700: [0.0, 0.0, 1.0]}
+
+
+class ToneExtractor:
+    model_name = MODEL
+
+    def embed(self, pcm: np.ndarray) -> list[float] | None:
+        if pcm is None or not len(pcm):
+            return None
+        spectrum = np.abs(np.fft.rfft(pcm.astype("float32")))
+        freq = float(np.argmax(spectrum)) * RATE / len(pcm)
+        return VOICES[min(VOICES, key=lambda f: abs(f - freq))]
+
+
+def wav(tones: list[tuple[int, float]]) -> bytes:
+    parts = []
+    for freq, seconds in tones:
+        t = np.arange(int(seconds * RATE)) / RATE
+        parts.append((8000 * np.sin(2 * np.pi * freq * t)).astype(np.int16))
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(RATE)
+        w.writeframes(np.concatenate(parts).tobytes())
+    return out.getvalue()
+
+
+@pytest.fixture(autouse=True)
+def env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VOICEPRINT_KEY", KEY)
+    monkeypatch.setenv("SPEAKER_MATCH_MIN_SPEECH", "5")
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def world(
+    client: TestClient,
+    make_actor: MakeActor,
+    sessions: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> dict[str, Any]:
+    from smriti_backend.jobs import get_job_queue
+
+    store = LocalFileStorage(tmp_path / "storage")
+    monkeypatch.setattr(remote_api, "get_storage", lambda: store)
+    queue = PostgresJobQueue(sessions, default_max_attempts=3, retry_backoff_seconds=0)
+    client.app.dependency_overrides[get_job_queue] = lambda: queue  # type: ignore[attr-defined]
+    owner, viewer, asha, ravi = (make_actor(n) for n in ("owner", "viewer", "asha", "ravi"))
+    with sessions.begin() as db:
+        assert bootstrap_token(db, TOKEN) == "created"
+        c = Conversation(
+            title=" 2/12/26 ",
+            owner_id=owner.id,
+            meeting_type=MeetingType.IN_ROOM,
+            recording_completed_at=datetime.now(UTC),
+            expected_speakers=3,
+        )
+        db.add(c)
+        db.flush()
+        key = f"conversations/{c.id}/audio/mic.wav"
+        # 0-20 s Asha's voice (200 Hz), 20-30 s someone not enrolled (700 Hz).
+        store.save(key, wav([(200, 20.0), (700, 10.0)]))
+        db.add(
+            AudioTrack(
+                conversation_id=c.id,
+                source=TrackSource.MIC,
+                storage_key=key,
+                content_type="audio/wav",
+                size_bytes=1,
+                sha256="0" * 64,
+            )
+        )
+        db.add(
+            SpeakerName(
+                conversation_id=c.id,
+                speaker_label="Speaker 1",
+                user_id=owner.id,
+                display_name="owner",
+            )
+        )
+        for person, voice in ((asha, VOICES[200]), (ravi, VOICES[400])):
+            db.add(
+                VoiceProfile(
+                    user_id=person.id,
+                    embedding_encrypted=crypto.encrypt_vector(voice, person.id, get_settings()),
+                    model=MODEL,
+                    dimension=3,
+                    samples=1,
+                    enrolled_seconds=40.0,
+                    consent_version="test",
+                    consent_at=datetime.now(UTC),
+                )
+            )
+        # Long measurements waiting: stopped so the version is not held up.
+        queue.enqueue("voice_eval", {}, session=db)
+        cid = c.id
+    from smriti_backend.access.models import AccessLevel, ConversationAccess
+
+    with sessions.begin() as db:
+        db.add(ConversationAccess(conversation_id=cid, user_id=viewer.id, level=AccessLevel.VIEWER))
+    return {
+        "cid": cid,
+        "owner": owner,
+        "viewer": viewer,
+        "asha": asha,
+        "store": store,
+        "queue": queue,
+    }
+
+
+def bearer() -> dict[str, str]:
+    return {"Authorization": f"Bearer {TOKEN}"}
+
+
+def test_new_speaker_version_end_to_end(
+    client: TestClient, sessions: sessionmaker[Session], world: dict[str, Any]
+) -> None:
+    cid, queue = world["cid"], world["queue"]
+    with sessions.begin() as db:
+        org = db.scalars(select(Organization.id).where(Organization.is_operator.is_(True))).one()
+        out = queue_speaker_version(db, queue, org, "2/12/26")
+    assert out == {"status": "queued", "target_speakers": 3, "measurements_stopped": 1}
+    with sessions.begin() as db:  # once only
+        assert queue_speaker_version(db, queue, org, "2/12/26")["status"] == "already on its way"
+
+    shown = client.get(f"/conversations/{cid}/speaker-versions", headers=world["viewer"].headers)
+    assert shown.status_code == 200 and shown.json()[0]["status"] == "queued"
+    # The app's own worker never takes the host's job.
+    assert queue.claim_next(["voice_eval", "diarize_candidate", "match_candidate"]) is None
+
+    claim = client.post("/worker/transcription/claim?stage=diarize_candidate", headers=bearer())
+    assert claim.status_code == 200, claim.text
+    job = claim.json()
+    assert job["num_speakers_hint"] == 3 and len(job["tracks"]) == 1
+    audio = client.get(
+        f"/worker/transcription/jobs/{job['job_id']}/tracks/{job['tracks'][0]['track_id']}",
+        headers={**bearer(), "X-Lease-Token": job["lease_token"]},
+    )
+    assert audio.status_code == 200 and audio.content[:4] == b"RIFF"
+    assert (
+        client.get(f"/conversations/{cid}/speaker-versions", headers=world["owner"].headers).json()[
+            0
+        ]["status"]
+        == "separating"
+    )
+    bad = client.post(
+        f"/worker/transcription/jobs/{job['job_id']}/diarization",
+        json={
+            "lease_token": job["lease_token"],
+            "model": "m",
+            "turns": {"mic": [[0, 1000, 0]]},
+            "metrics": {"x": "text"},
+        },
+        headers=bearer(),
+    )
+    assert bad.status_code == 422
+    sent = client.post(
+        f"/worker/transcription/jobs/{job['job_id']}/diarization",
+        json={
+            "lease_token": job["lease_token"],
+            "model": "pyannote/speaker-diarization-community-1",
+            "turns": {"mic": [[0, 20000, 0], [20000, 30000, 1]]},
+            "metrics": {"wall_seconds": 12.5, "mic_voices_free": 2},
+        },
+        headers=bearer(),
+    )
+    assert sent.status_code == 202, sent.text
+    with sessions() as db:
+        version = db.scalars(select(SpeakerVersion)).one()
+        assert version.status == "matching" and version.summary["voices_found"] == 2
+        match = db.scalars(select(Job).where(Job.stage == "match_candidate")).one()
+        assert match.status == JobStatus.PENDING
+        assert db.scalar(select(Job.status).where(Job.stage == "voice_eval")) == JobStatus.CANCELLED
+
+    result = match_voices(version.id, sessions, world["store"], get_settings(), ToneExtractor())
+    assert result is not None
+    assert result["matching"]["speakers"] == 2 and result["matching"]["named"] == 1
+    assert result["matching"]["unknown"] == 1 and result["matching"]["enrolled_people"] == 2
+
+    voices = client.get(
+        f"/conversations/{cid}/speaker-versions", headers=world["owner"].headers
+    ).json()[0]
+    assert voices["status"] == "ready"
+    first, second = voices["voices"]
+    assert first["label"] == "Voice 1" and first["name"] == "asha"
+    assert first["sureness"] in ("sure", "likely") and first["seconds"] == 20.0
+    assert 1 <= len(first["clips"]) <= 3
+    assert all(c["end_ms"] - c["start_ms"] <= 5000 for c in first["clips"])
+    assert second["name"] is None and second["sureness"] == "unknown"
+    assert second["reason"] == "not_enrolled"
+    # The current speakers are untouched: no suggestions, the confirmed name kept.
+    with sessions() as db:
+        assert db.scalar(select(func.count()).select_from(SpeakerSuggestion)) == 0
+        assert db.get(SpeakerName, (cid, "Speaker 1")) is not None
+
+
+def test_a_failed_host_run_fails_the_version_without_transcribing(
+    client: TestClient, sessions: sessionmaker[Session], world: dict[str, Any]
+) -> None:
+    with sessions.begin() as db:
+        org = db.scalars(select(Organization.id).where(Organization.is_operator.is_(True))).one()
+        queue_speaker_version(db, world["queue"], org, "2/12/26")
+    job = client.post(
+        "/worker/transcription/claim?stage=diarize_candidate", headers=bearer()
+    ).json()
+    r = client.post(
+        f"/worker/transcription/jobs/{job['job_id']}/fail",
+        json={"lease_token": job["lease_token"], "error": "MemoryError", "retryable": False},
+        headers=bearer(),
+    )
+    assert r.status_code == 200 and r.json()["status"] == "failed"
+    with sessions() as db:
+        version = db.scalars(select(SpeakerVersion)).one()
+        assert version.status == "failed" and version.error == "MemoryError"
+        stages = set(db.scalars(select(Job.stage)))
+        assert "transcribe" not in stages and "match_candidate" not in stages
+    # Viewers see it; nobody outside the meeting does.
+    assert (
+        client.get(
+            f"/conversations/{world['cid']}/speaker-versions", headers=world["asha"].headers
+        ).status_code
+        == 404
+    )
+    _ = uuid

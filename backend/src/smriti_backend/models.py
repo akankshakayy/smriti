@@ -64,11 +64,13 @@ from smriti_backend.speaker_id.models import (
     VoiceProfileUpdate,
     VoiceProfileVersion,
 )
+from smriti_backend.speaker_versions.models import SpeakerVersion
 from smriti_backend.summaries.edits import SummaryItemEdit
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
 from smriti_backend.telemetry.models import TelemetryEvent
 
 __all__ = [
+    "SpeakerVersion",
     "AnswerKeyScore",
     "AnswerKeyVersion",
     "SegmentLevel",

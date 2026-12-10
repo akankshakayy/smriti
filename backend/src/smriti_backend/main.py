@@ -44,6 +44,7 @@ from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id.enrollment_admin_api import router as voice_admin_router
 from smriti_backend.speaker_id.router import router as speaker_id_router
 from smriti_backend.speaker_id.voice_api import router as voice_router
+from smriti_backend.speaker_versions.router import router as speaker_versions_router
 from smriti_backend.summaries.router import router as summaries_router
 from smriti_backend.telemetry.router import router as telemetry_router
 from smriti_backend.telemetry.writer import get_telemetry
@@ -102,6 +103,7 @@ def create_app() -> FastAPI:
     app.include_router(workspaces_router)
     app.include_router(scripts_router)
     app.include_router(answer_key_router)
+    app.include_router(speaker_versions_router)
     app.add_middleware(SecurityHeaders, hsts_seconds=get_settings().security_hsts_seconds)
     return app
 

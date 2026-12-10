@@ -44,7 +44,10 @@ REMOTE_STAGE = "transcribe_indic"
 EVAL_STAGE = "transcribe_indic_eval"
 # IndicXlit candidates for the Roman view (10.29): words in, candidates out.
 TRANSLIT_STAGE = "transliterate"
-REMOTE_STAGES = (REMOTE_STAGE, EVAL_STAGE, TRANSLIT_STAGE)
+# Another diarizer's speakers on the host (10.58, `speaker_versions`): a new speaker
+# version next to the current one.
+DIARIZE_STAGE = "diarize_candidate"
+REMOTE_STAGES = (REMOTE_STAGE, EVAL_STAGE, TRANSLIT_STAGE, DIARIZE_STAGE)
 INGEST_STAGE = "ingest_transcription"
 TOKEN_NAME = "indic-worker"
 

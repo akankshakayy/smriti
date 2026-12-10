@@ -625,6 +625,36 @@ def queue_diar_eval(db: Session, queue: JobQueue, org: uuid.UUID, title: str) ->
     return {"status": "queued"}
 
 
+def queue_speaker_version(db: Session, queue: JobQueue, org: uuid.UUID, title: str) -> dict:
+    """10.58: a new speaker version (pyannote community-1 on the R730 host, open-set
+    voice matching) for the meeting with this title, once per meeting; the long
+    measurements are stopped so it is not held up behind them."""
+    from smriti_backend.speaker_versions import service as speaker_versions
+    from smriti_backend.speaker_versions.models import SpeakerVersion
+
+    found = find_meeting(db, org, title)
+    if len(found) != 1:
+        return {"matches": len(found)}
+    done = db.scalar(
+        select(func.count()).where(
+            SpeakerVersion.conversation_id == found[0],
+            SpeakerVersion.model == speaker_versions.PYANNOTE,
+            SpeakerVersion.status == "ready",
+        )
+    )
+    if done:
+        return {"status": "already made"}
+    stopped = speaker_versions.cancel_measurements(db)
+    conversation = db.get(Conversation, found[0])
+    assert conversation is not None
+    version, state = speaker_versions.request(db, queue, conversation)
+    return {
+        "status": state,
+        "target_speakers": version.target_speakers if version else None,
+        "measurements_stopped": stopped,
+    }
+
+
 # --- start-up orchestration ---------------------------------------------------------------
 
 
@@ -666,6 +696,10 @@ def run_voice_check(
     if settings.ops_voice_eval:
         with sessions.begin() as db:
             _log("VOICE EVAL QUEUED", queue_voice_eval(db, queue))
+    for title in (t.strip() for t in (settings.ops_speaker_version_meetings or "").split(",")):
+        if title:
+            with sessions.begin() as db:
+                _log("SPEAKER VERSION QUEUED", queue_speaker_version(db, queue, org, title))
     for title in (t.strip() for t in (settings.ops_diar_eval_meetings or "").split(",")):
         if title:
             with sessions.begin() as db:
