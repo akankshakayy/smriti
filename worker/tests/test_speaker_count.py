@@ -2,7 +2,7 @@
 speakers is a target for diarization (raised to it, never capped), the attendees are
 the default hint, an online meeting's system track holds everyone but "Me", and
 Re-identify diarizes the current raw version again with N as the target (never a
-cap) as a new version, once, clearing names confirmed for the old labels."""
+cap) as a new version, once, keeping the speakers people decided (10.53)."""
 
 import uuid
 from typing import Any, BinaryIO
@@ -16,6 +16,7 @@ from smriti_backend.conversations.models import (
     SpeakerName,
     Transcript,
     TranscriptKind,
+    TranscriptSegment,
 )
 from smriti_backend.jobs import PostgresJobQueue
 from smriti_backend.speaker_id.models import MeetingAttendee
@@ -152,7 +153,23 @@ def test_the_attendees_or_the_meeting_number_are_the_target_and_reidentify_too(
             )
         ).all()
         assert len(diarized) == 2  # a new version; the old one is kept
-        assert db.scalars(select(SpeakerName).where(SpeakerName.conversation_id == cid)).all() == []
+        # The confirmed name stays, on the same speech (10.53: never cleared).
+        names = db.scalars(select(SpeakerName).where(SpeakerName.conversation_id == cid)).all()
+        assert [(n.speaker_label, n.display_name) for n in names] == [("Speaker 1", "X")]
+        newest = max(diarized, key=lambda t: t.created_at)
+        labels = {
+            (s.source.value, s.start_ms): s.speaker_label
+            for s in db.scalars(
+                select(TranscriptSegment).where(TranscriptSegment.transcript_id == newest.id)
+            )
+        }
+        old = {
+            (s.source.value, s.start_ms): s.speaker_label
+            for s in db.scalars(
+                select(TranscriptSegment).where(TranscriptSegment.transcript_id == first)
+            )
+        }
+        assert all(labels[k] == "Speaker 1" for k, v in old.items() if v == "Speaker 1")
     # The same request again (a retried job) does nothing.
     assert (
         diarize_conversation(cid, sessions, storage, RecordingDiarizer(), queue, reidentify=request)

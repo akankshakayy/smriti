@@ -888,6 +888,17 @@ def model_protocol(meetings: Sequence[Meeting], e: Embedder, settings: Settings)
 
 
 def run_model(name: str, settings: Settings, meetings: list[Meeting]) -> dict[str, Any]:
+    if multiprocessing.current_process().daemon:
+        # A job runs in its own (daemonic) process, which may not start children: measure
+        # here. The stage's own time limit bounds it; peak memory is then the job's.
+        import queue as queue_module
+
+        inline: queue_module.Queue[dict] = queue_module.Queue()
+        _model_child(name, settings, meetings, inline)  # type: ignore[arg-type]
+        result = inline.get()
+        result["peak_memory_scope"] = "job process"
+        result["licence"] = CANDIDATES.get(name, ("", "see licenses/models.toml"))[1]
+        return result
     ctx = multiprocessing.get_context("fork")
     queue = ctx.Queue()
     child = ctx.Process(target=_model_child, args=(name, settings, meetings, queue))
