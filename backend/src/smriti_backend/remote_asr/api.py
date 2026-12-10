@@ -38,6 +38,7 @@ from smriti_backend.jobs import ClaimedJob, Job, JobStatus
 from smriti_backend.recordings.models import AudioTrack, TrackChunk, TrackSource
 from smriti_backend.remote_asr.models import SCOPE_TRANSCRIPTION, ServiceToken
 from smriti_backend.remote_asr.service import (
+    DIARIZE_STAGE,
     EVAL_STAGE,
     INGEST_STAGE,
     PROVIDER,
@@ -51,6 +52,7 @@ from smriti_backend.remote_asr.service import (
 )
 from smriti_backend.speaker_id.attendees import speaker_hint
 from smriti_backend.speaker_id.matching import score_speakers
+from smriti_backend.speaker_versions import service as speaker_versions
 from smriti_backend.storage import get_storage
 
 logger = logging.getLogger(__name__)
@@ -155,13 +157,19 @@ def claim(
     db: DbSession,
     queue: AppJobQueue,
     settings: AppSettings,
-    stage: Literal["transcribe_indic", "transcribe_indic_eval", "transliterate"] = REMOTE_STAGE,
+    stage: Literal[
+        "transcribe_indic", "transcribe_indic_eval", "transliterate", "diarize_candidate"
+    ] = REMOTE_STAGE,
 ) -> ClaimOut | Response:
     claimed = queue.claim_next(only_stages=[stage], organization_id=token.organization_id)
     if claimed is None:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     cid = uuid.UUID(claimed.payload["conversation_id"])
     conversation = db.get(Conversation, cid)
+    if stage == DIARIZE_STAGE:
+        held = db.get(Job, claimed.id)
+        if held is not None:
+            speaker_versions.mark_separating(db, held)
     tracks = db.scalars(
         select(AudioTrack)
         .where(
@@ -194,7 +202,11 @@ def claim(
         max_cut_seconds=settings.indic_worker_max_cut_seconds,
         max_speaker_seconds=settings.speaker_match_max_seconds,
         heartbeat_seconds=settings.job_heartbeat_seconds,
-        num_speakers_hint=speaker_hint(db, conversation) if conversation else None,
+        num_speakers_hint=(
+            claimed.payload.get("num_speakers")
+            if stage == DIARIZE_STAGE
+            else (speaker_hint(db, conversation) if conversation else None)
+        ),
         live=bool(claimed.payload.get("live")),
     )
 
@@ -281,7 +293,7 @@ def live_state(
         tracks=[
             TrackOut(track_id=t.id, source=t.source.value, sha256=t.sha256, size_bytes=t.size_bytes)
             for t in tracks
-        ],  # fmt: skip
+        ],
     )
 
 
@@ -310,8 +322,17 @@ def live_chunks(
     ).all()
     if [c.index for c in rows] != list(range(start, end)):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="chunks not found")
-    _audit(db, token, AuditAction.READ, "track_chunks", job.conversation_id, job_id=str(job.id),
-           source=source.value, start=start, end=end)  # fmt: skip
+    _audit(
+        db,
+        token,
+        AuditAction.READ,
+        "track_chunks",
+        job.conversation_id,
+        job_id=str(job.id),
+        source=source.value,
+        start=start,
+        end=end,
+    )
     keys = [c.storage_key for c in rows]
     db.commit()
 
@@ -521,6 +542,49 @@ def evaluation(
     return {"status": "accepted"}
 
 
+class DiarizationIn(BaseModel):
+    lease_token: str
+    model: str = Field(max_length=120)
+    # {source: [[start_ms, end_ms, speaker index], ...]}: times and numbers only.
+    turns: dict[Literal["mic", "system"], list[tuple[int, int, int]]]
+    metrics: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/jobs/{job_id}/diarization", status_code=status.HTTP_202_ACCEPTED)
+def diarization(
+    job_id: uuid.UUID, body: DiarizationIn, token: Token, db: DbSession, queue: AppJobQueue
+) -> dict[str, str]:
+    """Another diarizer's turns for a new speaker version (10.58): stored, then the
+    app's worker matches each voice against the enrolled people."""
+    job = _held_job(db, token, job_id, body.lease_token)
+    if job.stage != DIARIZE_STAGE:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="not a diarization job")
+    if not _numbers_only(body.metrics):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="numbers only")
+    version = speaker_versions.ingest(
+        db,
+        get_storage(),
+        queue,
+        job,
+        {k: [list(t) for t in v] for k, v in body.turns.items()},
+        body.metrics,
+    )
+    job.transition(JobStatus.SUCCEEDED)
+    job.finished_at = datetime.now(UTC)
+    job.lease_token = job.lease_expires_at = None
+    _audit(
+        db,
+        token,
+        AuditAction.CREATE,
+        "speaker_version",
+        version.id,
+        turns=sum(len(v) for v in body.turns.values()),
+        voices=version.summary.get("voices_found"),
+    )
+    db.commit()
+    return {"status": "accepted"}
+
+
 class FailIn(BaseModel):
     lease_token: str
     # The error type and a short reason (no meeting content).
@@ -540,7 +604,10 @@ def fail(
     if outcome == JobStatus.FAILED:
         job = db.get(Job, job_id, with_for_update=True)
         assert job is not None
-        hand_over(db, queue, job, "worker_failed", cancel=False)
+        if job.stage == DIARIZE_STAGE:
+            speaker_versions.fail(db, uuid.UUID(job.payload["version_id"]), body.error)
+        elif job.stage == REMOTE_STAGE:
+            hand_over(db, queue, job, "worker_failed", cancel=False)
     _audit(db, token, AuditAction.EDIT, "remote_job", job_id, event="failed", outcome=final)
     db.commit()
     return {"status": final}
@@ -569,8 +636,15 @@ def transliteration_words(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="not a transliteration job")
     segments = current_segments(db, uuid.UUID(job.payload["conversation_id"]))
     words = devanagari_words(redacted_texts(db, segments).values())
-    _audit(db, token, AuditAction.READ, "transcript_words", job.conversation_id,
-           job_id=str(job.id), words=len(words))  # fmt: skip
+    _audit(
+        db,
+        token,
+        AuditAction.READ,
+        "transcript_words",
+        job.conversation_id,
+        job_id=str(job.id),
+        words=len(words),
+    )
     db.commit()
     return WordsOut(words=words)
 
@@ -598,14 +672,24 @@ def transliteration(
         w: [c for c in cands[:8] if isinstance(c, str) and len(c) <= 80]
         for w, cands in list(body.candidates.items())[:50_000]
     }
-    counts = save_roman(db, uuid.UUID(job.payload["conversation_id"]), candidates,
-                        f"{body.model}+{VERSION}")  # fmt: skip
+    counts = save_roman(
+        db, uuid.UUID(job.payload["conversation_id"]), candidates, f"{body.model}+{VERSION}"
+    )
     job.transition(JobStatus.SUCCEEDED)
     job.finished_at = datetime.now(UTC)
     job.last_error = None
     job.lease_token = job.lease_expires_at = None
-    _audit(db, token, AuditAction.CREATE, "segment_scripts", job.conversation_id,
-           job_id=str(job.id), script="roman", model=body.model, **counts)  # fmt: skip
+    _audit(
+        db,
+        token,
+        AuditAction.CREATE,
+        "segment_scripts",
+        job.conversation_id,
+        job_id=str(job.id),
+        script="roman",
+        model=body.model,
+        **counts,
+    )
     from smriti_backend.search.reindex import request_reindex
 
     request_reindex(db, queue, uuid.UUID(job.payload["conversation_id"]))

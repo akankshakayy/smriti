@@ -389,6 +389,20 @@ def identify_speakers(payload: dict[str, Any]) -> None:
         raise PermanentError(str(exc)) from exc
 
 
+def match_candidate(payload: dict[str, Any]) -> None:
+    """Open-set voice matching of a new speaker version's voices (10.58)."""
+    from smriti_backend.speaker_versions.service import fail
+    from smriti_worker.speaker_version import run
+
+    version_id = uuid.UUID(payload["version_id"])
+    try:
+        run(version_id, get_sessionmaker(), get_storage(), get_settings(), _voiceprints())
+    except Exception as exc:
+        with get_sessionmaker().begin() as db:
+            fail(db, version_id, type(exc).__name__)
+        raise PermanentError(f"speaker version matching failed: {type(exc).__name__}") from exc
+
+
 def voice_eval(payload: dict[str, Any]) -> None:
     """The offline open-set voice matching eval (10.43-10.46): numbers only, logged
     and stored as an eval run."""
@@ -512,6 +526,7 @@ HANDLERS: dict[str, Handler] = {
     "identify_speakers": identify_speakers,
     "voice_eval": voice_eval,
     "diar_eval": diar_eval,
+    "match_candidate": match_candidate,
     "key_eval": key_eval,
     "learn_from_key": learn_from_key,
     "enroll_voice": enroll_voice,

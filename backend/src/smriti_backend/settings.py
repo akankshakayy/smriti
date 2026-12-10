@@ -245,6 +245,9 @@ class Settings(BaseSettings):
     # speaker separation is measured against their corrected lines at start-up
     # (`diar_eval` stage; numbers only, `DIAR EVAL …` log lines and an eval run).
     ops_diar_eval_meetings: str | None = None
+    # 10.58: titles whose new speaker version (pyannote on the R730 host) is queued at
+    # start-up, once (the long voice / separation measurements are stopped meanwhile).
+    ops_speaker_version_meetings: str | None = None
     # The eval's cache (candidate models, public cohort embeddings: no meeting data),
     # CPU threads, time per model, and the wrong-name rate thresholds are calibrated for.
     voice_eval_dir: Path = Path("data/voice-eval")

@@ -29,6 +29,7 @@ import { DeleteMeetingPanel } from "../components/DeleteMeetingPanel";
 import { SharePanel } from "../components/SharePanel";
 import { AttendeesPanel } from "../components/AttendeesPanel";
 import { SpeakerEditor } from "../components/SpeakerEditor";
+import { getSpeakerVersions, SpeakerVersionPanel } from "../components/SpeakerVersionPanel";
 import { EditSpeakersButton, SPEAKERS_CARD_ID } from "../components/EditSpeakersButton";
 import { countOf, SummaryPanel, type SummaryTab } from "../components/SummaryPanel";
 import { TrackPlayer } from "../components/TrackPlayer";
@@ -49,6 +50,11 @@ import { toast, toastError } from "../lib/toast";
 import { ActionsArt, QuietArt } from "../components/Art";
 import { ProcessingTimeline } from "../components/ProcessingTimeline";
 import { takeConversation } from "../lib/prefetch";
+
+/** `?speakers=new` opens the new speaker version (the link sent when it is ready). */
+function searchParamsView(): "current" | "new" {
+  return new URLSearchParams(window.location.search).get("speakers") === "new" ? "new" : "current";
+}
 
 export function ConversationPage() {
   const { id = "" } = useParams();
@@ -128,6 +134,12 @@ export function ConversationPage() {
   useInterval(() => void reloadAll(), 5000, running);
   const translating = scripts.data?.translation === "waiting" || scripts.data?.translation === "running";
   useInterval(() => void scripts.reload(), 5000, translating);
+  // 10.58: a new speaker version beside the current one (polled while it is made).
+  const speakerVersions = useAsync(() => getSpeakerVersions(id), [id]);
+  const newestVersion = speakerVersions.data?.[0];
+  const versionBusy = !!newestVersion && newestVersion.status !== "ready" && newestVersion.status !== "failed";
+  useInterval(() => void speakerVersions.reload(), 15000, versionBusy);
+  const [speakerView, setSpeakerView] = useState<"current" | "new">(searchParamsView());
   const wasTranslating = useRef(false);
   useEffect(() => {
     // The translation just finished: show it.
@@ -425,8 +437,24 @@ export function ConversationPage() {
                     </Link>
                   </div>
                 )}
-                <SpeakerEditor conversationId={c.id} view={speakers} canEdit={canEdit} onChange={onSpeakers} ownerName={ownerName}
-                               lines={segments.data ?? []} onReidentify={() => void reloadAll()} />
+                {newestVersion && (
+                  <div className="sv-switch" role="tablist" aria-label="Speaker version">
+                    <button role="tab" aria-selected={speakerView === "current"} className={`btn btn-sm${speakerView === "current" ? " btn-primary" : ""}`}
+                            onClick={() => setSpeakerView("current")}>
+                      Current
+                    </button>
+                    <button role="tab" aria-selected={speakerView === "new"} className={`btn btn-sm${speakerView === "new" ? " btn-primary" : ""}`}
+                            onClick={() => setSpeakerView("new")}>
+                      New (pyannote){newestVersion.status !== "ready" && newestVersion.status !== "failed" ? " – working" : ""}
+                    </button>
+                  </div>
+                )}
+                {newestVersion && speakerView === "new" ? (
+                  <SpeakerVersionPanel conversationId={c.id} version={newestVersion} canPlay={canEdit} />
+                ) : (
+                  <SpeakerEditor conversationId={c.id} view={speakers} canEdit={canEdit} onChange={onSpeakers} ownerName={ownerName}
+                                 lines={segments.data ?? []} onReidentify={() => void reloadAll()} />
+                )}
               </section>
               <AttendeesPanel conversationId={c.id} attendees={speakers.attendees} canEdit={canEdit}
                               onChange={(attendees) => setSpeakerEdits({ ...speakers, attendees })} />
