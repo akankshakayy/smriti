@@ -299,7 +299,7 @@ p0 = [
 "14.17" = { outcome = "Apps left open from an older release still save photos and offer a reload", name = "Make old open apps save photos and show when a new version is out", notes = "reports/2026-12-07-photo-post-and-new-version.md" }
 "14.18" = { outcome = "Every page works, has a clear title and fits a phone; nothing fails silently", name = "Quality check of every page and fix what is broken", notes = "reports/2026-12-09-app-polish-and-sign-in.md" }
 "14.19" = { outcome = "The app looks calm and polished and stays fast on phones", name = "Polish the look: motion, colours, illustrations, waveform", notes = "reports/2026-12-09-app-polish-and-sign-in.md" }
-"14.20" = { outcome = "The sign-in page shows what Smriti does at a glance", name = "Show what Smriti does on the sign-in page" }
+"14.20" = { outcome = "The sign-in page shows what Smriti does at a glance", name = "Show what Smriti does on the sign-in page", notes = "reports/2026-12-10-signin-page.md" }
 "14.21" = { outcome = "Broken pages and phone layouts are caught before every release", name = "Check every page automatically before each release" }
 
 # Phase 15
