@@ -29,6 +29,10 @@ from urllib.parse import urljoin, urlparse
 
 from playwright.sync_api import Browser, Page, sync_playwright
 
+# Run with `python -I` (no script folder on the path): add this folder for rules.py.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rules import BAD_HREF, BUDGET_MS, CRASH, image_problems, problems  # noqa: E402
+
 WIDTHS = [360, 390, 768, 1024, 1440]
 OVERFLOW_WIDTHS = [360, 390, 768, 1280]
 TABS = ["summary", "decisions", "commitments", "actions", "speakers", "metrics"]
@@ -93,32 +97,6 @@ LOGO = """
   if (!marks.length) return null;
   return marks.some((m) => { const a = m.closest('a[href]'); return a && new URL(a.href, location.href).href === home; }); }
 """
-
-IMAGE_MAX_BYTES = 300 * 1024
-IMAGE_MAX_SCALE = 2.5  # natural width over shown width (2x screens included)
-BAD_HREF = re.compile(r"undefined|\bnull\b|^mailto:$|^tel:$")
-CRASH = ".crash-page"
-
-
-def image_problems(images: list[dict]) -> list[dict]:
-    """Images in an old format, not lazy below the fold, without width/height (layout
-    shift), much larger than shown, or heavier than IMAGE_MAX_BYTES."""
-    out = []
-    for i in images:
-        why = []
-        if not re.search(r"\.(webp|avif|svg)(\?|$)|^data:|^blob:", i["src"]):
-            why.append("format")
-        if i["below"] and not i["lazy"]:
-            why.append("not lazy")
-        if not i.get("sized", True):
-            why.append("no width/height")
-        if i["shown"] and i["w"] > IMAGE_MAX_SCALE * i["shown"]:
-            why.append(f"{i['w']} px shown at {i['shown']} px")
-        if i.get("bytes", 0) > IMAGE_MAX_BYTES:
-            why.append(f"{i['bytes'] // 1024} KB")
-        if why:
-            out.append({"src": i["src"][-80:], "why": why})
-    return out
 
 
 def sign_in(page: Page, base: str, username: str, password: str, user_id: str) -> None:
@@ -280,7 +258,6 @@ def signin_checks(page: Page, base: str, out: Path, shots: bool) -> dict:
 
 # First-load budget (14.19): a mid-range Android phone on 4G, as Lighthouse's mobile
 # preset: CPU 4x slower, 1.6 Mbps down / 750 kbps up, 150 ms round trip, cold cache.
-BUDGET_MS = 2500
 SLOW_4G = {
     "offline": False,
     "latency": 150,
@@ -371,61 +348,6 @@ def site_checks(page: Page, base: str) -> dict:
     }
 
 
-def this_year() -> str:
-    """The year as people here see it (the footer computes it in the browser)."""
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-
-    return str(datetime.now(ZoneInfo(os.environ.get("LOCAL_TIMEZONE", "Asia/Kolkata"))).year)
-
-
-def problems(pages: list[dict], site: dict) -> list[str]:
-    out = []
-    year = this_year()
-    titles: dict[str, list[str]] = {}
-    for p in pages:
-        where = f"{p['role']} {p['path']}"
-        titles.setdefault(p["title"], []).append(where)
-        for key in ("console_errors", "failed_api", "dead", "plain_emails", "plain_phones",
-                    "placeholders", "images"):  # fmt: skip
-            if p[key]:
-                out.append(f"{where}: {key} {json.dumps(p[key], ensure_ascii=False)[:300]}")
-        if p["overflow"]:
-            out.append(f"{where}: sideways scroll {p['overflow']}")
-        if p.get("broken_link_from"):
-            out.append(
-                f"{where}: broken link (leads to 'Page not found'), linked from {p['broken_link_from']}"
-            )
-        if p.get("bad_hrefs"):
-            out.append(f"{where}: links with a broken address {p['bad_hrefs']}")
-        if p.get("logo_missing"):
-            out.append(f"{where}: logo does not link home at {p['logo_missing']} px")
-        if p.get("crashed"):
-            out.append(f"{where}: crash page in screenshots {p['crashed']}")
-        if p.get("footer_year") is not None and p["footer_year"] != year:
-            out.append(f"{where}: footer year {p['footer_year']!r}, expected {year}")
-        if p["path"] == "/no-such-page" and not p.get("not_found_page"):
-            out.append(f"{where}: no 'Page not found' page with a link home")
-        if not p["title"] or p["title"].strip().lower() == "smriti":
-            out.append(f"{where}: no page title ({p['title']!r})")
-    for load in site.get("first_load", []):
-        if not load["ok"]:
-            out.append(
-                f"site: first load of {load['path']} over {BUDGET_MS} ms on a phone over 4G: {load['lcp_ms']} ms ({load['largest']})"
-            )
-    signin = site.get("signin", {})
-    if signin.get("overflow"):
-        out.append(f"site: sign-in page sideways scroll {signin['overflow']}")
-    if signin.get("logo_missing"):
-        out.append(f"site: sign-in page logo does not link home at {signin['logo_missing']} px")
-    if site.get("signin_footer_year") != year:
-        out.append(f"site: sign-in footer year {site.get('signin_footer_year')!r}, expected {year}")
-    for key in ("robots_disallows_all", "noindex", "description", "og_image"):
-        if not site[key]:
-            out.append(f"site: {key} missing")
-    return out
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base-url", required=True)
@@ -457,6 +379,8 @@ def main() -> int:
             pages += crawl(page, args.base_url, role, seed, args.out, not args.no_shots)
             context.close()
         browser.close()
+    # How busy this machine was: a slow first load on a busy laptop says so (still a failure).
+    site["load_per_cpu"] = round(os.getloadavg()[0] / (os.cpu_count() or 1), 2)
     found = problems(pages, site)
     report = {
         "site": site,

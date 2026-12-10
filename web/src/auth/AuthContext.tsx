@@ -4,6 +4,7 @@ import { tokens } from "../api/client";
 import * as api from "../api/endpoints";
 import type { User } from "../api/types";
 import { applyTheme } from "../lib/theme";
+import { resumeSession } from "../lib/prefetch";
 
 type AuthState =
   | { status: "loading" }
@@ -41,7 +42,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState({ status: "signed_out" });
       return;
     }
-    tokens.refresh().then((ok) => (ok ? loadUser() : setState({ status: "signed_out" })));
+    // Started by main.tsx before the first render (lib/prefetch); one request.
+    resumeSession().then((ok) => (ok ? loadUser() : setState({ status: "signed_out" })));
   }, [loadUser]);
 
   // Any request that ends in "signed out" (e.g. revoked session) drops to login.
