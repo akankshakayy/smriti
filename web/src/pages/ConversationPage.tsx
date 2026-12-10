@@ -48,13 +48,14 @@ import { usePageTitle } from "../lib/title";
 import { toast, toastError } from "../lib/toast";
 import { ActionsArt, QuietArt } from "../components/Art";
 import { ProcessingTimeline } from "../components/ProcessingTimeline";
+import { takeConversation } from "../lib/prefetch";
 
 export function ConversationPage() {
   const { id = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const user = useUser();
 
-  const conversation = useAsync(() => api.getConversation(id), [id]);
+  const conversation = useAsync(() => takeConversation(id), [id]);
   usePageTitle("Meeting", conversation.data?.title);
   const tracks = useAsync(() => api.listTracks(id), [id]);
   // Script views (10.29): Roman by default, my last choice for this meeting remembered.

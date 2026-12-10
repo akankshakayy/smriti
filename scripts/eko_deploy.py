@@ -6,7 +6,8 @@
                                            # SARVAM_API_KEY, CLAUDE_CODE_OAUTH_TOKEN and
                                            # CLOUD_ALLOWED_RECORDINGS from .env
     python scripts/eko_deploy.py admin-password   # you type the first admin's password
-    python scripts/eko_deploy.py deploy    # build, verify, publish (eko-deploy deploy smriti)
+    python scripts/eko_deploy.py deploy    # page checks, then build, verify, publish
+                                           # (eko-deploy deploy smriti)
     python scripts/eko_deploy.py status | logs [--service postgres] | restart | history
     python scripts/eko_deploy.py run <eko-deploy args...>   # anything else
 
@@ -19,6 +20,7 @@ server outside eko-deploy's own store. Changed secrets take effect on the next
 """
 
 import base64
+import json
 import secrets
 import subprocess
 import sys
@@ -95,6 +97,55 @@ def upload() -> int:
     ).returncode
 
 
+PASSED = ROOT / "qa" / "out" / "app" / "passed.json"
+
+
+def git(*argv: str) -> str:
+    return subprocess.run(
+        ["git", *argv], cwd=ROOT, capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
+def run_page_checks() -> int:
+    """`make qa-app-check` (qa/README.md): every page as member and admin on made-up data."""
+    return subprocess.run(["make", "qa-app-check"], cwd=ROOT, check=False).returncode
+
+
+def page_checks_gate() -> tuple[bool, str]:
+    """Before every deploy (14.21): the page checks must pass on exactly the code that
+    was uploaded. The uploaded commit (DEPLOYED_COMMIT on the server) must be this clean
+    checkout's HEAD; a passing run for that commit is reused, otherwise the checks run
+    now. Any failure stops the deploy; nothing reaches eko-deploy."""
+    if git("status", "--porcelain"):
+        return False, "uncommitted changes here: commit them, upload, then deploy"
+    head = git("rev-parse", "HEAD")
+    done = ssh(f"cat ~/{REMOTE_DIR}/DEPLOYED_COMMIT", capture=True)
+    uploaded = done.stdout.decode().strip() if done.returncode == 0 else ""
+    if not uploaded or not head.startswith(uploaded):
+        return False, (
+            f"the server has {uploaded or 'nothing'} uploaded, this checkout is {head[:7]}: "
+            "run `python scripts/eko_deploy.py upload` first"
+        )
+    try:
+        passed = json.loads(PASSED.read_text()).get("commit")
+    except (OSError, ValueError):
+        passed = None
+    if passed == head:
+        return True, f"page checks already passed for {head[:7]}"
+    print(f"running the page checks on {head[:7]} before deploying (make qa-app-check)")
+    if run_page_checks() != 0:
+        return False, "page checks failed: see qa/out/app/report.md; nothing was deployed"
+    return True, f"page checks passed for {head[:7]}"
+
+
+def deploy() -> int:
+    ok, why = page_checks_gate()
+    print(f"deploy gate: {why}")
+    if not ok:
+        return 1
+    return ssh(f"cd ~/{REMOTE_DIR} && eko-deploy deploy --no-prompt {SLUG}").returncode
+
+
 def set_secret(name: str, value: str) -> int:
     return ssh(f"eko-deploy secret set --stdin {SLUG} {name}", stdin=value.encode()).returncode
 
@@ -142,7 +193,7 @@ def main(argv: list[str]) -> int:
         # eko-deploy's own hidden prompt, on your terminal.
         return ssh(f"eko-deploy secret set {SLUG} ADMIN_BOOTSTRAP_PASSWORD", tty=True).returncode
     if cmd == "deploy":
-        return ssh(f"cd ~/{REMOTE_DIR} && eko-deploy deploy --no-prompt {SLUG}").returncode
+        return deploy()
     if cmd in ("status", "restart", "history"):
         return ssh(f"eko-deploy {cmd} {SLUG}").returncode
     if cmd == "logs":

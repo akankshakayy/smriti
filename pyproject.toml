@@ -45,7 +45,7 @@ select = [
 "backend/migrations/**" = ["ANN"]
 
 [tool.pytest.ini_options]
-testpaths = ["backend/tests", "worker/tests", "eval/tests", "scripts/tests"]
+testpaths = ["backend/tests", "worker/tests", "eval/tests", "scripts/tests", "qa/tests"]
 pythonpath = ["scripts"]
 addopts = "-ra --strict-markers --import-mode=importlib"
 markers = [

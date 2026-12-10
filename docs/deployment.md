@@ -93,7 +93,7 @@ python scripts/eko_deploy.py upload           # committed main -> ~/conversation
 python scripts/eko_deploy.py init             # register project "smriti" (once)
 python scripts/eko_deploy.py secrets          # generated + from .env
 python scripts/eko_deploy.py admin-password   # type the admin password
-python scripts/eko_deploy.py deploy           # build (≈10 min the first time), verify, publish
+python scripts/eko_deploy.py deploy           # page checks, build (≈10 min the first time), verify, publish
 python scripts/eko_deploy.py status
 ```
 
@@ -153,8 +153,17 @@ with `python scripts/eko_deploy.py logs --tail 100000 | grep -E "VOICE|MEETING|A
 Merge to `main` as usual, then:
 
 ```
-python scripts/eko_deploy.py upload && python scripts/eko_deploy.py deploy
+make deploy        # = python scripts/eko_deploy.py upload && python scripts/eko_deploy.py deploy
 ```
+
+**Page checks before every deploy** (14.21, `qa/README.md`): `deploy` first makes sure
+this checkout is clean and is exactly the uploaded commit, then runs `make qa-app-check`
+on it (every page as member and admin on made-up data: broken links, titles, noindex,
+the 404 page, footer year, logo link, image sizes, sideways scrolling at 360/390/768/1280
+px, crash pages in the light/dark screenshots, and the 2.5 s first-load budget on a
+throttled phone). Any problem stops the deploy before eko-deploy is called; the report
+is `qa/out/app/report.md`. A passing run for the same commit is reused. It needs
+`make up` and `make db-scratch-setup` (once) on this laptop.
 
 eko-deploy builds the new release next to the running one (blue/green), waits until
 `/api/health` answers, then switches the route. Migrations run on start. The

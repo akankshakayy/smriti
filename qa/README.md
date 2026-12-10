@@ -40,15 +40,33 @@ Use a test member account, never a real person's. The browser is Playwright's Ch
    console errors, API calls answering 4xx/5xx, buttons and links that do nothing,
    e-mail addresses and phone numbers without a `mailto:`/`tel:` link, placeholder text
    (lorem, TODO, FIXME), images that are not WebP/AVIF/SVG or not lazy below the fold,
-   and sideways scrolling at 360 and 390 px; then robots.txt, the noindex meta and the
-   sign-in link preview. Full-page screenshots of every page at 360, 390, 768, 1024 and
-   1440 px in light and dark.
+   images that have no width/height, are more than 2.5× wider than shown or heavier than
+   300 KB, links that lead to the "Page not found" page (with the page that linked them)
+   or carry "undefined"/"null", a logo that does not link home, and sideways scrolling
+   at 360, 390, 768 and 1280 px; then robots.txt, the noindex meta, the sign-in link
+   preview, the 404 page (with a link home) and the footer year (this year, IST) on the
+   sign-in page and Settings > Help. Full-page screenshots of every page at 360, 390,
+   768, 1024 and 1440 px in light and dark, each checked for the crash page.
 5. **First-load budget** (14.19): a cold load of the sign-in page, My Smriti and a
    meeting page on a throttled phone (CPU 4×, 1.6 Mbps, 150 ms round trip); the largest
-   contentful paint must be under 2.5 s. The report gives each time, the late element
-   and every file's download window.
+   contentful paint must be under 2.5 s, as the median of 3 cold loads (one slow run on
+   a busy laptop must not fail a deploy by chance). The report gives every run, the late
+   element and every file's download window.
 
 Report: `qa/out/app/report.md` and `report.json`, screenshots in `qa/out/app/shots/`
 (`<role>-<page>-<width>-<light|dark>.png`). Exit code 0 only when nothing was found.
 `QA_APP_ARGS="--no-shots"` crawls without screenshots; `--keep` leaves the server
 running to look around.
+
+### Before every deploy (14.21)
+
+`python scripts/eko_deploy.py deploy` (and `make deploy`, which uploads first) runs this
+check before eko-deploy is asked for anything, and stops on any problem:
+
+- the checkout must be clean and its HEAD must be the commit uploaded to the server
+  (`DEPLOYED_COMMIT`), so the checked code is the deployed code;
+- a full run (with screenshots) that passed on a clean checkout writes
+  `qa/out/app/passed.json` with its commit; a deploy of that same commit reuses it,
+  any other commit runs the checks again;
+- a failure prints `deploy gate: page checks failed …` and nothing is deployed.
+
