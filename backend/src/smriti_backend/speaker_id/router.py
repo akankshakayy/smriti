@@ -242,6 +242,35 @@ def merge_speaker(
     )
 
 
+class NotEnrolledIn(BaseModel):
+    # Optional: a name for this meeting only (10.47), never linked to a voice.
+    display_name: str | None = Field(default=None, max_length=200)
+
+
+@router.post(
+    "/conversations/{conversation_id}/speakers/{speaker_label}/not-enrolled",
+    response_model=EditorOut,
+)
+def speaker_not_enrolled(
+    speaker_label: str,
+    body: NotEnrolledIn,
+    conversation: EditableConversation,
+    user: CurrentUser,
+    db: DbSession,
+    queue: AppJobQueue,
+    telemetry: Telemetry,
+) -> EditorOut:
+    """A real person with no voiceprint (10.43): the answer key's "not enrolled"."""
+    return _apply(
+        db,
+        telemetry,
+        conversation,
+        lambda: service.mark_not_enrolled(
+            db, queue, conversation, speaker_label, user, display_name=body.display_name
+        ),
+    )
+
+
 @router.post(
     "/conversations/{conversation_id}/speakers/{speaker_label}/unknown", response_model=EditorOut
 )

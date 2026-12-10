@@ -15,8 +15,8 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session
 
-from smriti_backend.conversations.models import TranscriptSegment
-from smriti_backend.speaker_id.models import SegmentSpeakerOverride
+from smriti_backend.conversations.models import Transcript, TranscriptKind, TranscriptSegment
+from smriti_backend.speaker_id.models import SegmentSpeakerOverride, SpeakerEdit, SpeakerEditKind
 
 
 def overridden_labels(db: Session, segment_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, str]:
@@ -69,4 +69,33 @@ def speakers_of(
     for s in items:
         label = labels[s.id]
         out[s.id] = (label, names.get((s.conversation_id, label)) if label else None)
+    return out
+
+
+# The edits that say who a speaker is; merges, moves and rejections do not.
+NAMING_KINDS = (
+    SpeakerEditKind.RENAME,
+    SpeakerEditKind.ACCEPT,
+    SpeakerEditKind.UNKNOWN,
+    SpeakerEditKind.NOT_ENROLLED,
+)
+
+
+def naming_states(db: Session, base_id: uuid.UUID) -> dict[str, SpeakerEditKind]:
+    """{speaker label: its newest naming edit} on the corrected version over `base_id`
+    (the current diarized or raw version). Edits made on an older version (before
+    re-identification) do not apply: its labels were other voices."""
+    rows = db.execute(
+        select(SpeakerEdit.speaker_label, SpeakerEdit.kind)
+        .join(Transcript, Transcript.id == SpeakerEdit.transcript_id)
+        .where(
+            Transcript.derived_from_id == base_id,
+            Transcript.kind == TranscriptKind.CORRECTED,
+            SpeakerEdit.kind.in_(NAMING_KINDS),
+        )
+        .order_by(SpeakerEdit.created_at, SpeakerEdit.id)
+    ).all()
+    out: dict[str, SpeakerEditKind] = {}
+    for label, kind in rows:
+        out[label] = kind
     return out

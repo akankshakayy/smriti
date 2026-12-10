@@ -135,7 +135,10 @@ def examples(db: Session, organization_id: uuid.UUID, settings: Settings) -> lis
             truth = names[speaker]
             correct = truth == best
             coverable = truth is not None and truth in enrolled
-        elif last_edit.get(speaker) == SpeakerEditKind.UNKNOWN or (conv, label, best) in rejected:
+        elif (
+            last_edit.get(speaker) in (SpeakerEditKind.UNKNOWN, SpeakerEditKind.NOT_ENROLLED)
+            or (conv, label, best) in rejected
+        ):  # unknown, or a person who has no voiceprint (10.43): any name was wrong
             correct, coverable = False, False
         else:
             continue  # not settled

@@ -12,9 +12,9 @@ from sqlalchemy.orm import Session
 
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import Conversation, MeetingType, SpeakerName
+from smriti_backend.speaker_id.labels import naming_states
 from smriti_backend.speaker_id.models import (
     MeetingAttendee,
-    SpeakerEdit,
     SpeakerEditKind,
     SpeakerMatchResult,
     SpeakerSuggestion,
@@ -105,10 +105,15 @@ class SpeakerOut(BaseModel):
     source: str | None
     lines: int
     seconds: float
-    # confirmed | unknown | unconfirmed | me ("Me": the person who recorded)
+    # confirmed | not_enrolled | unknown | unconfirmed | me ("Me": the person who
+    # recorded). not_enrolled: a real person with no voiceprint (10.43), maybe named
+    # for this meeting only.
     state: str
     name: str | None
     user_id: uuid.UUID | None
+    # A confirmed person who has a voiceprint (the answer key's "enrolled"); None when
+    # no Smriti user is named.
+    enrolled: bool | None = None
     suggestion: SuggestionOut | None
     # Other speakers matched to the same person: probably one speaker split in two.
     merge_with: list[str] = []
@@ -169,13 +174,14 @@ def _editor_view(db: Session, conversation: Conversation) -> EditorOut:
             select(SpeakerName).where(SpeakerName.conversation_id == conversation.id)
         )
     }
-    last_edit: dict[str, SpeakerEditKind] = {}
-    for label, kind in db.execute(
-        select(SpeakerEdit.speaker_label, SpeakerEdit.kind)
-        .where(SpeakerEdit.conversation_id == conversation.id)
-        .order_by(SpeakerEdit.created_at)
-    ):
-        last_edit[label] = kind
+    last_edit = naming_states(db, meeting.base.id)
+    voiced = set(
+        db.scalars(
+            select(VoiceProfile.user_id).where(
+                VoiceProfile.user_id.in_([n.user_id for n in names.values() if n.user_id])
+            )
+        )
+    )
     suggestions = {
         s.speaker_label: s
         for s in db.scalars(
@@ -207,6 +213,8 @@ def _editor_view(db: Session, conversation: Conversation) -> EditorOut:
         named = names.get(label)
         if label == MIC_LABEL:  # the person who recorded (as in actions.assignment)
             state = "me"
+        elif last_edit.get(label) == SpeakerEditKind.NOT_ENROLLED:
+            state = "not_enrolled"  # a real person with no voiceprint (10.43)
         elif named is not None:
             state = "confirmed"
         elif last_edit.get(label) == SpeakerEditKind.UNKNOWN:
@@ -224,6 +232,7 @@ def _editor_view(db: Session, conversation: Conversation) -> EditorOut:
                 state=state,
                 name=named.display_name if named else None,
                 user_id=named.user_id if named else None,
+                enrolled=(named.user_id in voiced) if named and named.user_id else None,
                 suggestion=SuggestionOut(
                     id=s.id,
                     user_id=s.user_id,

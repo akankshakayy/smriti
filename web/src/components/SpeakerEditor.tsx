@@ -1,4 +1,4 @@
-import { Check, GitMerge, HelpCircle, Pencil, RefreshCw, Scissors, Sparkles, UserRound, Users, X } from "lucide-react";
+import { Check, GitMerge, HelpCircle, Pencil, RefreshCw, Scissors, Sparkles, UserRound, UserX, Users, X } from "lucide-react";
 import { useState } from "react";
 
 import * as api from "../api/endpoints";
@@ -9,13 +9,16 @@ import { toast, toastError } from "../lib/toast";
 const STATE: Record<EditorSpeaker["state"], { label: string; tone: string }> = {
   confirmed: { label: "Confirmed", tone: "pill pill-mint" },
   unknown: { label: "Unknown", tone: "pill" },
+  not_enrolled: { label: "Not enrolled", tone: "pill pill-sky" },
   unconfirmed: { label: "Not named yet", tone: "pill pill-sun" },
   me: { label: "Recorded by", tone: "pill pill-violet" },
 };
 
 /** Who each speaker is (plans 10.13, 10.14): names confirmed by people, Smriti's
  *  suggestion with its score (attendees who enrolled their voice, never a guess),
- *  and the editor: rename, accept or reject, merge, mark unknown. Every change makes
+ *  and the editor: rename, accept or reject, merge, mark unknown, or mark a person who
+ *  has no voiceprint as "Not enrolled" (10.43; a name for this meeting only, 10.47,
+ *  never linked to a voice). Every change makes
  *  a corrected version; the recognized lines stay as they were. */
 export function SpeakerEditor({
   conversationId,
@@ -130,7 +133,9 @@ function SpeakerRow({ s, view, canEdit, busy, ownerName, run, conversationId, li
   const [splitting, setSplitting] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [renaming, setRenaming] = useState(false);
+  const [guest, setGuest] = useState(false);
   const [name, setName] = useState("");
+  const [guestName, setGuestName] = useState("");
   const [into, setInto] = useState("");
   const others = view.speakers.filter((o) => o.label !== s.label && o.state !== "me" && o.source === s.source);
   const people = view.attendees.filter((a) => a.user_id);
@@ -151,7 +156,12 @@ function SpeakerRow({ s, view, canEdit, busy, ownerName, run, conversationId, li
           {s.state === "me" ? <> · <strong>{ownerName}</strong></> : s.name ? <> · <strong>{s.name}</strong></> : null}
           {" "}<span className={STATE[s.state].tone}>{s.state === "me" ? "The person recording" : STATE[s.state].label}</span>
         </div>
-        <div className="faint inbox-meta">{s.lines} line{s.lines === 1 ? "" : "s"} · {Math.round(s.seconds)} s of speech</div>
+        <div className="faint inbox-meta">
+          {s.lines} line{s.lines === 1 ? "" : "s"} · {Math.round(s.seconds)} s of speech
+          {s.state === "confirmed" && s.enrolled === true && " · voice enrolled"}
+          {s.state === "confirmed" && s.enrolled === false && " · no voiceprint"}
+          {s.state === "not_enrolled" && " · named for this meeting only, no voiceprint"}
+        </div>
         {s.suggestion && (
           <div className="speaker-suggestion">
             <Sparkles size={14} /> Sounds like <strong>{s.suggestion.name}</strong>{" "}
@@ -219,6 +229,24 @@ function SpeakerRow({ s, view, canEdit, busy, ownerName, run, conversationId, li
               <button className="btn btn-sm btn-ghost" type="button" disabled={busy}
                       onClick={() => run(() => api.markSpeakerUnknown(conversationId, s.label))}>
                 <HelpCircle size={13} /> Unknown
+              </button>
+            )}
+            {guest ? (
+              <>
+                <input className="input input-sm" aria-label={`Name for ${s.label} in this meeting only`}
+                       placeholder="Name, this meeting only (optional)" value={guestName}
+                       onChange={(e) => setGuestName(e.target.value)} autoFocus />
+                <button className="btn btn-sm" type="button" disabled={busy}
+                        onClick={() => { setGuest(false); void run(() => api.markSpeakerNotEnrolled(conversationId, s.label, guestName.trim() || null)); }}>
+                  Save as not enrolled
+                </button>
+                <button className="btn btn-sm btn-ghost" type="button" onClick={() => setGuest(false)}>Cancel</button>
+              </>
+            ) : (
+              <button className="btn btn-sm btn-ghost" type="button" disabled={busy}
+                      title="Someone who has not enrolled their voice. No voiceprint is made."
+                      onClick={() => { setGuestName(s.state === "not_enrolled" ? s.name ?? "" : ""); setGuest(true); }}>
+                <UserX size={13} /> {s.state === "not_enrolled" ? "Not enrolled: edit" : "Not enrolled"}
               </button>
             )}
             {lines.length > 1 && (

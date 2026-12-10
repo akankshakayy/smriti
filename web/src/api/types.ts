@@ -680,9 +680,12 @@ export interface EditorSpeaker {
   source: TrackSource | null;
   lines: number;
   seconds: number;
-  state: "confirmed" | "unknown" | "unconfirmed" | "me";
+  /** not_enrolled: a real person with no voiceprint (10.43), maybe named for this meeting only. */
+  state: "confirmed" | "not_enrolled" | "unknown" | "unconfirmed" | "me";
   name: string | null;
   user_id: string | null;
+  /** A confirmed Smriti user who has a voiceprint; null when no user is named. */
+  enrolled?: boolean | null;
   suggestion: SpeakerSuggestion | null;
   merge_with: string[];
   match?: SpeakerMatch | null;

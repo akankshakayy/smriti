@@ -64,14 +64,13 @@ from smriti_backend.speaker_id.decision import (
     too_little,
 )
 from smriti_backend.speaker_id.enrollment_admin import notify_enrollment, record_event
-from smriti_backend.speaker_id.labels import effective_labels
+from smriti_backend.speaker_id.labels import effective_labels, naming_states
 from smriti_backend.speaker_id.matching import candidates, rules_for
 from smriti_backend.speaker_id.models import (
     EnrollmentKind,
     EnrollmentStatus,
     LearnSkip,
     MeetingAttendee,
-    SpeakerEdit,
     SpeakerEditKind,
     SpeakerMatchResult,
     SpeakerSuggestion,
@@ -270,13 +269,8 @@ def identify_speakers(
                 )
             )
         )
-        last_edit: dict[str, SpeakerEditKind] = {}
-        for label, kind in db.execute(
-            select(SpeakerEdit.speaker_label, SpeakerEdit.kind)
-            .where(SpeakerEdit.conversation_id == conversation_id)
-            .order_by(SpeakerEdit.created_at)
-        ):
-            last_edit[label] = kind
+        # Marked unknown, or a person with no voiceprint (10.43): not matched again.
+        last_edit = naming_states(db, base.id)
         rejected = {
             (s.speaker_label, s.user_id)
             for s in db.scalars(
@@ -305,7 +299,7 @@ def identify_speakers(
                 if lb
                 and lb != MIC_LABEL  # the person recording, never matched
                 and lb not in named
-                and last_edit.get(lb) != SpeakerEditKind.UNKNOWN
+                and last_edit.get(lb) not in (SpeakerEditKind.UNKNOWN, SpeakerEditKind.NOT_ENROLLED)
             }
         )
         audio = SpeakerAudio(db, storage, conversation_id)

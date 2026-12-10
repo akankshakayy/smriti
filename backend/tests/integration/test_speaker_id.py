@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
@@ -33,10 +34,12 @@ from smriti_backend.conversations.models import (
 )
 from smriti_backend.jobs import Job
 from smriti_backend.notifications.models import Notification
+from smriti_backend.ops.voice_check import answer_key_report
 from smriti_backend.orgs import config
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id import crypto, voice_api
+from smriti_backend.speaker_id.answer_key import Truth, meeting_key
 from smriti_backend.speaker_id.editor import latest_results
 from smriti_backend.speaker_id.evaluation import suggestion_quality
 from smriti_backend.speaker_id.models import (
@@ -1203,3 +1206,163 @@ def test_a_new_run_shows_only_its_own_results(
     identify(sessions, storage, world["cid"])
     one = speaker(editor(client, world["owner"], world["cid"]), "Speaker 1")
     assert one["suggestion"] is None and one["match"]["reason"] == "too_faint"
+
+
+# --- 10.43 / 10.47: Not enrolled and the answer key ---------------------------------
+
+
+def _not_enrolled(
+    client: TestClient, actor: Actor, cid: uuid.UUID, label: str, name: str | None = None
+) -> httpx.Response:
+    return client.post(
+        f"/conversations/{cid}/speakers/{label}/not-enrolled",
+        json={"display_name": name},
+        headers=actor.headers,
+    )
+
+
+def test_not_enrolled_settles_the_suggestion_and_is_never_matched_again(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    cid, owner = world["cid"], world["owner"]
+    assert identify(sessions, storage, cid) == 1  # Speaker 1 sounds like Asha
+    r = _not_enrolled(client, owner, cid, "Speaker 1")
+    assert r.status_code == 200, r.text
+    s1 = speaker(r.json(), "Speaker 1")
+    assert (s1["state"], s1["name"], s1["user_id"]) == ("not_enrolled", None, None)
+    with sessions() as db:
+        s = db.scalars(select(SpeakerSuggestion)).one()
+        assert (s.status, s.outcome) == (SuggestionStatus.REJECTED, SuggestionOutcome.WRONG)
+        assert (
+            db.scalars(select(SpeakerNegativeExample)).one().suggested_user_id == world["asha"].id
+        )
+        audit = db.scalars(
+            select(AuditLog).where(AuditLog.resource_type == "speaker").order_by(AuditLog.id.desc())
+        ).first()
+        assert audit is not None and audit.details["kind"] == "not_enrolled"
+    identify(sessions, storage, cid)
+    with sessions() as db:
+        newest = db.scalars(
+            select(SpeakerMatchResult).order_by(SpeakerMatchResult.created_at.desc())
+        ).first()
+        assert newest is not None
+        run = db.scalars(
+            select(SpeakerMatchResult.speaker_label).where(
+                SpeakerMatchResult.run_id == newest.run_id
+            )
+        ).all()
+        assert "Speaker 1" not in run
+
+
+def test_a_name_for_this_meeting_only_is_never_linked_to_a_user_or_a_voice(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+) -> None:
+    cid, owner = world["cid"], world["owner"]
+    # "ravi" is a Smriti user with a voiceprint: a typed name must not become him.
+    r = _not_enrolled(client, owner, cid, "Speaker 2", "ravi")
+    assert r.status_code == 200, r.text
+    s2 = speaker(r.json(), "Speaker 2")
+    assert (s2["state"], s2["name"], s2["user_id"], s2["enrolled"]) == (
+        "not_enrolled",
+        "ravi",
+        None,
+        None,
+    )
+    with sessions() as db:
+        named = db.get(SpeakerName, (cid, "Speaker 2"))
+        assert named is not None and named.user_id is None
+        assert db.get(VoiceProfile, world["outsider"].id) is None
+    # Cleared again: no name.
+    s2 = speaker(_not_enrolled(client, owner, cid, "Speaker 2").json(), "Speaker 2")
+    assert (s2["state"], s2["name"]) == ("not_enrolled", None)
+    # Naming them later as a person replaces the mark.
+    r = client.post(
+        f"/conversations/{cid}/speakers/Speaker 2/name",
+        json={"user_id": str(world["asha"].id)},
+        headers=owner.headers,
+    )
+    s2 = speaker(r.json(), "Speaker 2")
+    assert (s2["state"], s2["enrolled"]) == ("confirmed", True)
+
+
+def test_only_editors_mark_and_me_cannot_be_marked(
+    client: TestClient, world: dict[str, Any]
+) -> None:
+    cid = world["cid"]
+    assert _not_enrolled(client, world["viewer"], cid, "Speaker 1").status_code in (403, 404)
+    assert _not_enrolled(client, world["editor"], cid, "Speaker 1").status_code == 200
+    assert _not_enrolled(client, world["owner"], cid, "Speaker 9").status_code == 409
+
+
+def test_merging_carries_the_mark(client: TestClient, world: dict[str, Any]) -> None:
+    cid, owner = world["cid"], world["owner"]
+    _not_enrolled(client, owner, cid, "Speaker 3")
+    r = client.post(
+        f"/conversations/{cid}/speakers/Speaker 3/merge",
+        json={"into": "Speaker 2"},
+        headers=owner.headers,
+    )
+    assert r.status_code == 200, r.text
+    assert speaker(r.json(), "Speaker 2")["state"] == "not_enrolled"
+
+
+def test_the_answer_key_and_its_start_up_report(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+) -> None:
+    cid, owner = world["cid"], world["owner"]
+    with sessions() as db:
+        key = meeting_key(db, cid)
+        assert key is not None and not key.labelled
+        assert {e.truth for e in key.entries} == {Truth.UNLABELLED}
+    client.post(
+        f"/conversations/{cid}/speakers/Speaker 1/name",
+        json={"user_id": str(world["asha"].id)},
+        headers=owner.headers,
+    )
+    # A confirmed user without a voiceprint is a not-enrolled person.
+    client.post(
+        f"/conversations/{cid}/speakers/Speaker 2/name",
+        json={"user_id": str(world["outsider"].id)},
+        headers=owner.headers,
+    )
+    client.post(f"/conversations/{cid}/speakers/Speaker 3/unknown", headers=owner.headers)
+    with sessions() as db:
+        key = meeting_key(db, cid)
+        assert key is not None
+        truths = {e.label: (e.truth, e.user_id) for e in key.entries}
+        assert truths == {
+            "Speaker 1": (Truth.ENROLLED, world["asha"].id),
+            "Speaker 2": (Truth.NOT_ENROLLED, None),
+            "Speaker 3": (Truth.UNKNOWN, None),
+        }
+        assert not key.labelled
+    _not_enrolled(client, owner, cid, "Speaker 3")
+    with sessions() as db:
+        key = meeting_key(db, cid)
+        assert key is not None and key.labelled and key.people == 3
+        from smriti_backend.orgs.models import Organization
+
+        org = db.scalars(select(Organization.id).where(Organization.is_operator.is_(True))).one()
+        report = answer_key_report(db, org, "Planning", 0)
+    assert report == {
+        "meeting": 0,
+        "matches": 1,
+        "speakers": 3,
+        "enrolled": 1,
+        "enrolled_people": 1,
+        "not_enrolled": 2,
+        "unknown": 0,
+        "unlabelled": 0,
+        "people": 3,
+        "labelled": True,
+        "speech_seconds": report["speech_seconds"],
+        "labelled_speech_share": 1.0,
+    }
+    assert "Planning" not in str(report)

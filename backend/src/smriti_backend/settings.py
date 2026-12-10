@@ -234,6 +234,10 @@ class Settings(BaseSettings):
     ops_voice_rerecord_notice: bool = False
     ops_rerun_voice_matching_since: date | None = None
     ops_reidentify_meeting: str | None = None
+    # 10.43: the answer key of these meetings (titles, comma-separated; operator
+    # organization): speakers labelled enrolled / not enrolled / unknown / unlabelled,
+    # logged as ANSWER KEY at every start (numbers only).
+    ops_answer_key_meetings: str | None = None
     # Seconds after start-up before it runs (the previous release is gone by then).
     ops_delay_seconds: float = Field(default=300.0, ge=0)
     # sarvam: the API key (git-ignored .env, like every secret), base URL, model and
