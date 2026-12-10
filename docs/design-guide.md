@@ -71,3 +71,9 @@ Calm, clear, trustworthy: a work tool people use daily for important information
 
 ## Landing / sign-in page only
 - Showpiece visuals are allowed here: before/after hero, feature accordion, subtle parallax, within the performance budget and off with reduced motion.
+- In code (14.20): `pages/LoginPage.tsx` and `components/SignInShowcase.tsx`. Order on phones: brand, headline, the sign-in card (Google first), then the showpiece; on wide screens the card sits beside the headline and comparison and stays in view.
+- **Before/after**: a native range input (mouse, finger, arrow keys, screen readers) moves the divider between the made-up raw transcript and what Smriti keeps; each side reflows into its part (15–85 %) so both stay readable.
+- **Feature accordion**: one item open at a time (buttons with `aria-expanded`); each opens a small "sample screen" drawn with the app's own styles (follows light/dark, no image bytes), labelled as a sample.
+- **Parallax**: the headline and background wave drift a little slower than the page while scrolling; no listener at all with reduced motion.
+- **Ambient wave**: the one loop allowed outside the indicators, only as `.login-wave` (`styles/motion.test.ts` checks it stays there and stops with reduced motion).
+- All sample content is made up ("Meera Sample", "Jaipur onboarding") and says so under the comparison.
