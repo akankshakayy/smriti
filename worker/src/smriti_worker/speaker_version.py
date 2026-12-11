@@ -18,6 +18,7 @@ import logging
 import time
 import uuid
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -29,8 +30,16 @@ from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import Conversation, TrackSource
 from smriti_backend.settings import Settings
 from smriti_backend.speaker_id import crypto
-from smriti_backend.speaker_id.decision import Decision, Outcome, Reason, Speech, decide, too_little
-from smriti_backend.speaker_id.matching import ORGANIZATION, rules_for
+from smriti_backend.speaker_id.decision import (
+    Decision,
+    Outcome,
+    Reason,
+    Rules,
+    Speech,
+    decide,
+    too_little,
+)
+from smriti_backend.speaker_id.matching import ORGANIZATION, print_column, rules_for
 from smriti_backend.speaker_id.models import VoiceProfile
 from smriti_backend.speaker_versions.models import SpeakerVersion
 from smriti_backend.storage import Storage
@@ -153,11 +162,24 @@ def clips_of(pieces: list[Piece], spans: dict[str, list[tuple[int, int]]]) -> li
     return out
 
 
-def sureness(d: Decision) -> str:
+@dataclass(frozen=True)
+class Method:
+    """How a speaker version scores voices (10.59): the voiceprints, a score function
+    (an embedding -> {user: score}), the bars on that scale, and how far above the
+    threshold a name counts as sure."""
+
+    name: str
+    voiceprints: dict[uuid.UUID, Any]
+    score: Callable[[Any], dict[uuid.UUID, float]]
+    rules: Rules
+    sure_lead: float
+
+
+def sureness(d: Decision, sure_lead: float = SURE_LEAD) -> str:
     if d.outcome == Outcome.SUGGESTED:
         lead = (d.best_score or 0) - (d.threshold or 0)
-        gap = (d.best_score or 0) - (d.second_score if d.second_score is not None else -1.0)
-        return "sure" if lead >= SURE_LEAD and gap >= 2 * (d.margin or 0) else "likely"
+        gap = (d.best_score or 0) - (d.second_score if d.second_score is not None else -1e9)
+        return "sure" if lead >= sure_lead and gap >= 2 * (d.margin or 0) else "likely"
     if d.reason == Reason.AMBIGUOUS:
         return "could_be_a_or_b"
     return "unknown"
@@ -165,7 +187,7 @@ def sureness(d: Decision) -> str:
 
 def enrolled(db: Session, org: uuid.UUID, model: str, settings: Settings) -> dict:
     rows = db.execute(
-        select(VoiceProfile.user_id, VoiceProfile.embedding_encrypted)
+        select(VoiceProfile.user_id, print_column(settings))
         .join(User, User.id == VoiceProfile.user_id)
         .where(User.organization_id == org, User.is_active.is_(True), VoiceProfile.model == model)
     ).all()
@@ -180,7 +202,11 @@ def run(
     storage: Storage,
     settings: Settings,
     extractor: Any,  # noqa: ANN401 - VoiceprintExtractor (embed, model_name)
+    *,
+    method: Method | None = None,
 ) -> dict[str, Any] | None:
+    """`method` (10.59): another way of scoring (its voiceprints, score function, bars
+    and what counts as sure); by default the production one."""
     started = time.perf_counter()
     with sessions() as db:
         version = db.get(SpeakerVersion, version_id)
@@ -191,8 +217,11 @@ def run(
         with storage.open(version.turns_key) as f:
             turns = json.loads(f.read())["turns"]
         voices = voices_of(turns)
-        voiceprints = enrolled(db, conversation.organization_id, extractor.model_name, settings)
-        rules = rules_for(db, conversation.id, ORGANIZATION, settings)
+        if method is None:
+            voiceprints = enrolled(db, conversation.organization_id, extractor.model_name, settings)
+            rules = rules_for(db, conversation.id, ORGANIZATION, settings)
+        else:
+            voiceprints, rules = method.voiceprints, method.rules
         audio = SpeakerAudio(db, storage, conversation.id)
         created = version.created_at
     _log(
@@ -204,6 +233,11 @@ def run(
             "margin": rules.margin,
         },
     )
+
+    def score(v: Any) -> dict:  # noqa: ANN401
+        return method.score(v) if method is not None else _scores(v, voiceprints)
+
+    lead = method.sure_lead if method is not None else SURE_LEAD
     speakers = []
     for label in sorted(voices, key=lambda x: int(x.split()[-1])):
         speech, clean = clean_speech(voices, label, audio, settings.low_audio_dbfs)
@@ -211,9 +245,9 @@ def run(
             d = decide(voiceprints and {u: 0.0 for u in voiceprints}, [], speech, rules)
         else:
             pcm, _ = audio.speech(clean, settings.speaker_match_max_seconds)
-            whole = _scores(extractor.embed(pcm) if pcm is not None else None, voiceprints)
+            whole = score(extractor.embed(pcm) if pcm is not None else None)
             pieces = [
-                (sec, _scores(extractor.embed(p), voiceprints))
+                (sec, score(extractor.embed(p)))
                 for p, sec in audio.pieces(
                     clean, settings.speaker_match_piece_seconds, settings.speaker_match_max_pieces
                 )
@@ -226,7 +260,7 @@ def run(
                 "seconds": round(speech.total_seconds, 1),
                 "clean_seconds": round(speech.clean_seconds, 1),
                 "outcome": d.outcome.value,
-                "sureness": sureness(d),
+                "sureness": sureness(d, lead),
                 "reason": d.reason.value if d.reason else None,
                 "user_id": str(d.best_user) if named and d.best_user else None,
                 "best_user": str(d.best_user) if d.best_user else None,
@@ -256,6 +290,7 @@ def run(
         "enrolled_people": len(voiceprints),
         "threshold": rules.threshold,
         "margin": rules.margin,
+        "method": method.name if method is not None else "production",
         "matching_seconds": round(time.perf_counter() - started, 1),
     }
     with sessions.begin() as db:

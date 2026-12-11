@@ -29,7 +29,7 @@ import { DeleteMeetingPanel } from "../components/DeleteMeetingPanel";
 import { SharePanel } from "../components/SharePanel";
 import { AttendeesPanel } from "../components/AttendeesPanel";
 import { SpeakerEditor } from "../components/SpeakerEditor";
-import { getSpeakerVersions, SpeakerVersionPanel } from "../components/SpeakerVersionPanel";
+import { getSpeakerVersions, matchingName, SpeakerVersionPanel } from "../components/SpeakerVersionPanel";
 import { EditSpeakersButton, SPEAKERS_CARD_ID } from "../components/EditSpeakersButton";
 import { countOf, SummaryPanel, type SummaryTab } from "../components/SummaryPanel";
 import { TrackPlayer } from "../components/TrackPlayer";
@@ -137,6 +137,9 @@ export function ConversationPage() {
   // 10.58: a new speaker version beside the current one (polled while it is made).
   const speakerVersions = useAsync(() => getSpeakerVersions(id), [id]);
   const newestVersion = speakerVersions.data?.[0];
+  // 10.59: several new versions (another way of matching): pick one, newest first.
+  const [versionId, setVersionId] = useState<string | null>(null);
+  const shownVersion = speakerVersions.data?.find((v) => v.id === versionId) ?? newestVersion;
   const versionBusy = !!newestVersion && newestVersion.status !== "ready" && newestVersion.status !== "failed";
   useInterval(() => void speakerVersions.reload(), 15000, versionBusy);
   const [speakerView, setSpeakerView] = useState<"current" | "new">(searchParamsView());
@@ -449,8 +452,20 @@ export function ConversationPage() {
                     </button>
                   </div>
                 )}
-                {newestVersion && speakerView === "new" ? (
-                  <SpeakerVersionPanel conversationId={c.id} version={newestVersion} canPlay={canEdit} />
+                {newestVersion && speakerView === "new" && (speakerVersions.data?.length ?? 0) > 1 && (
+                  <label className="field sv-pick">
+                    <span>Version</span>
+                    <select value={shownVersion?.id} onChange={(e) => setVersionId(e.target.value)}>
+                      {speakerVersions.data?.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {formatDateTime(v.created_at)} · {matchingName(v)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {shownVersion && speakerView === "new" ? (
+                  <SpeakerVersionPanel conversationId={c.id} version={shownVersion} canPlay={canEdit} />
                 ) : (
                   <SpeakerEditor conversationId={c.id} view={speakers} canEdit={canEdit} onChange={onSpeakers} ownerName={ownerName}
                                  lines={segments.data ?? []} onReidentify={() => void reloadAll()} />

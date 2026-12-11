@@ -655,6 +655,46 @@ def queue_speaker_version(db: Session, queue: JobQueue, org: uuid.UUID, title: s
     }
 
 
+def queue_voice_diag(db: Session, queue: JobQueue, org: uuid.UUID, title: str) -> dict:
+    """10.59: the voice matching diagnosis of the meeting with this title, once (not
+    while one is waiting or running, nor after it made its speaker version)."""
+    from smriti_backend.speaker_versions.models import SpeakerVersion
+
+    found = find_meeting(db, org, title)
+    if len(found) != 1:
+        return {"matches": len(found)}
+    made = [
+        v
+        for v in db.scalars(
+            select(SpeakerVersion).where(
+                SpeakerVersion.conversation_id == found[0], SpeakerVersion.status == "ready"
+            )
+        )
+        if (v.summary or {}).get("method")
+    ]
+    if made:
+        return {"status": "already made"}
+    busy = db.scalar(
+        select(func.count()).where(
+            Job.stage == "voice_diag", Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING])
+        )
+    )
+    if busy:
+        return {"status": "already queued"}
+    job = queue.enqueue(
+        "voice_diag", {"conversation_id": str(found[0]), "title": title}, session=db
+    )
+    record(
+        db,
+        actor_id=None,
+        action=AuditAction.CREATE,
+        resource_type="voice_diag",
+        resource_id=found[0],
+        details={"job": str(job)},
+    )
+    return {"status": "queued"}
+
+
 # --- start-up orchestration ---------------------------------------------------------------
 
 
@@ -700,6 +740,10 @@ def run_voice_check(
         if title:
             with sessions.begin() as db:
                 _log("SPEAKER VERSION QUEUED", queue_speaker_version(db, queue, org, title))
+    for title in (t.strip() for t in (settings.ops_voice_diag_meetings or "").split(",")):
+        if title:
+            with sessions.begin() as db:
+                _log("VOICE DIAG QUEUED", queue_voice_diag(db, queue, org, title))
     for title in (t.strip() for t in (settings.ops_diar_eval_meetings or "").split(",")):
         if title:
             with sessions.begin() as db:

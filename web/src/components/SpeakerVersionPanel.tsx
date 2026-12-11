@@ -88,6 +88,27 @@ export function Sureness({ voice }: { voice: VersionVoice }) {
   );
 }
 
+const PRINTS: Record<string, string> = {
+  current: "learned voiceprints",
+  enrollment: "enrollment voiceprints",
+  "enrollment+room_other": "enrollment + in-room speech from other meetings",
+  room_other: "in-room speech from other meetings",
+};
+const SCORING: Record<string, string> = {
+  raw: "plain scores",
+  centred: "centred scores",
+  asnorm: "normalized scores (AS-norm)",
+};
+
+/** How a version's voices were matched (10.59), in words. */
+export function matchingName(version: SpeakerVersionView): string {
+  const method = version.summary.method as { name?: string } | undefined;
+  if (!method?.name) return "production matching";
+  const [model, prints, scoring, pre] = method.name.split("|");
+  const short = model.replace(/^wespeaker_en_voxceleb_|^3dspeaker_speech_/, "").replace(/_LM$/, "");
+  return [short, PRINTS[prints] ?? prints, SCORING[scoring] ?? scoring, pre === "wpe" ? "dereverberated" : null].filter(Boolean).join(" · ");
+}
+
 export function SpeakerVersionPanel({ conversationId, version, canPlay }: { conversationId: string; version: SpeakerVersionView; canPlay: boolean }) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const url = useRef<string | null>(null);
@@ -124,7 +145,7 @@ export function SpeakerVersionPanel({ conversationId, version, canPlay }: { conv
   return (
     <div className="stack sv-panel">
       <p className="muted">
-        {modelName(version.model)} · a new version beside the current one: your confirmed names and the current speakers are unchanged.
+        {modelName(version.model)} · matched with {matchingName(version)} · a new version beside the current one: your confirmed names and the current speakers are unchanged.
         {version.target_speakers ? ` Your speaker count (${version.target_speakers}) was used as a target only.` : ""}
       </p>
       {busy && (

@@ -411,6 +411,14 @@ def voice_eval(payload: dict[str, Any]) -> None:
     handle(payload, get_sessionmaker(), get_storage(), get_settings())
 
 
+def voice_diag(payload: dict[str, Any]) -> None:
+    """Why voice matching cannot tell people apart, and the best fix as another new
+    speaker version (10.59): numbers only, logged."""
+    from smriti_worker.voice_diag import handle
+
+    handle(payload, get_sessionmaker(), get_storage(), get_settings())
+
+
 def diar_eval(payload: dict[str, Any]) -> None:
     """Speaker separation measured on a labelled meeting and the diarizer variants
     compared on it (10.49, 10.50): numbers only, logged and stored as an eval run."""
@@ -525,6 +533,7 @@ HANDLERS: dict[str, Handler] = {
     "purge_files": purge_files,
     "identify_speakers": identify_speakers,
     "voice_eval": voice_eval,
+    "voice_diag": voice_diag,
     "diar_eval": diar_eval,
     "match_candidate": match_candidate,
     "key_eval": key_eval,
