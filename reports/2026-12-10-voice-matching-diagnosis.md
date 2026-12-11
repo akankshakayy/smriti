@@ -84,3 +84,10 @@ Tests: `backend/tests/integration/test_voice_diag.py` (a guest is never named, t
 ## Checks
 - `make lint`, `make test-integration`, `make web-test`, `make web-build`: see the merge commit.
 - Tracker: 10.59 row added under phase 10 (In Progress, blocked on labelled speech for 2/12/26); `make tracker-check` passed. Manual section 5 checklist: project name, priority, status, dates by status, Friday Win, dependency/blocker named, reviewer N/A: passed.
+
+## Outage on 2026-12-11 and fix
+- From 09:22:56 UTC the app returned 502. The container stayed up, but its API and worker processes were gone (63 MB, 2 processes) and the log stopped with no error.
+- Most likely cause: the `voice_diag` stage (several voice models plus 81 minutes of audio) went over the container's 2 GB memory limit. This is not confirmed: the host's kernel log could not be read from here.
+- Someone restarted the app and it came back.
+- Fix (r0050): `OPS_VOICE_DIAG_MEETINGS` removed from the deployment, and the `voice_diag` handler now fails at once (`PermanentError`) while that setting is empty, so a leftover job never loads the models again. Test: `worker/tests/test_voice_diag_switch.py`.
+- Before the diagnosis runs again (after 2/12/26 is labelled), it must load one model at a time and stay within the memory limit.
