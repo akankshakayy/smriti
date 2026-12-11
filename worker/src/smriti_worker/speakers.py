@@ -65,7 +65,7 @@ from smriti_backend.speaker_id.decision import (
 )
 from smriti_backend.speaker_id.enrollment_admin import notify_enrollment, record_event
 from smriti_backend.speaker_id.labels import effective_labels, naming_states
-from smriti_backend.speaker_id.matching import candidates, rules_for
+from smriti_backend.speaker_id.matching import candidates, print_column, rules_for
 from smriti_backend.speaker_id.models import (
     EnrollmentKind,
     EnrollmentStatus,
@@ -286,7 +286,7 @@ def identify_speakers(
         people, scope = candidates(db, conversation_id)
         enrolled = list(
             db.execute(
-                select(VoiceProfile.user_id, VoiceProfile.embedding_encrypted).where(
+                select(VoiceProfile.user_id, print_column(settings)).where(
                     VoiceProfile.user_id.in_(people),
                     VoiceProfile.model == extractor.model_name,
                 )

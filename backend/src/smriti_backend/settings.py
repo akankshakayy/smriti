@@ -248,6 +248,12 @@ class Settings(BaseSettings):
     # 10.58: titles whose new speaker version (pyannote on the R730 host) is queued at
     # start-up, once (the long voice / separation measurements are stopped meanwhile).
     ops_speaker_version_meetings: str | None = None
+    # 10.59: titles whose voice matching is diagnosed at start-up (`voice_diag` stage:
+    # voiceprint sanity, enrollment-only vs learned, centering and AS-norm, room-mic
+    # dereverberation and in-room enrollment, stronger models; numbers only, `VOICE
+    # DIAG …` log lines), then matched again with the best combination as another new
+    # speaker version (never overwriting one). Once per meeting.
+    ops_voice_diag_meetings: str | None = None
     # The eval's cache (candidate models, public cohort embeddings: no meeting data),
     # CPU threads, time per model, and the wrong-name rate thresholds are calibrated for.
     voice_eval_dir: Path = Path("data/voice-eval")
@@ -399,6 +405,10 @@ class Settings(BaseSettings):
     speaker_match_norm_threshold: float = 3.0
     speaker_match_norm_margin: float = Field(default=0.5, ge=0)
     speaker_match_cohort_meetings: int = Field(default=5, ge=0)
+    # 10.59: match against the voiceprint learned from confirmed meetings (10.38), or
+    # (false, the default until learning is shown not to hurt) only against the
+    # enrollment part (the anchor). Learning still records what it would add.
+    speaker_match_use_learned: bool = False
     # Share of the sub-segments' speech that must agree; less = "mixed voices" [decide].
     speaker_match_consistency: float = Field(default=0.8, gt=0, le=1)
     # An enrollment recording is free speech: it must hold at least this much detected

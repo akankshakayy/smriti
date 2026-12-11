@@ -268,6 +268,7 @@ p0 = [
 "10.56" = { notes = "reports/2026-12-10-labelling-mode.md", outcome = "Voiceprints learn from labelled speech only when wrong names do not rise", name = "Learn voices from labelled speech, checked on held-out speech" }
 "10.57" = { notes = "reports/2026-12-10-labelling-mode.md", outcome = "Separation and naming scored on the labelled stretch, wrong names counted", name = "Score speaker separation and naming on the labelled stretch" }
 "10.58" = { notes = "reports/2026-12-10-speaker-version-2-12-26.md", outcome = "2/12/26 speakers separated again with pyannote and matched, shown beside the current version", name = "Show a new speaker version of 2/12/26 with suggested names" }
+"10.59" = { notes = "reports/2026-12-10-voice-matching-diagnosis.md", outcome = "Found why voice matching on 2/12/26 could not tell people apart, and a fixed version is on screen", name = "Find and fix why voice matching cannot tell people apart" }
 
 # Phase 11
 "11.1" = { name = "Question-answering assistant built on the recorded AI steps", notes = "reports/2026-11-22-qa-agent.md" }

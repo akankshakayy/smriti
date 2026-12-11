@@ -338,12 +338,13 @@ def enrolled_prints(
 ) -> dict[uuid.UUID, np.ndarray]:
     """The real voiceprints (current model) of the organization's enrolled people."""
     from smriti_backend.auth.models import User
+    from smriti_backend.speaker_id.matching import print_column
 
     if not crypto.enabled(settings):
         return {}
     with sessions() as db:
         rows = db.execute(
-            select(VoiceProfile.user_id, VoiceProfile.embedding_encrypted)
+            select(VoiceProfile.user_id, print_column(settings))
             .join(User, User.id == VoiceProfile.user_id)
             .where(
                 User.organization_id == org,

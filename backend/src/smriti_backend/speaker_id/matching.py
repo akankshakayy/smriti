@@ -22,8 +22,9 @@ import uuid
 from collections.abc import Sequence
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
+from sqlalchemy.sql.elements import ColumnElement
 
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import Conversation
@@ -41,6 +42,15 @@ ORGANIZATION = "organization"
 def _normalise(vector: Sequence[float]) -> list[float]:
     norm = math.sqrt(sum(v * v for v in vector))
     return [v / norm for v in vector] if norm else list(vector)
+
+
+def print_column(settings: Settings) -> ColumnElement[bytes]:
+    """The voiceprint matching compares with (10.59): the enrollment part (the anchor)
+    unless SPEAKER_MATCH_USE_LEARNED; a voiceprint that never learned has no separate
+    anchor and is its enrollment."""
+    if settings.speaker_match_use_learned:
+        return VoiceProfile.embedding_encrypted  # type: ignore[return-value]
+    return func.coalesce(VoiceProfile.anchor_encrypted, VoiceProfile.embedding_encrypted)
 
 
 def enrolled_attendees(db: Session, conversation_id: uuid.UUID) -> list[uuid.UUID]:
@@ -135,7 +145,7 @@ def score_speakers(
     if not attendees or not crypto.enabled(settings):
         return out
     profiles = db.execute(
-        select(VoiceProfile.user_id, VoiceProfile.embedding_encrypted, VoiceProfile.model).where(
+        select(VoiceProfile.user_id, print_column(settings), VoiceProfile.model).where(
             VoiceProfile.user_id.in_(attendees)
         )
     ).all()
