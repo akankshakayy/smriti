@@ -413,7 +413,11 @@ def voice_eval(payload: dict[str, Any]) -> None:
 
 def voice_diag(payload: dict[str, Any]) -> None:
     """Why voice matching cannot tell people apart, and the best fix as another new
-    speaker version (10.59): numbers only, logged."""
+    speaker version (10.59): numbers only, logged. Runs only while
+    OPS_VOICE_DIAG_MEETINGS is set: a leftover job (e.g. taken back after the app was
+    stopped mid-run) fails at once instead of loading the models again."""
+    if not (get_settings().ops_voice_diag_meetings or "").strip():
+        raise PermanentError("voice_diag is switched off (OPS_VOICE_DIAG_MEETINGS empty)")
     from smriti_worker.voice_diag import handle
 
     handle(payload, get_sessionmaker(), get_storage(), get_settings())
