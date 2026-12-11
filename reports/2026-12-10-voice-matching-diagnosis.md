@@ -55,9 +55,32 @@ Checked on the golden phone calls, whose drafts carry speaker labels: 20 voices,
 
 Tests: `backend/tests/integration/test_voice_diag.py` (a guest is never named, the enrolled voice is, the earlier version is untouched, once per meeting), `web/src/components/SpeakerVersionPanel.test.tsx`.
 
-## Results on 2/12/26 (server)
-Pending the R730 run after this release; filled in from the `VOICE DIAG` log lines when it finishes.
+## Results on the server (release r0049, commit `f72c37c`, run queued 2026-12-11 05:43 UTC)
+
+**PRINTS (17 enrolled people, 20 enrollments, production model, 256 dimensions).** 5th / 50th / 95th percentiles:
+
+| | Different people | Above 0.5 | Above 0.8 |
+|---|---|---|---|
+| Voiceprint vs voiceprint, raw | 0.47 / 0.72 / 0.88 (min 0.41, max 0.93) | 123 of 136 | 31 of 136 |
+| Voiceprint vs voiceprint, centred | 0.02 / 0.36 / 0.74 | – | – |
+| 80 public voices (LibriSpeech) vs each other | 0.41 / 0.61 / 0.80 | – | – |
+
+- **Sanity check fails, and the cause is the model, not a bug in our data.** Different people score well above 0.5 with each other, but so do 80 unrelated public voices. The mean vector is long (0.847): one shared direction dominates every embedding. All prints come from the same model at the same dimension (256), so there is no mixed-model bug.
+- **Learning (10.38) is not the cause.** No voiceprint has learned anything (`learned_people` 0). The learned and enrollment-only prints are identical (1.000 for all 17), and so are the two devices of the 2 people who recorded twice. Matching now uses enrollment-only prints anyway (step 2).
+- **Enrollment audio kept: 0 of 20.** A stronger model (CAM++) cannot recompute voiceprints from stored audio. It needs confirmed in-room speech or one re-recording per person.
+
+**TRUTH: there is no labelled speech to measure against.**
+- 2/12/26 has no answer key and no confirmed names (`target_found: false`).
+- In the whole organization, 1 meeting has 1 speaker marked "Not enrolled" (74 trials, 1,480 s), and **no enrolled person is confirmed in any meeting**.
+- So every variant (every model, voiceprint source, scoring and dereverberation) had 0 scorable enrolled trials: no score spread, no error rate and no threshold could be fitted.
+
+**NEW VERSION: none.** The stage picks a combination only from measured, cross-fitted results, so it made no version. That is the safe outcome (unknown over a wrong name). The run's last lines (`SUMMARY`, `DONE`) rolled out of the server log, which keeps only 2,000 lines. Next time the summary should also be stored as an `eval_runs` row.
+
+## Blocked on labelled speech
+- **To unblock:** label at least 20–30 minutes of 2/12/26 in labelling mode (`/conversations/<id>/label`), covering several enrolled people, or confirm names in the speaker editor.
+- **Then:** the next start-up re-queues the diagnosis automatically (no version has been made yet). It measures every combination on that speech and makes the new version with the best one only if its wrong-name rate is at or below the target.
+- **Not done without labels:** a version with the production model plus AS-norm at the uncalibrated default bars. It could give wrong names, and nothing could check them.
 
 ## Checks
 - `make lint`, `make test-integration`, `make web-test`, `make web-build`: see the merge commit.
-- Tracker: 10.59 row added under phase 10 (In Progress until the server results are in); `make tracker-check` passed. Manual section 5 checklist: project name, priority, status, dates by status, Friday Win, dependency/blocker named, reviewer N/A: passed.
+- Tracker: 10.59 row added under phase 10 (In Progress, blocked on labelled speech for 2/12/26); `make tracker-check` passed. Manual section 5 checklist: project name, priority, status, dates by status, Friday Win, dependency/blocker named, reviewer N/A: passed.
