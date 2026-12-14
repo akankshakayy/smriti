@@ -5,10 +5,12 @@ logs; once per meeting. Matching uses the enrollment part of a voiceprint unless
 SPEAKER_MATCH_USE_LEARNED. Synthetic tones stand in for voices."""
 
 import base64
+import gc
 import io
 import logging
 import uuid
 import wave
+import weakref
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -26,6 +28,7 @@ from smriti_backend.conversations.models import (
     TrackSource,
 )
 from smriti_backend.jobs import PostgresJobQueue
+from smriti_backend.metrics.models import EvalRun
 from smriti_backend.ops.voice_check import queue_voice_diag
 from smriti_backend.orgs.models import Organization
 from smriti_backend.recordings.models import AudioTrack
@@ -293,6 +296,44 @@ def test_diagnosis_end_to_end(
         )
     with sessions.begin() as db:
         assert queue_voice_diag(db, queue, org, "2/12/26") == {"status": "already made"}
+
+
+def test_one_model_in_memory_at_a_time_and_numbers_stored(
+    sessions: sessionmaker[Session], world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The 11-Dec outage: every model stayed loaded. Now each is released before the
+    next loads, the chosen one is loaded again for the version, and the run's numbers
+    are kept as an eval_runs row (the server log keeps only 2,000 lines)."""
+    alive: weakref.WeakSet[Any] = weakref.WeakSet()
+    loaded: list[str] = []
+    fake = voice_diag.load_model
+
+    def load_model(name: str, settings: Settings) -> voice_diag.ModelRun:
+        gc.collect()
+        assert len(alive) == 0, "another model is still in memory"
+        run_ = fake(name, settings)
+        alive.add(run_.embedder)
+        loaded.append(name)
+        return run_
+
+    monkeypatch.setattr(voice_diag, "load_model", load_model)
+    summary = voice_diag.run(
+        sessions, world["store"], get_settings(), "2/12/26", models=("other_model", "third")
+    )
+    production = get_settings().diarization_embedding_model.stem
+    chosen = summary["chosen"]["variant"].split("|")[0]
+    # Cohort, then each model once, then the chosen one again for the version.
+    assert loaded == [production, production, "other_model", "third", chosen]
+
+    with sessions() as db:
+        row = db.scalars(select(EvalRun).where(EvalRun.suite == "voice_diagnosis")).one()
+    assert row.totals["variants"] == summary["variants"]
+    assert row.totals["chosen.made_version"] == 1.0
+    assert row.totals["chosen.crossfit.coverage"] == summary["chosen"]["crossfit"]["coverage"]
+    assert any(k.startswith("model.third.") and k.endswith("peak_mb") for k in row.totals)
+    text = repr(row.totals) + repr(row.model) + repr(row.samples)
+    for secret in (str(world["asha"].id), str(world["ravi"].id), str(world["cid"]), "2/12/26"):
+        assert secret not in text
 
 
 def test_measure_and_choose() -> None:

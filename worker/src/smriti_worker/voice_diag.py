@@ -34,13 +34,16 @@ embeddings). Every section is logged as `VOICE DIAG <section> {...}`.
 
 from __future__ import annotations
 
+import gc
 import json
 import logging
+import resource
 import time
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 import numpy as np
@@ -84,6 +87,7 @@ RAW_MARGINS = (0.0, 0.01, 0.02, 0.03, 0.05, 0.075, 0.1, 0.15, 0.2)
 NORM_THRESHOLDS = [round(x, 2) for x in np.arange(-2.0, 12.0, 0.1)]
 NORM_MARGINS = (0.0, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0)
 MIN_TARGET_TRIALS = 10  # fewer enrolled trials in the target meeting: rank on all
+SUITE = "voice_diagnosis"
 
 Scored = list[tuple[str, dict[uuid.UUID, float]]]
 
@@ -256,7 +260,9 @@ def load_truth(
     from smriti_worker.speakers import SpeakerAudio
     from smriti_worker.voice_eval import Line, Meeting, load_meetings
 
-    meetings = load_meetings(sessions, storage, settings, org)
+    # One meeting's audio in memory at a time (the 11-Dec outage): loaded just before its
+    # bits are cut and let go right after.
+    meetings = load_meetings(sessions, storage, settings, org, with_audio=False)
     source = {m.index: "speaker_editor" for m in meetings}
     by_cid = {m.conversation_id: m for m in meetings}
     with sessions() as db:
@@ -279,14 +285,12 @@ def load_truth(
                 continue
             m = by_cid.get(cid)
             if m is None:
-                audio = SpeakerAudio(db, storage, cid)
-                tracks = {src: audio.pcm(src) for src in audio.tracks}
                 m = Meeting(
                     index=len(meetings),
                     conversation_id=cid,
                     key=meeting_key(db, cid),  # type: ignore[arg-type]
                     lines=[],
-                    audio={k: v for k, v in tracks.items() if v is not None},
+                    audio={},
                     provider=None,
                     rules=None,  # type: ignore[arg-type]
                 )
@@ -306,6 +310,13 @@ def load_truth(
             source[m.index] = "answer_key"
     trials, room, others = [], [], []
     for m in meetings:
+        if not any(line.person and line.clean for line in m.lines):
+            continue
+        with sessions() as db:
+            audio = SpeakerAudio(db, storage, m.conversation_id)
+            tracks = {src: audio.pcm(src) for src in audio.tracks}
+        m.audio = {k: v for k, v in tracks.items() if v is not None}
+        del audio, tracks
         by: dict[tuple[str, int], list[Any]] = defaultdict(list)
         for line in m.lines:
             if line.person and line.clean:
@@ -315,8 +326,9 @@ def load_truth(
             pcm = m.pcm(lines)
             if pcm is None:
                 continue
+            # Copies, so neither the joined speech nor the whole tracks stay referenced.
             if person.startswith("n:"):
-                others.append(Bit(m.index, person, pcm[: int(30 * SAMPLE_RATE)]))
+                others.append(Bit(m.index, person, _own(pcm[: int(30 * SAMPLE_RATE)])))
             if parity == 1:
                 size = int(TRIAL_SECONDS * SAMPLE_RATE)
                 for i in range(0, len(pcm), size):
@@ -324,10 +336,17 @@ def load_truth(
                     if len(piece) >= MIN_TRIAL_SECONDS * SAMPLE_RATE and key_eval.quality_ok(
                         piece, settings
                     ):
-                        trials.append(Bit(m.index, person, piece))
+                        trials.append(Bit(m.index, person, _own(piece)))
             elif person.startswith("u:"):
-                room.append(Bit(m.index, person, pcm[: int(ROOM_SECONDS * SAMPLE_RATE)]))
+                room.append(Bit(m.index, person, _own(pcm[: int(ROOM_SECONDS * SAMPLE_RATE)])))
+        # Only the labelled bits are needed from here on: let the meeting's audio go.
+        m.audio = {}
+        gc.collect()
     return Truth(meetings, source, trials, room, others)
+
+
+def _own(pcm: np.ndarray) -> np.ndarray:
+    return np.array(pcm, dtype=np.float32, copy=True)
 
 
 def cut_at_blocks(line: Any) -> list[Any]:  # noqa: ANN401 - voice_eval.Line
@@ -752,6 +771,36 @@ def make_version(
 # --- the run ----------------------------------------------------------------------------------
 
 
+def memory_mb() -> dict[str, float]:
+    """This process's resident memory now and at its peak (numbers only)."""
+    now = 0.0
+    try:
+        with open("/proc/self/statm") as f:
+            now = int(f.read().split()[1]) * resource.getpagesize() / 1e6
+    except (OSError, ValueError, IndexError):
+        pass
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e3  # KB on Linux
+    return {"rss_mb": round(now, 1), "peak_mb": round(peak, 1)}
+
+
+def _pres(name: str, production: str) -> tuple[str, ...]:
+    return ("none", "wpe") if name in (production, MODELS[0]) else ("none",)
+
+
+def _variants(
+    run_: ModelRun,
+    pre: str,
+    truth: Truth,
+    public: np.ndarray | None,
+    current: dict[uuid.UUID, np.ndarray],
+    anchor: dict[uuid.UUID, np.ndarray],
+    settings: Settings,
+) -> list[Variant]:
+    room = embed_bits(run_, truth.room, pre)
+    others = embed_bits(run_, truth.others, pre)
+    return variants_for(run_, pre, room, others, public, current, anchor, settings)
+
+
 def run(
     sessions: sessionmaker[Session],
     storage: Storage,
@@ -759,15 +808,25 @@ def run(
     title: str,
     models: Sequence[str] = MODELS,
 ) -> dict[str, Any]:
+    """Measure every combination, then make the new version with the best one.
+
+    Memory (the 11-Dec outage, 10.59): only ONE model is loaded at a time. Each model is
+    released before the next is loaded and only its numbers are kept; the chosen model is
+    loaded once more at the end to make the version. The meetings' audio is let go once
+    the labelled bits are cut (`load_truth`)."""
     from smriti_backend.orgs.config import operator
     from smriti_worker.voice_eval import public_cohort
 
     started = time.perf_counter()
+    run_at = datetime.now(UTC).isoformat()
     with sessions() as db:
         org = operator(db).id
         target = find_target(db, org, title)
-    production = load_model(settings.diarization_embedding_model.stem, settings)
+    production_name = settings.diarization_embedding_model.stem
+    production = load_model(production_name, settings)
     public_prod = public_cohort(settings, production.embedder)
+    del production
+    gc.collect()
     public_mean = np.mean(public_prod, axis=0) if len(public_prod) > 1 else None
     with sessions() as db:
         prints, current, anchor = prints_report(db, storage, settings, org, public_mean)
@@ -779,39 +838,37 @@ def run(
 
     truth = load_truth(sessions, storage, settings, org)
     target_index = next((m.index for m in truth.meetings if m.conversation_id == target), None)
-    _log("TRUTH", truth_report(truth, target_index))
+    truth_numbers = truth_report(truth, target_index)
+    _log("TRUTH", truth_numbers | {"memory": memory_mb()})
 
     target_rate = settings.voice_target_wrong_rate
     results: list[dict[str, Any]] = []
-    kept: dict[str, tuple[Variant, ModelRun, str]] = {}
     speeds = []
-    for name in (production.name, *models):
+    for name in dict.fromkeys((production_name, *models)):
         try:
-            run_ = production if name == production.name else load_model(name, settings)
-            public = public_prod if run_ is production else public_cohort(settings, run_.embedder)
+            run_ = load_model(name, settings)
+            public = public_prod if run_.production else public_cohort(settings, run_.embedder)
         except Exception as exc:  # noqa: BLE001 - one model failing does not stop the rest
             _log("MODEL FAILED", {"model": name, "error": type(exc).__name__})
+            gc.collect()
             continue
-        for pre in ("none", "wpe") if name in (production.name, MODELS[0]) else ("none",):
+        speed: dict[str, Any] = {}
+        for pre in _pres(name, production_name):
             run_.embedder.seconds_in = run_.embedder.seconds_spent = 0.0
             trials = embed_bits(run_, truth.trials, pre)
-            room = embed_bits(run_, truth.room, pre)
-            others = embed_bits(run_, truth.others, pre)
             if pre == "none":
-                speeds.append(
-                    {
-                        "model": name,
-                        "licence": run_.licence,
-                        "size_mb": run_.size_mb,
-                        "load_seconds": run_.load_seconds,
-                        "threads": settings.voice_eval_threads,
-                        "audio_seconds": round(run_.embedder.seconds_in, 1),
-                        "rtf": round(run_.embedder.seconds_spent / run_.embedder.seconds_in, 4)
-                        if run_.embedder.seconds_in
-                        else None,
-                    }
-                )
-            for variant in variants_for(run_, pre, room, others, public, current, anchor, settings):
+                speed = {
+                    "model": name,
+                    "licence": run_.licence,
+                    "size_mb": run_.size_mb,
+                    "load_seconds": run_.load_seconds,
+                    "threads": settings.voice_eval_threads,
+                    "audio_seconds": round(run_.embedder.seconds_in, 1),
+                    "rtf": round(run_.embedder.seconds_spent / run_.embedder.seconds_in, 4)
+                    if run_.embedder.seconds_in
+                    else None,
+                }
+            for variant in _variants(run_, pre, truth, public, current, anchor, settings):
                 scored = variant.scored(trials)
                 all_ = [(p, s) for _m, p, s in scored]
                 tgt = [(p, s) for m, p, s in scored if m == target_index]
@@ -824,10 +881,14 @@ def run(
                     "target": measure(tgt, variant.normalized, target_rate),
                 }
                 results.append(row)
-                kept[variant.name] = (variant, run_, pre)
                 _log("VARIANT", row)
-    for s in speeds:
-        _log("MODEL", s)
+            del trials
+        speed |= memory_mb()
+        speeds.append(speed)
+        _log("MODEL", speed)
+        # Nothing of this model outlives its turn: the next one loads into freed memory.
+        del run_, public
+        gc.collect()
 
     summary: dict[str, Any] = {"variants": len(results)}
     has_target = (
@@ -866,47 +927,131 @@ def run(
     ]
     _log("SUMMARY", summary)
 
+    new_version: dict[str, Any] = {"status": "no target meeting"}
     if target is not None and best is not None:
         with sessions() as db:
             done = already_done(db, target)
         if done:
-            _log("NEW VERSION", {"status": "already made"})
+            new_version = {"status": "already made"}
         else:
-            variant, run_, pre = kept[best["variant"]]
-            result = make_version(
-                sessions,
-                storage,
-                settings,
-                target,
-                target_index,
-                variant,
-                run_,
-                pre,
-                best["all"]["fit"],
-                best,
-            )
-            gaps = []
-            with sessions() as db:
-                v = db.scalars(
-                    select(SpeakerVersion)
-                    .where(SpeakerVersion.conversation_id == target)
-                    .order_by(SpeakerVersion.created_at.desc())
-                ).first()
-                for s in v.speakers if v else []:
-                    if s.get("best_score") is not None and s.get("second_score") is not None:
-                        gaps.append(s["best_score"] - s["second_score"])
-            _log(
-                "NEW VERSION",
-                {
-                    "status": "ready" if result else "no base version",
-                    "matching": (result or {}).get("matching"),
-                    "gap_best_second": spread(gaps),
-                },  # fmt: skip
-            )
+            new_version = _make_best(
+                sessions, storage, settings, target, target_index, truth, best, public_prod,
+                current, anchor,
+            )  # fmt: skip
     elif target is not None:
-        _log("NEW VERSION", {"status": "no usable variant (no labelled enrolled speech)"})
-    _log("DONE", {"seconds": round(time.perf_counter() - started, 1)})
+        new_version = {"status": "no usable variant (no labelled enrolled speech)"}
+    _log("NEW VERSION", new_version)
+    seconds = round(time.perf_counter() - started, 1)
+    _log("DONE", {"seconds": seconds} | memory_mb())
+    store(
+        sessions,
+        run_at=run_at,
+        truth=truth_numbers,
+        results=results,
+        speeds=speeds,
+        summary=summary,
+        new_version=new_version,
+        seconds=seconds,
+    )
     return summary
+
+
+def _make_best(
+    sessions: sessionmaker[Session],
+    storage: Storage,
+    settings: Settings,
+    target: uuid.UUID,
+    target_index: int | None,
+    truth: Truth,
+    best: dict[str, Any],
+    public_prod: np.ndarray,
+    current: dict[uuid.UUID, np.ndarray],
+    anchor: dict[uuid.UUID, np.ndarray],
+) -> dict[str, Any]:
+    """Load the chosen model again (the only one in memory) and make the version."""
+    from smriti_worker.voice_eval import public_cohort
+
+    name, pre = best["variant"].split("|")[0], best["variant"].split("|")[-1]
+    run_ = load_model(name, settings)
+    public = public_prod if run_.production else public_cohort(settings, run_.embedder)
+    variant = next(
+        v
+        for v in _variants(run_, pre, truth, public, current, anchor, settings)
+        if v.name == best["variant"]
+    )
+    result = make_version(
+        sessions, storage, settings, target, target_index, variant, run_, pre,
+        best["all"]["fit"], best,
+    )  # fmt: skip
+    gaps = []
+    with sessions() as db:
+        v = db.scalars(
+            select(SpeakerVersion)
+            .where(SpeakerVersion.conversation_id == target)
+            .order_by(SpeakerVersion.created_at.desc())
+        ).first()
+        for s in v.speakers if v else []:
+            if s.get("best_score") is not None and s.get("second_score") is not None:
+                gaps.append(s["best_score"] - s["second_score"])
+    return {
+        "status": "ready" if result else "no base version",
+        "matching": (result or {}).get("matching"),
+        "gap_best_second": spread(gaps),
+    }
+
+
+def store(
+    sessions: sessionmaker[Session],
+    *,
+    run_at: str,
+    truth: dict[str, Any],
+    results: list[dict[str, Any]],
+    speeds: list[dict[str, Any]],
+    summary: dict[str, Any],
+    new_version: dict[str, Any],
+    seconds: float,
+) -> None:
+    """The run's numbers as an `eval_runs` row (suite voice_diagnosis): numbers only, so
+    the result survives the server log's 2,000 lines."""
+    from smriti_backend.metrics.evals import import_result
+
+    totals: dict[str, float] = {"seconds": seconds, "variants": float(len(results))}
+
+    def put(prefix: str, data: object) -> None:
+        if isinstance(data, bool):
+            return
+        if isinstance(data, int | float):
+            totals[prefix] = float(data)
+        elif isinstance(data, dict):
+            for k, v in data.items():
+                put(f"{prefix}.{k}", v)
+
+    put("truth", truth)
+    for s in speeds:
+        put(f"model.{s.get('model')}", {k: v for k, v in s.items() if k != "model"})
+    chosen = summary.get("chosen") or {}
+    put("chosen", {k: v for k, v in chosen.items() if k != "variant"})
+    totals["chosen.made_version"] = float(new_version.get("status") == "ready")
+    for r in results:
+        for part in ("all", "target"):
+            m = r[part]
+            put(
+                f"variant.{r['variant']}.{part}",
+                {"eer": m["eer"], "top1": m["top1"], "crossfit": m["crossfit"]},
+            )
+    data = {
+        "suite": SUITE,
+        "run_at": run_at,
+        "config": {"model": chosen.get("variant") or "none chosen"},
+        "sample_count": int(truth.get("meetings") or 0),
+        "totals": totals,
+        "samples": [],
+    }
+    try:
+        with sessions.begin() as db:
+            import_result(db, data, source_file=None)
+    except Exception:  # noqa: BLE001 - the log lines hold every number anyway
+        logger.exception("voice diag: storing the eval run failed")
 
 
 def handle(
