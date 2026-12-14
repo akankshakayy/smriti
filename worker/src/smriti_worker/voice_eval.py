@@ -264,10 +264,15 @@ class Meeting:
 
 
 def load_meetings(
-    sessions: sessionmaker[Session], storage: Storage, settings: Settings, org: uuid.UUID
+    sessions: sessionmaker[Session],
+    storage: Storage,
+    settings: Settings,
+    org: uuid.UUID,
+    with_audio: bool = True,
 ) -> list[Meeting]:
     """Every meeting of the organization with any labelled speaker (enrolled or not
-    enrolled), with its current lines, clean-speech flags and audio."""
+    enrolled), with its current lines, clean-speech flags and audio (with_audio=False:
+    no audio kept, so a caller can load one meeting's audio at a time)."""
     from smriti_backend.conversations.models import TranscriptSegment
     from smriti_backend.speaker_id.matching import ORGANIZATION
     from smriti_worker.speakers import SpeakerAudio, clean_speech_by_label
@@ -318,7 +323,8 @@ def load_meetings(
                 )
                 for s in segments
             ]
-            tracks = {src: audio.pcm(src) for src in audio.tracks}
+            tracks = {src: audio.pcm(src) for src in audio.tracks} if with_audio else {}
+            del audio
             out.append(
                 Meeting(
                     index=len(out),
