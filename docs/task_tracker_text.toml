@@ -29,6 +29,9 @@ p0 = [
   "10.60",                                      # voice models on the R730 host
   "10.61", "10.62", "10.63",                    # Indic outage; run again with model choice
   "10.64", "10.65", "10.66",                    # best possible speaker identification
+  "11.7", "11.8", "11.9", "11.10", "11.11",     # Smriti Assistant
+  "9.5", "9.6", "9.7",                          # feedback loop
+  "9.8", "9.9", "9.10", "9.11",                 # self-improvement (never self-modifying)
   "4.11",                                           # transcription fallback
   "4.12", "4.13", "4.14", "4.15", "4.16", "4.17",   # open-source speech-to-text plan, speaker identification
   "5.8",                                            # development-only cloud providers
@@ -205,6 +208,13 @@ p0 = [
 "9.2" = { name = "Separate check of every summary item before it is shown", notes = "Merged 23-Nov (feat/summary-evaluator)" }
 "9.3" = { name = "Better summary instructions (Hindi, Eko glossary)" }
 "9.4" = { name = "Use the Eko glossary and background for summaries" }
+"9.5" = { outcome = "People can say thumbs up or down on everything Smriti makes", name = "Thumbs up or down everywhere" }
+"9.6" = { outcome = "Every correction is tied to the model and prompt that made the mistake", name = "Link corrections to the model and prompt" }
+"9.7" = { outcome = "Admins see quality per feature, model and prompt over time", name = "Feedback dashboard for admins" }
+"9.8" = { outcome = "Every week Smriti proposes concrete improvements with evidence", name = "Weekly improvement proposals" }
+"9.9" = { outcome = "Only proposals that pass the test sets are shown", name = "Test every proposal before showing it" }
+"9.10" = { outcome = "A second admin approves every improvement; one click undoes it", name = "Approve and undo improvements" }
+"9.11" = { outcome = "Admins get a weekly note on how Smriti improved", name = "Weekly 'how Smriti improved' note" }
 
 # Phase 10
 "10.1" = { name = "Write the deadline rules into the project rules", notes = "reports/2026-11-22-action-points-part1.md" }
@@ -287,6 +297,11 @@ p0 = [
 "11.4" = { name = "Understand 'yesterday', 'last week' in Indian time" }
 "11.5" = { name = "Add related past meetings to summaries" }
 "11.6" = { name = "Measure answer quality on checked questions", notes = "Runner built (reports/2026-11-22-qa-agent.md); questions still drafts" }
+"11.7" = { outcome = "Anyone can ask Smriti how the app works and get the answer with a link to the page", name = "Smriti Assistant explains the app" }
+"11.8" = { outcome = "The assistant does things for me with my own rights, and asks before changing anything", name = "Smriti Assistant acts for me, safely" }
+"11.9" = { outcome = "I can talk to the assistant and hear it answer; it asks out loud before acting", name = "Talk to the Smriti Assistant" }
+"11.10" = { outcome = "A new organization is set up by talking to the assistant", name = "Set up a new organization with the assistant" }
+"11.11" = { outcome = "The assistant's answers and actions are checked on 80+ test requests in three languages", name = "Check the assistant on test requests" }
 
 # Phase 12
 "12.1" = { name = "Desktop recorder app with login" }
