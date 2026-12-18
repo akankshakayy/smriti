@@ -54,6 +54,10 @@ FROM_ENV = (
     "INDIC_WORKER_TOKEN",
     # The on-prem LLM relay's service token (10.24): scripts/llm_relay_host.py token.
     "LLM_RELAY_TOKEN",
+    # The R730 voice runner's token and the temporary voice embeddings' key (10.60):
+    # scripts/voice_host_host.py token.
+    "VOICE_HOST_TOKEN",
+    "VOICE_EMBED_KEY",
     # A one-time start-up action (docs/deployment.md), e.g. re-transcribe one meeting.
     "OPS_RETRANSCRIBE",
     "OPS_RUN_STAGES",

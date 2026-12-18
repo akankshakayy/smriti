@@ -49,6 +49,7 @@ from smriti_backend.summaries.router import router as summaries_router
 from smriti_backend.telemetry.router import router as telemetry_router
 from smriti_backend.telemetry.writer import get_telemetry
 from smriti_backend.users.router import router as users_router
+from smriti_backend.voice_host.api import router as voice_host_router
 
 
 @asynccontextmanager
@@ -84,6 +85,7 @@ def create_app() -> FastAPI:
     app.include_router(voice_admin_router)
     app.include_router(remote_worker_router)
     app.include_router(llm_relay_router)
+    app.include_router(voice_host_router)
     app.include_router(service_tokens_router)
     app.include_router(sources_router)
     app.include_router(corrections_router)

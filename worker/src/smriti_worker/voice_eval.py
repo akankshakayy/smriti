@@ -40,8 +40,6 @@ import hashlib
 import json
 import logging
 import math
-import multiprocessing
-import resource
 import tarfile
 import time
 import urllib.request
@@ -263,9 +261,16 @@ class Meeting:
         return np.concatenate(parts) if parts else None
 
 
+class _NoAudio:
+    tracks: dict[TrackSource, str] = {}
+
+    def pcm(self, _source: TrackSource) -> None:
+        return None
+
+
 def load_meetings(
     sessions: sessionmaker[Session],
-    storage: Storage,
+    storage: Storage | None,
     settings: Settings,
     org: uuid.UUID,
     with_audio: bool = True,
@@ -308,8 +313,10 @@ def load_meetings(
             )
             # Clean speech judged per diarized cluster, as matching first saw it.
             diarized = {s.id: s.speaker_label for s in segments}
-            audio = SpeakerAudio(db, storage, cid)
-            speech = clean_speech_by_label(db, segments, diarized, audio, settings)
+            # No storage (10.60, planning for the host): no audio is ever loaded; lines
+            # without a stored level are not judged faint.
+            audio = SpeakerAudio(db, storage, cid) if storage is not None else _NoAudio()
+            speech = clean_speech_by_label(db, segments, diarized, audio, settings)  # type: ignore[arg-type]
             clean_ids = {line.id for sp in speech.values() for line in sp.clean}
             lines = [
                 Line(
@@ -323,7 +330,11 @@ def load_meetings(
                 )
                 for s in segments
             ]
-            tracks = {src: audio.pcm(src) for src in audio.tracks} if with_audio else {}
+            tracks = (
+                {src: audio.pcm(src) for src in audio.tracks}
+                if with_audio and storage is not None
+                else {}
+            )
             del audio
             out.append(
                 Meeting(
@@ -658,22 +669,6 @@ def public_cohort(settings: Settings, e: Embedder) -> np.ndarray:
     return out
 
 
-def not_enrolled_vectors(
-    meetings: Sequence[Meeting], e: Embedder, exclude: int
-) -> np.ndarray | None:
-    """The not-enrolled speakers of the OTHER meetings: in memory, for this run only."""
-    vectors = []
-    for m in meetings:
-        if m.index == exclude:
-            continue
-        for person, lines in person_lines(m).items():
-            if person.startswith("n:"):
-                v = e.embed(m.pcm(lines, COHORT_SECONDS))
-                if v is not None:
-                    vectors.append(v)
-    return np.stack(vectors) if vectors else None
-
-
 # --- speaker count (10.44) ---------------------------------------------------------------------
 
 
@@ -724,42 +719,6 @@ def _overlap_person(lines: Sequence[Line], start_ms: int, end_ms: int) -> str | 
     return best
 
 
-def count_sweep(
-    meetings: Sequence[Meeting], e: Embedder, settings: Settings, thresholds: Sequence[float]
-) -> dict[str, Any]:
-    """Live-path clustering of per-line embeddings at each threshold, no hint."""
-    from smriti_worker.live import _agglomerate
-
-    out: dict[str, Any] = {}
-    per_track = []
-    for m in meetings:
-        if not m.key.labelled:
-            continue
-        for source in m.audio:
-            lines = [x for x in m.lines if x.source == source and x.cluster != "Me"]
-            usable = [x for x in lines if x.seconds >= LINE_MIN_SECONDS]
-            vecs = [e.embed(m.pcm([x])) for x in usable]
-            kept = [(x, v) for x, v in zip(usable, vecs, strict=True) if v is not None]
-            if len(kept) >= 2:
-                per_track.append((m.index, kept))
-    for th in thresholds:
-        rows = []
-        for _, kept in per_track:
-            labels = _agglomerate(
-                [list(v) for _, v in kept], [x.seconds for x, _ in kept], th, None
-            )
-            rows.append(
-                cluster_stats(
-                    [
-                        (x.person, str(lb), x.seconds)
-                        for (x, _), lb in zip(kept, labels, strict=True)
-                    ]
-                )
-            )
-        out[f"{th:.2f}"] = summarize_counts(rows)
-    return out
-
-
 def summarize_counts(rows: Sequence[dict[str, int]]) -> dict[str, Any]:
     if not rows:
         return {"tracks": 0}
@@ -776,53 +735,6 @@ def summarize_counts(rows: Sequence[dict[str, int]]) -> dict[str, Any]:
     }
 
 
-def batch_sweep(
-    meetings: Sequence[Meeting], settings: Settings, thresholds: Sequence[float]
-) -> dict:
-    """The batch diarizer (sherpa-onnx) re-run on each labelled track at each threshold."""
-    import io
-    import wave
-
-    from smriti_worker.diarization import SherpaOnnxDiarizer
-
-    out: dict[str, Any] = {}
-    rows: dict[float, list[dict[str, int]]] = defaultdict(list)
-    for m in meetings:
-        if not m.key.labelled:
-            continue
-        for source, pcm in m.audio.items():
-            lines = [x for x in m.lines if x.source == source and x.cluster != "Me"]
-            if not lines:
-                continue
-            buf = io.BytesIO()
-            with wave.open(buf, "wb") as w:
-                w.setnchannels(1)
-                w.setsampwidth(2)
-                w.setframerate(SAMPLE_RATE)
-                w.writeframes(pcm.tobytes())
-            for th in thresholds:
-                s = settings.model_copy(
-                    update={
-                        "diarization_cluster_threshold": th,
-                        "diarization_num_threads": settings.voice_eval_threads,
-                    }
-                )
-                buf.seek(0)
-                turns = SherpaOnnxDiarizer(s).diarize(buf)
-                rows[th].append(
-                    cluster_stats(
-                        [
-                            (_overlap_person(lines, t.start_ms, t.end_ms), str(t.speaker),
-                             (t.end_ms - t.start_ms) / 1000)
-                            for t in turns
-                        ]
-                    )
-                )  # fmt: skip
-    for th in thresholds:
-        out[f"{th:.2f}"] = summarize_counts(rows[th])
-    return out
-
-
 def best_count(sweep: dict[str, Any]) -> str | None:
     """Lowest mean relative count error; ties: fewer clusters holding two people."""
     ok = [(k, v) for k, v in sweep.items() if v.get("mean_abs_relative_error") is not None]
@@ -831,97 +743,7 @@ def best_count(sweep: dict[str, Any]) -> str | None:
     return min(ok, key=lambda kv: (kv[1]["mean_abs_relative_error"], kv[1]["mixed_clusters"]))[0]
 
 
-# --- one model (10.46), measured in a child process ----------------------------------
-
-
-def _model_child(
-    name: str, settings: Settings, meetings: list[Meeting], queue: multiprocessing.Queue[dict]
-) -> None:
-    try:
-        started = time.perf_counter()
-        e = Embedder(model_path(name, settings), settings.voice_eval_threads)
-        load = time.perf_counter() - started
-        queue.put(
-            {"model": name, "load_seconds": round(load, 2), **model_protocol(meetings, e, settings)}
-        )
-    except Exception as exc:  # noqa: BLE001 - reported, never stops the eval
-        queue.put({"model": name, "error": type(exc).__name__})
-
-
-def model_protocol(meetings: Sequence[Meeting], e: Embedder, settings: Settings) -> dict[str, Any]:
-    """Prints from PRINT_SECONDS of each enrolled person's labelled speech (another
-    meeting when there is one, else the start of the same meeting); 20 s trials from the
-    rest; not-enrolled people's trials are the impostors."""
-    first: dict[str, tuple[int, list[Line]]] = {}
-    for m in meetings:
-        for person, lines in person_lines(m).items():
-            if person.startswith("u:") and person not in first:
-                first[person] = (m.index, lines)
-    prints: dict[uuid.UUID, np.ndarray] = {}
-    held: dict[str, tuple[int, set[uuid.UUID]]] = {}
-    for person, (index, lines) in first.items():
-        m = meetings[index]
-        taken, total = [], 0.0
-        for line in lines:
-            if total >= PRINT_SECONDS:
-                break
-            taken.append(line)
-            total += line.seconds
-        v = e.embed(m.pcm(taken))
-        if v is not None:
-            prints[uuid.UUID(person[2:])] = v
-            held[person] = (index, {x.id for x in taken})
-    trials = []
-    for m in meetings:
-        for person, lines in person_lines(m).items():
-            index, used = held.get(person, (-1, set()))
-            rest = [x for x in lines if not (m.index == index and x.id in used)]
-            for w in windows(m, rest, TRIAL_SECONDS):
-                v = e.embed(w)
-                if v is not None:
-                    trials.append(Trial(m.index, person, v))
-    scored = score_trials(trials, Scorer(prints, None, 0))
-    grid = [round(x, 2) for x in np.arange(0.2, 0.95, 0.01)]
-    cal = calibrate(scored, grid, [0.0, 0.05, 0.1, 0.15], settings.voice_target_wrong_rate)
-    return {
-        "enrolled_people": len(prints),
-        "trials": len(trials),
-        "impostor_trials": sum(1 for t in trials if t.person.startswith("n:")),
-        "eer": equal_error_rate(scored),
-        "at_target": cal,
-        "rtf": round(e.seconds_spent / e.seconds_in, 4) if e.seconds_in else None,
-        "peak_memory_mb": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
-    }
-
-
-def run_model(name: str, settings: Settings, meetings: list[Meeting]) -> dict[str, Any]:
-    if multiprocessing.current_process().daemon:
-        # A job runs in its own (daemonic) process, which may not start children: measure
-        # here. The stage's own time limit bounds it; peak memory is then the job's.
-        import queue as queue_module
-
-        inline: queue_module.Queue[dict] = queue_module.Queue()
-        _model_child(name, settings, meetings, inline)  # type: ignore[arg-type]
-        result = inline.get()
-        result["peak_memory_scope"] = "job process"
-        result["licence"] = CANDIDATES.get(name, ("", "see licenses/models.toml"))[1]
-        return result
-    ctx = multiprocessing.get_context("fork")
-    queue = ctx.Queue()
-    child = ctx.Process(target=_model_child, args=(name, settings, meetings, queue))
-    child.start()
-    try:
-        result = queue.get(timeout=settings.voice_eval_model_seconds)
-    except Exception:  # noqa: BLE001
-        result = {"model": name, "error": "timeout"}
-    child.join(timeout=30)
-    if child.is_alive():
-        child.kill()
-    result["licence"] = CANDIDATES.get(name, ("", "see licenses/models.toml"))[1]
-    return result
-
-
-# --- the whole eval ---------------------------------------------------------------------------
+# --- the whole eval: planned here, embedded on the R730 host, scored here (10.60) -------------
 
 
 def _log(section: str, data: dict[str, Any]) -> None:
@@ -929,61 +751,230 @@ def _log(section: str, data: dict[str, Any]) -> None:
                                                      separators=(",", ":")))  # fmt: skip
 
 
-def run(
+LIVE_GRID = [round(x, 2) for x in np.arange(0.2, 0.85, 0.05)]
+BATCH_GRID = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
+
+
+def _spans(lines: Sequence[Line], index: dict[TrackSource, int]) -> list[list[int]]:
+    return [
+        [index[x.source], x.start_ms, x.end_ms]
+        for x in sorted(lines, key=lambda x: x.start_ms)
+        if x.source in index
+    ]
+
+
+def plan(
     sessions: sessionmaker[Session],
     storage: Storage,
     settings: Settings,
     *,
     models: bool = True,
     batch: bool = True,
+    queue: Any = None,  # noqa: ANN401 - JobQueue
 ) -> dict[str, Any]:
+    """Every clip the host must embed (times only; no audio or model here), queued as
+    a `voice_embed` job for the R730 runner."""
+    from smriti_backend.jobs import get_job_queue
     from smriti_backend.orgs.models import Organization
+    from smriti_backend.voice_host import service
+    from smriti_worker.voice_clips import pieces as cut_pieces
+    from smriti_worker.voice_clips import take
+    from smriti_worker.voice_clips import windows as cut_windows
+    from smriti_worker.voice_diag import track_index
 
+    if not service.enabled(settings):
+        return {"status": "VOICE_EMBED_KEY not set"}
     with sessions() as db:
         org = db.scalars(select(Organization.id).where(Organization.is_operator.is_(True))).one()
-    meetings = load_meetings(sessions, storage, settings, org)
-    result: dict[str, Any] = {"run_at": datetime.now(UTC).isoformat()}
+    meetings = load_meetings(sessions, None, settings, org, with_audio=False)
     keys = [m.key.counts() for m in meetings]
-    result["answer_key"] = {
+    answer_key = {
         "meetings": len(meetings),
         "fully_labelled": sum(1 for k in keys if k["labelled"]),
         "per_meeting": keys,
         "providers": dict(Counter(m.provider or "none" for m in meetings)),
     }
-    _log("ANSWER KEY", result["answer_key"])
+    _log("ANSWER KEY", answer_key)
     if not meetings:
-        return result
+        return {"status": "no labelled meetings"}
+    tracks: list[dict[str, Any]] = []
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    private: dict[str, Any] = {"answer_key": answer_key, "clusters": {}, "trials": {},
+                               "lines": {}, "proto_prints": {}, "proto_trials": {},
+                               "sweeps": {}, "stored_counts": []}  # fmt: skip
+    trial_ms = int(TRIAL_SECONDS * 1000)
+    piece_ms = int(settings.speaker_match_piece_seconds * 1000)
+    first: dict[str, tuple[int, list[Line]]] = {}
+    for m in meetings:
+        with sessions() as db:
+            index = track_index(db, tracks, m.index, m.conversation_id)
+        # 1. matching on the stored clusters: the whole clean speech and sub-segments.
+        for c in clusters_of(m):
+            key = f"c{len(private['clusters'])}"
+            clean = _spans(c.speech.clean, index)
+            groups["clusters"].append(
+                {"k": key, "s": take(clean, int(settings.speaker_match_max_seconds * 1000))}
+            )
+            cuts = cut_pieces(clean, piece_ms, settings.speaker_match_max_pieces)
+            for j, cut in enumerate(cuts):
+                groups["clusters"].append({"k": f"{key}/{j}", "s": cut})
+            private["clusters"][key] = {
+                "meeting": m.index, "label": c.label, "truth": c.truth, "purity": c.purity,
+                "total_seconds": c.speech.total_seconds,
+                "clean": [[x.start_ms, x.end_ms] for x in c.speech.clean],
+                "pieces": [sum(e - s for _t, s, e in cut) / 1000 for cut in cuts],
+            }  # fmt: skip
+        if m.key.labelled:
+            private["stored_counts"].append(
+                cluster_stats([(x.person, x.cluster or "", x.seconds) for x in m.lines
+                               if x.cluster and x.cluster != "Me"])
+            )  # fmt: skip
+        # 3. open-set trials from person-pure clean speech.
+        for person, lines in person_lines(m).items():
+            for w in cut_windows(_spans(lines, index), trial_ms, trial_ms // 2):
+                key = f"w{len(private['trials'])}"
+                groups["trials"].append({"k": key, "s": w})
+                private["trials"][key] = [m.index, person]
+            if person.startswith("u:") and person not in first:
+                first[person] = (m.index, lines)
+        # 2. speaker count: one embedding per line (live path); the batch diarizer on
+        # the host per track.
+        if m.key.labelled:
+            for source, ti in index.items():
+                lines = [x for x in m.lines if x.source == source and x.cluster != "Me"]
+                for x in lines:
+                    if x.seconds >= LINE_MIN_SECONDS:
+                        key = f"l{len(private['lines'])}"
+                        groups["lines"].append({"k": key, "s": [[ti, x.start_ms, x.end_ms]]})
+                        private["lines"][key] = [ti, x.person, x.seconds]
+                if batch and lines:
+                    private["sweeps"][str(ti)] = [[x.start_ms, x.end_ms, x.person]
+                                                  for x in lines]  # fmt: skip
+    # 4. models: prints from PRINT_SECONDS of each enrolled person's labelled speech
+    # (the first meeting they are in), trials from the rest.
+    held: dict[str, tuple[int, set[uuid.UUID]]] = {}
+    for person, (mi, lines) in first.items():
+        taken, total = [], 0.0
+        for line in lines:
+            if total >= PRINT_SECONDS:
+                break
+            taken.append(line)
+            total += line.seconds
+        index = {TrackSource(t["source"]): i for i, t in enumerate(tracks) if t["meeting"] == mi}
+        key = f"p{len(private['proto_prints'])}"
+        groups["proto"].append({"k": key, "s": _spans(taken, index)})
+        private["proto_prints"][key] = person
+        held[person] = (mi, {x.id for x in taken})
+    for m in meetings:
+        index = {TrackSource(t["source"]): i for i, t in enumerate(tracks)
+                 if t["meeting"] == m.index}  # fmt: skip
+        for person, lines in person_lines(m).items():
+            mi, used = held.get(person, (-1, set()))
+            rest = [x for x in lines if not (m.index == mi and x.id in used)]
+            for w in cut_windows(_spans(rest, index), trial_ms, trial_ms // 2):
+                key = f"q{len(private['proto_trials'])}"
+                groups["proto"].append({"k": key, "s": w})
+                private["proto_trials"][key] = [m.index, person]
     current = settings.diarization_embedding_model.stem
-    e = Embedder(settings.diarization_embedding_model, settings.voice_eval_threads)
+    host_models = [{"name": current, "pres": ["none"],
+                    "groups": ["clusters", "trials", "lines", "proto"]}]  # fmt: skip
+    if models:
+        host_models += [{"name": n, "pres": ["none"], "groups": ["proto"]}
+                        for n in CANDIDATES if n != current]  # fmt: skip
+    host = {
+        "tracks": [{"id": t["id"], "sha256": t["sha256"]} for t in tracks],
+        "models": host_models,
+        "groups": dict(groups),
+        "cohort": True,
+        "sweeps": [{"track": int(t), "thresholds": BATCH_GRID} for t in private["sweeps"]],
+    }
+    private |= {"track_keys": {t["id"]: t["key"] for t in tracks},
+                "run_at": datetime.now(UTC).isoformat()}  # fmt: skip
+    with sessions.begin() as db:
+        job_id = service.enqueue(
+            db, purpose=STAGE, organization_id=org,
+            conversation_ids=[m.conversation_id for m in meetings], host=host,
+            private=private, queue=queue or get_job_queue(),
+        )  # fmt: skip
+    _log("QUEUED", {"tracks": len(tracks), "models": len(host_models),
+                    **{g: len(v) for g, v in groups.items()}})  # fmt: skip
+    return {"status": "queued for the R730 host", "job_id": str(job_id)}
+
+
+def _cluster(key: str, row: dict[str, Any], parts: Any, model: str) -> Cluster:  # noqa: ANN401
+    speech = Speech(clean=[Line(uuid.uuid4(), s, e, None, None, None, True)
+                           for s, e in row["clean"]])  # fmt: skip
+    speech.total_seconds = row["total_seconds"]
+    c = Cluster(row["meeting"], row["label"], row["truth"], row["purity"], speech)
+    c.whole = parts.get(model, "none", key)
+    c.pieces = [
+        (sec, v)
+        for j, sec in enumerate(row["pieces"])
+        if (v := parts.get(model, "none", f"{key}/{j}")) is not None
+    ]
+    return c
+
+
+def protocol(parts: Any, model: str, private: dict[str, Any], settings: Settings  # noqa: ANN401
+             ) -> dict[str, Any]:  # fmt: skip
+    prints = {
+        uuid.UUID(person[2:]): v
+        for key, person in private["proto_prints"].items()
+        if (v := parts.get(model, "none", key)) is not None
+    }
+    trials = [
+        Trial(int(mi), person, v)
+        for key, (mi, person) in private["proto_trials"].items()
+        if (v := parts.get(model, "none", key)) is not None
+    ]
+    scored = score_trials(trials, Scorer(prints, None, 0))
+    grid = [round(x, 2) for x in np.arange(0.2, 0.95, 0.01)]
+    return {
+        "enrolled_people": len(prints),
+        "trials": len(trials),
+        "impostor_trials": sum(1 for t in trials if t.person.startswith("n:")),
+        "eer": equal_error_rate(scored),
+        "at_target": calibrate(
+            scored, grid, [0.0, 0.05, 0.1, 0.15], settings.voice_target_wrong_rate
+        ),  # fmt: skip
+    }
+
+
+def score(
+    sessions: sessionmaker[Session],
+    storage: Storage,
+    settings: Settings,
+    payload: dict[str, Any],
+    parts: Any,  # noqa: ANN401 - voice_clips.Parts
+) -> dict[str, Any]:
+    """The host's embeddings (in memory only) turned into the eval's numbers."""
+    from smriti_backend.orgs.models import Organization
+    from smriti_backend.speaker_id.matching import ORGANIZATION
+    from smriti_worker.live import _agglomerate
+
+    private = payload["private"]
+    result: dict[str, Any] = {"run_at": private.get("run_at"),
+                              "answer_key": private["answer_key"]}  # fmt: skip
+    current = settings.diarization_embedding_model.stem
+    with sessions() as db:
+        org = db.scalars(select(Organization.id).where(Organization.is_operator.is_(True))).one()
     prints = enrolled_prints(sessions, settings, org, f"sherpa-onnx:{current}")
+    _keep_cohort(settings, current, parts.cohort.get(current))
 
     # 1. matching as production does it, on the stored diarization's clusters.
-    clusters: list[Cluster] = []
-    stored_counts = []
-    for m in meetings:
-        cs = clusters_of(m)
-        embed_clusters(m, cs, e, settings)
-        clusters += cs
-        if m.key.labelled:
-            stored_counts.append(
-                cluster_stats(
-                    [
-                        (x.person, x.cluster or "", x.seconds)
-                        for x in m.lines
-                        if x.cluster and x.cluster != "Me"
-                    ]
-                )
-            )
+    clusters = [_cluster(k, row, parts, current) for k, row in private["clusters"].items()]
+    rules: dict[int, Rules] = {}
+    meeting_ids = payload.get("conversation_ids") or []
+    with sessions() as db:
+        for i, cid in enumerate(meeting_ids):
+            rules[i] = rules_for(db, uuid.UUID(cid), ORGANIZATION, settings)
     raw = Scorer(prints, None, 0)
-    rules = {m.index: m.rules for m in meetings}
-    prod = Setting(
-        threshold=meetings[0].rules.threshold,
-        margin=settings.speaker_match_margin,
-        piece_min=settings.speaker_match_piece_min_score,
-        consistency=settings.speaker_match_consistency,
-        min_speech=settings.speaker_match_min_speech,
-    )
-    baseline = [judge(c, raw, prod, rules[c.meeting]) for c in clusters]
+    threshold = next(iter(rules.values())).threshold if rules else settings.speaker_match_threshold
+    prod = Setting(threshold=threshold, margin=settings.speaker_match_margin,
+                   piece_min=settings.speaker_match_piece_min_score,
+                   consistency=settings.speaker_match_consistency,
+                   min_speech=settings.speaker_match_min_speech)  # fmt: skip
+    baseline = [judge(c, raw, prod, rules.get(c.meeting)) for c in clusters]
     result["matching_now"] = {
         **tally(baseline, clusters),
         "enrolled_prints": len(prints),
@@ -993,21 +984,20 @@ def run(
         if clusters
         else None,
     }
-    result["stored_diarization"] = summarize_counts(stored_counts)
+    result["stored_diarization"] = summarize_counts(private["stored_counts"])
     _log(
         "MATCHING NOW",
         {**result["matching_now"], "stored_diarization": result["stored_diarization"]},
     )
 
-    # 3. open-set scoring: trials from person-pure clean speech, real prints.
-    trials = []
-    for m in meetings:
-        for person, lines in person_lines(m).items():
-            for w in windows(m, lines, TRIAL_SECONDS):
-                v = e.embed(w)
-                if v is not None:
-                    trials.append(Trial(m.index, person, v))
-    public = public_cohort(settings, e)
+    # 3. open-set scoring: raw, and AS-norm against the PUBLIC cohort only (10.60:
+    # guests' voices are never compared across meetings).
+    trials = [
+        Trial(int(mi), person, v)
+        for key, (mi, person) in private["trials"].items()
+        if (v := parts.get(current, "none", key)) is not None
+    ]
+    public = parts.cohort.get(current)
     target = settings.voice_target_wrong_rate
     raw_grid = [round(x, 2) for x in np.arange(0.3, 0.95, 0.01)]
     norm_grid = [round(x, 2) for x in np.arange(0.0, 8.0, 0.1)]
@@ -1019,59 +1009,102 @@ def run(
         s = Setting(cal_raw["threshold"], cal_raw["margin"], cal_raw["threshold"] - 0.1,
                     prod.consistency, prod.min_speech)  # fmt: skip
         variants["raw"]["speakers"] = tally(
-            [judge(c, raw, s, rules[c.meeting]) for c in clusters], clusters
+            [judge(c, raw, s, rules.get(c.meeting)) for c in clusters], clusters
         )
     for k in (10, 50):
-        # Leave-one-meeting-out: a meeting's own not-enrolled voices never normalize it.
-        outcomes, cal_rows = [], []
-        per_meeting_cal = {}
-        for m in meetings:
-            extra = not_enrolled_vectors(meetings, e, exclude=m.index)
-            parts = [x for x in (public, extra) if x is not None and len(x) and x.shape[1] > 1]
-            if not parts:
-                continue
-            cohort = np.vstack(parts)
-            scorer = Scorer(prints, cohort, min(k, len(cohort)))
-            # Calibrated on the other meetings' trials (all of them with one meeting).
-            others = [t for t in trials if t.meeting != m.index] or trials
-            cal = calibrate(score_trials(others, scorer), norm_grid, [0.0, 0.25, 0.5, 1.0], target)
-            per_meeting_cal[m.index] = cal
-            if cal:
-                cal_rows.append(cal)
-                s = Setting(cal["threshold"], cal["margin"], cal["threshold"] - 1.0,
-                            prod.consistency, prod.min_speech)  # fmt: skip
-                outcomes += [judge(c, scorer, s, None) for c in clusters if c.meeting == m.index]
+        outcomes, cal_rows, per_meeting_cal = [], [], {}
+        if public is not None and len(public) and public.shape[1] > 1:
+            scorer = Scorer(prints, public, min(k, len(public)))
+            for mi in sorted({c.meeting for c in clusters}):
+                # Calibrated on the other meetings' trials (all of them with one meeting).
+                others = [t for t in trials if t.meeting != mi] or trials
+                cal = calibrate(score_trials(others, scorer), norm_grid, [0.0, 0.25, 0.5, 1.0],
+                                target)  # fmt: skip
+                per_meeting_cal[mi] = cal
+                if cal:
+                    cal_rows.append(cal)
+                    s = Setting(cal["threshold"], cal["margin"], cal["threshold"] - 1.0,
+                                prod.consistency, prod.min_speech)  # fmt: skip
+                    outcomes += [judge(c, scorer, s, None) for c in clusters if c.meeting == mi]
         variants[f"asnorm_top{k}"] = {
             "calibrations": cal_rows,
             "speakers": tally(outcomes, [c for c in clusters if per_meeting_cal.get(c.meeting)]),
-            "cohort_public": int(len(public)),
+            "cohort_public": 0 if public is None else int(len(public)),
         }
-    result["open_set"] = {"target_wrong_rate": target, "trials": len(trials), "variants": variants,
-                          "in_sample": len(meetings) == 1}  # fmt: skip
+    result["open_set"] = {"target_wrong_rate": target, "trials": len(trials),
+                          "variants": variants, "cohort": "public only",
+                          "in_sample": len(meeting_ids) == 1}  # fmt: skip
     _log("OPEN SET", result["open_set"])
 
     # 2. speaker count without a hint.
-    live_grid = [round(x, 2) for x in np.arange(0.2, 0.85, 0.05)]
-    result["count_live"] = count_sweep(meetings, e, settings, live_grid)
-    result["count_live_best"] = best_count(result["count_live"])
+    per_track: dict[str, list[tuple[str | None, float, np.ndarray]]] = defaultdict(list)
+    for key, (ti, person, seconds) in private["lines"].items():
+        v = parts.get(current, "none", key)
+        if v is not None:
+            per_track[str(ti)].append((person, float(seconds), v))
+    live: dict[str, Any] = {}
+    for th in LIVE_GRID:
+        rows = []
+        for kept in per_track.values():
+            if len(kept) < 2:
+                continue
+            labels = _agglomerate([list(v) for _p, _s, v in kept], [s for _p, s, _v in kept],
+                                  th, None)  # fmt: skip
+            rows.append(cluster_stats([(p, str(lb), s) for (p, s, _v), lb
+                                       in zip(kept, labels, strict=True)]))  # fmt: skip
+        live[f"{th:.2f}"] = summarize_counts(rows)
+    result["count_live"] = live
+    result["count_live_best"] = best_count(live)
     _log("COUNT LIVE", {"best": result["count_live_best"], "now": settings.live_cluster_threshold,
-                        "sweep": result["count_live"]})  # fmt: skip
-    if batch:
-        batch_grid = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9]
-        result["count_batch"] = batch_sweep(meetings, settings, batch_grid)
-        result["count_batch_best"] = best_count(result["count_batch"])
+                        "sweep": live})  # fmt: skip
+    sweep = parts.features.get(("sweep", "none"), {})
+    if private["sweeps"]:
+        batch: dict[str, Any] = {}
+        for th in BATCH_GRID:
+            rows = []
+            for ti, lines in private["sweeps"].items():
+                turns = sweep.get(f"{ti}@{th:.2f}")
+                if turns is None:
+                    continue
+                ls = [Line(uuid.uuid4(), s, e, None, None, p, True) for s, e, p in lines]
+                rows.append(cluster_stats([(_overlap_person(ls, s, e), str(spk), (e - s) / 1000)
+                                           for s, e, spk in turns]))  # fmt: skip
+            batch[f"{th:.2f}"] = summarize_counts(rows)
+        result["count_batch"] = batch
+        result["count_batch_best"] = best_count(batch)
         _log("COUNT BATCH", {"best": result["count_batch_best"],
                              "now": settings.diarization_cluster_threshold,
-                             "sweep": result["count_batch"]})  # fmt: skip
+                             "sweep": batch})  # fmt: skip
 
-    # 4. models.
-    if models:
-        names = [current] + [n for n in CANDIDATES if n != current]
-        result["models"] = [run_model(n, settings, meetings) for n in names]
-        for row in result["models"]:
-            _log("MODEL", row)
+    # 4. models: the same protocol for each, with the host's speed and peak memory.
+    result["models"] = []
+    for name in parts.models():
+        if name == "sweep":
+            continue
+        row = {"model": name, "where": "r730",
+               "licence": CANDIDATES.get(name, ("", "see licenses/models.toml"))[1]}  # fmt: skip
+        metrics = parts.metrics.get(name) or {}
+        row |= {k: v for k, v in metrics.items() if isinstance(v, int | float)}
+        row["peak_memory_mb"] = metrics.get("peak_mb")
+        row |= protocol(parts, name, private, settings)
+        result["models"].append(row)
+        _log("MODEL", row)
     store(sessions, result)
     return result
+
+
+def _keep_cohort(settings: Settings, stem: str, cohort: np.ndarray | None) -> None:
+    """The production model's public cohort (LibriSpeech voices: no one at the
+    organization) cached for live matching's score normalization (`score_norm`)."""
+    if cohort is None or not len(cohort) or cohort.shape[1] < 2:
+        return
+    path = settings.voice_eval_dir / "cohort" / f"librispeech-{stem}.npy"
+    try:
+        if not path.is_file():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            np.save(path, cohort)
+    except OSError:
+        logger.warning("voice eval: the public cohort could not be cached")
 
 
 def _flat(prefix: str, data: object, out: dict[str, float]) -> None:
@@ -1105,5 +1138,6 @@ def store(sessions: sessionmaker[Session], result: dict[str, Any]) -> None:
 
 def handle(payload: dict[str, Any], sessions: sessionmaker[Session], storage: Storage,
            settings: Settings) -> None:  # fmt: skip
-    run(sessions, storage, settings, models=bool(payload.get("models", True)),
-        batch=bool(payload.get("batch", True)))  # fmt: skip
+    """The `voice_eval` stage (app worker, light): plan and queue the host's work."""
+    plan(sessions, storage, settings, models=bool(payload.get("models", True)),
+         batch=bool(payload.get("batch", True)))  # fmt: skip

@@ -122,6 +122,32 @@ files) and uses at most 16 threads. Revoke its token from the admin API
 token needs `token` (after removing the old line from `.env`), `secrets`, `deploy`,
 `configure`, `restart`.
 
+## The voice-model runner on the host (plan 10.60)
+
+The voice evals (`voice_diag`, the `voice_eval` model bake-off) load several
+speaker-embedding models; they never run in the 2 GB app container. The app only plans
+(times only) and scores (numpy); the user service `smriti-voice-host` on the R730 claims
+the work with its own service token (scope `voice`), fetches the tracks it needs while
+holding the lease, runs **each model in its own process** (its peak memory is reported
+per model) under the service's `MemoryMax`, and posts the embeddings back. The app keeps
+them sealed with `VOICE_EMBED_KEY` only until its `voice_score` stage reads them, and
+deletes them then, on failure or cancel, at worker start-up, with a meeting, and 24 hours
+after the job was queued whatever happens (CLAUDE.md, *Voice host*).
+
+```
+python scripts/voice_host_host.py token       # VOICE_HOST_TOKEN + VOICE_EMBED_KEY in .env (once)
+python scripts/eko_deploy.py secrets          # both into eko-deploy (the app keeps the token's hash)
+python scripts/indic_worker_host.py upload    # the committed code (shared checkout)
+python scripts/voice_host_host.py configure   # the host's .env.voice (through stdin)
+python scripts/voice_host_host.py install     # enable + start the service
+python scripts/voice_host_host.py status | logs | progress | restart | stop
+```
+
+Then queue a run with a one-time start-up action: `OPS_VOICE_DIAG_MEETINGS="<title>"`
+or `OPS_VOICE_EVAL=true`. `progress` shows the host's numbers (per model: load time,
+size, peak memory, real-time factor); the results are `VOICE DIAG …` / `VOICE EVAL …`
+log lines and an `eval_runs` row.
+
 ## One-time start-up actions
 
 `OPS_RETRANSCRIBE` (a secret, from `.env`) asks the next start to re-transcribe one

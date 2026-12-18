@@ -26,6 +26,7 @@ p0 = [
   "10.49", "10.50", "10.51", "10.52", "10.53",  # speaker separation on 2/12/26
   "10.54", "10.55", "10.56", "10.57",           # labelling mode and answer key
   "10.58",                                      # new speaker version (pyannote + open-set matching)
+  "10.60",                                      # voice models on the R730 host
   "4.11",                                           # transcription fallback
   "4.12", "4.13", "4.14", "4.15", "4.16", "4.17",   # open-source speech-to-text plan, speaker identification
   "5.8",                                            # development-only cloud providers
@@ -269,6 +270,7 @@ p0 = [
 "10.57" = { notes = "reports/2026-12-10-labelling-mode.md", outcome = "Separation and naming scored on the labelled stretch, wrong names counted", name = "Score speaker separation and naming on the labelled stretch" }
 "10.58" = { notes = "reports/2026-12-10-speaker-version-2-12-26.md", outcome = "2/12/26 speakers separated again with pyannote and matched, shown beside the current version", name = "Show a new speaker version of 2/12/26 with suggested names" }
 "10.59" = { notes = "reports/2026-12-10-voice-matching-diagnosis.md; reports/2026-12-14-voice-diag-memory.md", outcome = "Found why voice matching on 2/12/26 could not tell people apart, and a fixed version is on screen", name = "Find and fix why voice matching cannot tell people apart" }
+"10.60" = { notes = "reports/2026-12-18-voice-host.md", outcome = "Voice tests run on the big server, never in the live app, with each model's memory known", name = "Run the heavy voice tests on the R730 server, not in the live app" }
 
 # Phase 11
 "11.1" = { name = "Question-answering assistant built on the recorded AI steps", notes = "reports/2026-11-22-qa-agent.md" }

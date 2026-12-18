@@ -170,6 +170,12 @@ def delete_meeting(
     counts["questions"] = _delete(
         db, "DELETE FROM qa_questions WHERE id = ANY(CAST(:questions AS uuid[]))", p
     )
+    # 10.60: voice jobs holding this meeting's speech stop; their temporary embeddings
+    # go right after the commit (the cleanup fallback is every minute's purge).
+    from smriti_backend.voice_host.service import stop_for_meeting
+
+    voice_folders = stop_for_meeting(db, cid)
+    counts["voice_jobs"] = len(voice_folders)
     counts["jobs"] = _delete(
         db,
         "DELETE FROM jobs WHERE status <> 'running' AND (conversation_id = :cid OR "
@@ -235,6 +241,8 @@ def delete_meeting(
     prefix = storage_prefix(cid)
     get_job_queue().enqueue(PURGE_STAGE, {"prefix": prefix}, session=db)
     _purge_after_commit(db, prefix)
+    for voice_folder in voice_folders:
+        _purge_after_commit(db, voice_folder)
 
     # The one lasting trace: who deleted which meeting id, when. No title, no text.
     details: dict[str, Any] = {"meeting_id": str(cid)}

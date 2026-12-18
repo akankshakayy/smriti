@@ -260,6 +260,19 @@ class Settings(BaseSettings):
     voice_eval_threads: int = Field(default=4, ge=1)
     voice_eval_model_seconds: float = Field(default=5400.0, gt=0)
     voice_target_wrong_rate: float = Field(default=0.02, gt=0, lt=1)
+    # 10.60: voice_eval / voice_diag run their voice models on the R730 host
+    # (`python -m smriti_worker voice-host`, service token of scope `voice` from
+    # VOICE_HOST_TOKEN), never in the app. The host's embeddings are temporary working
+    # data: AES-256-GCM sealed with VOICE_EMBED_KEY (32 bytes of base64, NOT the
+    # voiceprint key) until the scoring stage reads them, then deleted; deleted too on
+    # failure, cancel, start-up, meeting deletion and after VOICE_EMBED_MAX_HOURS
+    # whatever happens.
+    voice_host_token: SecretStr | None = None
+    voice_embed_key: SecretStr | None = None
+    voice_embed_max_hours: float = Field(default=24.0, gt=0, le=24.0)
+    # The host runner: the app's URL, threads per model, models measured per run.
+    voice_host_app_url: str = ""
+    voice_host_threads: int = Field(default=8, ge=1)
     # Seconds after start-up before it runs (the previous release is gone by then).
     ops_delay_seconds: float = Field(default=300.0, ge=0)
     # sarvam: the API key (git-ignored .env, like every secret), base URL, model and
