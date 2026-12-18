@@ -1088,3 +1088,53 @@ def test_an_outage_alerts_admins_once_and_says_when_it_is_back(
         (str(world["eko_meeting"]), "worker_down", False)
     ]
     assert "Weekly sync" not in json.dumps(rows)
+
+
+def test_the_one_time_action_reruns_unedited_fallback_meetings_only(
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    queue: PostgresJobQueue,
+) -> None:
+    from smriti_backend.speaker_id.models import SpeakerEdit, SpeakerEditKind
+
+    untouched = meeting(sessions, storage, world["alice"].id, "Fallback A")
+    edited = meeting(sessions, storage, world["alice"].id, "Fallback B")
+    with sessions.begin() as db:
+        for cid in (untouched, edited):
+            db.add(
+                Transcript(
+                    conversation_id=cid,
+                    kind=TranscriptKind.RAW_ASR,
+                    provider="faster_whisper",
+                    fallback_reason="worker_down",
+                )
+            )
+        db.flush()
+        raw_b = db.scalars(
+            select(Transcript.id).where(Transcript.conversation_id == edited)
+        ).first()
+        db.add(
+            SpeakerEdit(
+                transcript_id=raw_b,
+                conversation_id=edited,
+                speaker_label="Speaker 1",
+                kind=SpeakerEditKind.UNKNOWN,
+                edited_by=world["alice"].id,
+            )
+        )
+    request = json.dumps({"fallbacks": True, "providers": ["indic_worker"]})
+    settings = get_settings().model_copy(
+        update={"ops_retranscribe": request, "asr_providers": ("indic_worker", "faster_whisper")}
+    )
+    outcome = json.loads(ops_retranscribe(sessions, queue, settings))
+    assert outcome == {
+        "fallback_meetings": 2,
+        "queued": [str(untouched)],
+        "skipped": [str(edited)],
+    }
+    with sessions() as db:
+        [job] = db.scalars(select(Job).where(Job.stage == "transcribe")).all()
+        assert job.payload["conversation_id"] == str(untouched)
+        assert job.payload["providers"] == ["indic_worker"] and job.payload["replaces"]
+    assert ops_retranscribe(sessions, queue, settings) == "already done"
