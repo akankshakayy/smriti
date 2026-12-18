@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { ConversationStatus, StageName, StageStatus } from "../api/types";
 import { formatDateTime } from "../lib/format";
 import { PROVIDER_LABEL, STAGE_LABEL, troubledStages } from "../lib/status";
+import { IndicWaiting } from "./IndicWaiting";
 import { ErrorAlert } from "./ui";
 
 type Retry = (stage: StageName, providers?: string[]) => Promise<void>;
@@ -15,18 +16,31 @@ export function PipelineProblems({
   status,
   canRetry,
   onRetry,
+  onChanged,
 }: {
   status: ConversationStatus | undefined;
   canRetry: boolean;
   onRetry: Retry;
+  /** After another model was chosen for a meeting waiting for the Indic worker. */
+  onChanged?: () => void;
 }) {
   const stages = troubledStages(status);
-  if (!stages.length) return null;
+  if (!stages.length || !status) return null;
   return (
     <>
-      {stages.map((s) => (
-        <StageProblem key={s.stage} stage={s} canRetry={canRetry} onRetry={onRetry} providers={status?.providers ?? []} />
-      ))}
+      {stages.map((s) =>
+        s.stage === "transcribe" && s.state === "pending" && s.waiting_for === "indic_worker" ? (
+          <IndicWaiting
+            key={s.stage}
+            stage={s}
+            conversationId={status.conversation_id}
+            canChoose={canRetry}
+            onChosen={() => onChanged?.()}
+          />
+        ) : (
+          <StageProblem key={s.stage} stage={s} canRetry={canRetry} onRetry={onRetry} providers={status.providers ?? []} />
+        ),
+      )}
     </>
   );
 }

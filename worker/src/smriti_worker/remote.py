@@ -3,8 +3,11 @@
 `delegate`: called by the `transcribe` stage. When `indic_worker` comes first in the
 chain, the meeting belongs to the operator organization (the Indic-Transcribe licence
 allows Eko's own use only) and a worker of that organization is alive, it queues the
-remote `transcribe_indic` job and the local job ends there. Otherwise indic_worker is
-recorded as skipped with its reason and the rest of the chain runs here.
+remote `transcribe_indic` job and the local job ends there. With ASR_FALLBACK_MODE=wait
+(the default, 10.61) it is queued even while the worker is down: the meeting waits
+for it and its page says so and offers another model now (no silent fallback).
+Otherwise indic_worker is recorded as skipped with its reason and the rest of the
+chain runs here.
 `indic_worker` later in a chain is never used locally (it is not a local recognizer).
 """
 
@@ -52,7 +55,10 @@ def delegate(
             return Plan(False, local)
         if meeting.organization_id != operator(db).id:
             reason = "not_licensed"  # self-hosting for Eko's own use only
-        elif not worker_alive(db, meeting.organization_id, settings):
+        elif (
+            not worker_alive(db, meeting.organization_id, settings)
+            and settings.asr_fallback_mode == "auto"
+        ):
             reason = "worker_down"
         else:
             job_id = queue_remote(

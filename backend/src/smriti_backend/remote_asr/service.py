@@ -238,6 +238,10 @@ def hand_over_stale(db: Session, queue: JobQueue, settings: Settings) -> int:
             # its `transcribe` job at the end runs as usual.
             hand_over(db, queue, job, "worker_down", fallback=False)
             continue
+        if settings.asr_fallback_mode == "wait":
+            # 10.61: no silent fallback. The meeting waits for the worker; a person
+            # may choose another model now on its page.
+            continue
         hand_over(db, queue, job, "worker_down")
         handed += 1
     # The hard time limit applies to remote jobs too: the worker hears it at its next

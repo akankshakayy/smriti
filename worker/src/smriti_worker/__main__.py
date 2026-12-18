@@ -29,6 +29,7 @@ from smriti_backend.actions.status import local_today
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.killswitch.service import AI_STAGES, ai_enabled
+from smriti_backend.remote_asr.health import check_workers
 from smriti_backend.remote_asr.service import REMOTE_STAGES, hand_over_stale
 from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id.calibration import ensure_weekly_job as ensure_weekly_calibration
@@ -83,6 +84,10 @@ def _run() -> None:
             last_handover[0] = now
             with sessions.begin() as db:
                 hand_over_stale(db, get_job_queue(), settings)
+            # 10.61: an Indic worker that stopped calling in (or came back) is an
+            # outage: admins are alerted, the app shows a banner.
+            with sessions.begin() as db:
+                check_workers(db, settings)
             # 10.60: temporary voice embeddings past their use or 24 hours go.
             with sessions.begin() as db:
                 purge_stale(db, get_storage(), settings)

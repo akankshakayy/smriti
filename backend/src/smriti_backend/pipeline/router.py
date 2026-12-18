@@ -27,6 +27,9 @@ from smriti_backend.pipeline.status import (
     pipeline_state,
     stage_status,
 )
+from smriti_backend.remote_asr.health import health
+from smriti_backend.remote_asr.service import REMOTE_STAGE
+from smriti_backend.settings import Settings
 
 router = APIRouter(tags=["pipeline"])
 
@@ -43,9 +46,11 @@ class StageOut(BaseModel):
     next_attempt_at: datetime | None
     started_at: datetime | None
     finished_at: datetime | None
-    # "ai_usage_limit": waiting for the AI provider's usage limit to reset (10.19).
+    # "ai_usage_limit": waiting for the AI provider's usage limit to reset (10.19);
+    # "indic_worker": waiting for the Indic worker, down since `waiting_since` (10.61).
     waiting_for: str | None = None
     waiting_until: datetime | None = None
+    waiting_since: datetime | None = None
 
 
 class PipelineStatusOut(BaseModel):
@@ -61,15 +66,28 @@ def _status(
     db: DbSession,
     user: CurrentUser,
     conversation: ViewableConversation,
-    providers: tuple[str, ...] = (),
+    settings: Settings,
 ) -> PipelineStatusOut:
     jobs = latest_jobs(db, user, conversation.id)
     stages = [stage_status(stage, jobs.get(stage)) for stage in STAGES]
+    out = [StageOut(**vars(s)) for s in stages]
+    for stage in out:
+        # 10.61: a transcription waiting for a worker that is down says so.
+        if (
+            stage.stage == "transcribe"
+            and stage.job_stage == REMOTE_STAGE
+            and stage.state == StageState.PENDING
+            and stage.waiting_for is None
+        ):
+            h = health(db, conversation.organization_id, settings)
+            if h.state == "down":
+                stage.waiting_for = "indic_worker"
+                stage.waiting_since = h.down_since
     return PipelineStatusOut(
         conversation_id=conversation.id,
         state=pipeline_state(conversation.recording_completed_at is not None, stages),
-        stages=[StageOut(**vars(s)) for s in stages],
-        providers=list(providers),
+        stages=out,
+        providers=list(settings.asr_selectable),
     )
 
 
@@ -82,7 +100,7 @@ def get_status(
     request: Request,
 ) -> PipelineStatusOut:
     """Each stage's state, attempts and last error; poll while `state` is running."""
-    out = _status(db, user, conversation, settings.asr_selectable)
+    out = _status(db, user, conversation, settings)
     record(
         db,
         actor_id=user.id,
@@ -236,6 +254,6 @@ def retry_stage(
         request=request,
     )
     db.flush()
-    out = _status(db, user, conversation, settings.asr_selectable)
+    out = _status(db, user, conversation, settings)
     db.commit()
     return out

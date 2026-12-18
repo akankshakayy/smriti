@@ -73,7 +73,9 @@ describe("Meeting page tabs", () => {
     // Secondary details are collapsed under "Details".
     const details = screen.getByText("Details").closest("details")!;
     expect(details).not.toHaveAttribute("open");
-    expect(within(details).getByText("Transcribed with indic_worker")).toBeInTheDocument();
+    // 10.61: the model that made the transcript is shown on the page, not in Details.
+    expect(within(details).queryByText(/Transcript: /)).toBeNull();
+    expect(screen.getByText("Transcript: Indic-Transcribe (on premises)")).toBeInTheDocument();
 
     await user.click(within(tabs).getByRole("tab", { name: /^Decisions/ }));
     expect(screen.getByText("Keep the price.")).toBeInTheDocument();

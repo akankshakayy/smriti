@@ -257,6 +257,33 @@ export interface FallbackMeeting {
   allowed_for_cloud: boolean;
 }
 
+// Choosing the speech recognizer (10.61): no silent fallback.
+export interface TranscriptionModel {
+  provider: string;
+  label: string;
+  available: boolean;
+  default: boolean;
+  reason: string | null;
+  down_since: string | null;
+  cloud: boolean;
+}
+
+export const transcriptionModels = (id: string) =>
+  request<TranscriptionModel[]>(`/conversations/${id}/transcription/models`);
+
+export const useTranscriptionModel = (id: string, provider: string) =>
+  request<{ conversation_id: string; job_id: string; provider: string; cancelled_jobs: number }>(
+    `/conversations/${id}/transcription/use-model`,
+    { method: "POST", json: { provider } },
+  );
+
+export interface TranscriptionHealth {
+  indic_worker: "up" | "down" | "not_used";
+  down_since: string | null;
+}
+
+export const transcriptionHealth = () => request<TranscriptionHealth>("/transcription/health");
+
 export const listFallbackMeetings = () => request<FallbackMeeting[]>("/admin/fallback-meetings");
 
 export const retranscribeMany = (ids: string[] | null) =>

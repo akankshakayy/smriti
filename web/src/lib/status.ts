@@ -55,7 +55,7 @@ export function troubledStages(jobs: ConversationStatus | undefined): StageStatu
 
 /** Speech recognizers by name, as people read them. */
 export const PROVIDER_LABEL: Record<string, string> = {
-  indic_worker: "Indic worker (on premises)",
+  indic_worker: "Indic-Transcribe (on premises)",
   faster_whisper: "Whisper (on premises)",
   sarvam: "Sarvam (cloud, dev only)",
 };
