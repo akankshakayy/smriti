@@ -13,6 +13,7 @@ AI_STAGES = frozenset(
         "evaluate_summary",
         "index",
         "answer_question",
+        "assistant_reply",
         "extract_actions",
         "follow_up",
         "llm_compare",

@@ -153,6 +153,9 @@ eval-sync-pull: .env
 # docs/Task_Tracker_User_Manual.docx. `tracker` rebuilds the rows from the plan sheet
 # (docs/Smriti_Project_Plan.xlsx) and docs/task_tracker_text.toml, keeping Reviewer and
 # Review Result; `tracker-check` must pass before any commit that touches the tracker.
+app-guide: ## Regenerate docs/app-guide.md from the assistant's guide (plan 11.7)
+	cd backend && uv run python -c "from smriti_backend.assistant.guide import render_markdown; open('../docs/app-guide.md', 'w').write(render_markdown())"
+
 tracker:
 	uv run python scripts/task_tracker.py generate
 	uv run python scripts/task_tracker.py check --quiet

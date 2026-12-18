@@ -11,6 +11,7 @@ import { useAuth, useUser } from "../auth/AuthContext";
 import { formatDateTime, initials, setDisplayTimeZone } from "../lib/format";
 import { useShortcuts } from "../lib/useShortcuts";
 import { CloudBadge } from "./CloudBadge";
+import { AssistantPanel } from "./AssistantPanel";
 import { GlobalSearch } from "./GlobalSearch";
 import { Toaster } from "./Toaster";
 import { tourKey, WelcomeTour } from "./WelcomeTour";
@@ -246,6 +247,7 @@ export function Layout() {
 
       <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
       <Toaster />
+      <AssistantPanel />
       {tour && <WelcomeTour onClose={closeTour} />}
 
       {/* Phones (14.10): the main pages one thumb away; everything else in the menu. */}

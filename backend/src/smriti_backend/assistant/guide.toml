@@ -1,0 +1,328 @@
+# The app guide (plan 11.7): what the Smriti Assistant explains the app from.
+#
+# One [[section]] per page (route = the web app's route; a test checks that every route
+# in web/src/App.tsx has exactly one page section and that no section names a route
+# that does not exist) and per task done on a page (route = the page it is done on).
+# `docs/app-guide.md` is generated from this file (`make app-guide`; the test fails
+# when it is stale). Write what the app does today, in plain words; no meeting data.
+# `who`: everyone | owner_or_editor | owner | admin.
+
+[[section]]
+id = "home"
+route = "/"
+page = true
+title = "My Smriti (home)"
+who = "everyone"
+keywords = ["home", "my day", "today", "blockers", "to confirm", "commitments", "mera din", "aaj", "होम", "मेरा दिन"]
+body = """
+My Smriti is the first page after you sign in. It shows:
+- My day: open action points assigned to you, due today or this week, overdue, and deadlines Smriti set that wait for your acceptance.
+- Blockers: what your work waits on, and whose work waits on yours.
+- To confirm: speakers to name in your meetings, proposed status updates and approvals waiting for you.
+- Meetings you own or attended, and your commitments.
+The Ask box at the top answers questions about your own meetings.
+"""
+
+[[section]]
+id = "meetings"
+route = "/conversations"
+page = true
+title = "Meetings"
+who = "everyone"
+keywords = ["meetings", "list", "all meetings", "find a meeting", "meeting list", "meetings kahan", "मीटिंग", "मीटिंग्स"]
+body = """
+Meetings lists every meeting you can open: yours and the ones shared with you. Open one to see its transcript, summary and action points. Use New meeting to start one.
+"""
+
+[[section]]
+id = "record"
+route = "/conversations"
+title = "Record a meeting in the room"
+who = "everyone"
+keywords = ["record", "recording", "start recording", "new meeting", "in room", "microphone", "mic", "record kaise", "recording shuru", "रिकॉर्ड", "रिकॉर्डिंग"]
+body = """
+1. Open Meetings and choose New meeting.
+2. Give it a title, choose In the room, and add who is in it (you are added).
+3. Confirm the recording notice: everyone in the room must know it is recorded.
+4. Pick the microphone and start. A red dot and the time show while it records; you can stop at any time.
+Audio is saved every 10 seconds, so a crash loses at most a few seconds. When you stop, Smriti transcribes it, labels the speakers and writes the summary and action points.
+Online meetings (computer sound plus microphone) need the Smriti desktop app; the browser records in-room meetings only.
+"""
+
+[[section]]
+id = "upload"
+route = "/conversations"
+title = "Add an audio file to a meeting"
+who = "everyone"
+keywords = ["upload", "audio file", "add audio", "file upload", "upload kaise", "अपलोड"]
+body = """
+Create the meeting with New meeting, then upload its audio file on the meeting's page. A finished recording can also be continued later (Continue recording / add audio on the meeting page): the new part is joined after the old one.
+"""
+
+[[section]]
+id = "meeting"
+route = "/conversations/:id"
+page = true
+title = "A meeting's page"
+who = "everyone"
+keywords = ["meeting page", "transcript", "summary", "decisions", "tabs", "details", "model", "transcript kis model se", "ट्रांसक्रिप्ट", "सारांश"]
+body = """
+The transcript is the main view. The tabs give Summary, Decisions, Commitments, Action points, Speakers and (for the owner) Metrics. Every summary item cites the lines it comes from: tap a citation to jump to that moment. Items the checker could not confirm are hidden; "check this" marks partly supported ones. Missing owners and deadlines say "unknown".
+The header shows which model made the current transcript (for example Indic-Transcribe). Details shows the processing steps and lets the owner stop processing.
+"""
+
+[[section]]
+id = "transcript"
+route = "/conversations/:id"
+title = "Read and correct the transcript"
+who = "owner_or_editor"
+keywords = ["correct", "edit transcript", "wrong word", "unclear", "roman", "english", "translation", "galat", "sudharna", "सुधार", "गलत शब्द"]
+body = """
+Owners and editors can correct a line: the original stays and your correction is shown instead. Underlined words were heard with low confidence. Lines marked [unclear] are never used as evidence; "Show what the model heard" shows the text anyway.
+Choose the view: Roman letters (default), the original script, or an English machine translation (made only when someone asks).
+"""
+
+[[section]]
+id = "indic_waiting"
+route = "/conversations/:id"
+title = "Waiting for Indic-Transcribe, or choosing another model"
+who = "owner_or_editor"
+keywords = ["indic down", "waiting", "whisper", "fallback", "another model", "transcription stuck", "model badlo", "इंडिक"]
+body = """
+When the Indic worker is down, a meeting waits for Indic-Transcribe and its page says so; nothing switches model on its own. Owners and editors can keep waiting (recommended) or choose Use another model now: only models that can run now can be chosen, the others say why. A banner on every page says when Indic-Transcribe is down.
+"""
+
+[[section]]
+id = "speakers"
+route = "/conversations/:id"
+title = "Name the speakers"
+who = "owner_or_editor"
+keywords = ["speaker", "speakers", "name speaker", "who said", "suggestion", "not enrolled", "merge", "split", "speaker ka naam", "kaun bola", "स्पीकर", "नाम"]
+body = """
+Open the Speakers tab. Each speaker ("Speaker 1", ...) can be named: pick a person, type a name, accept or reject Smriti's suggestion, mark them as unknown or as Not enrolled (a real person without a voiceprint). You can merge two speakers, split lines into a new speaker, or move a single line. Smriti suggests a name only when the voice match is clear; it never names anyone on its own.
+Re-identify speakers runs speaker separation again with a number of speakers you give; names you already decided are kept.
+"""
+
+[[section]]
+id = "attendees"
+route = "/conversations/:id"
+title = "Who attended"
+who = "owner_or_editor"
+keywords = ["attendees", "who attended", "add attendee", "participants", "kaun tha", "उपस्थित"]
+body = """
+The Attendees card lists who was in the meeting. Owners and editors add or remove people; speaker matching then compares voices with the enrolled attendees.
+"""
+
+[[section]]
+id = "label"
+route = "/conversations/:id/label"
+page = true
+title = "Labelling mode (answer key)"
+who = "owner_or_editor"
+keywords = ["labelling", "label lines", "answer key", "who spoke each line", "labelling mode"]
+body = """
+Labelling mode (from the Speakers tab) lets owners and editors mark who said each line: a person, a guest, overlap or unsure. Every save is a new version. Smriti scores its speaker separation and naming against it and can learn enrolled people's voices from it.
+"""
+
+[[section]]
+id = "share"
+route = "/conversations/:id"
+title = "Share a meeting"
+who = "owner"
+keywords = ["share", "give access", "viewer", "editor", "remove access", "share kaise", "शेयर"]
+body = """
+On the meeting's page the owner finds Share: search for a person in your organization and choose Viewer (read) or Editor (also correct and name speakers). Remove someone with the cross next to their name. Admins cannot read meetings by default.
+"""
+
+[[section]]
+id = "delete"
+route = "/conversations/:id"
+title = "Delete a meeting"
+who = "owner"
+keywords = ["delete", "remove meeting", "delete meeting", "hatao", "डिलीट"]
+body = """
+Only the owner can delete a meeting, from its page, after typing its title. Everything about it is removed. Your organization may require an admin's approval first.
+"""
+
+[[section]]
+id = "actions"
+route = "/actions"
+page = true
+title = "Action points"
+who = "everyone"
+keywords = ["action points", "tasks", "todo", "deadline", "overdue", "assignee", "status", "kaam", "task kaise", "एक्शन पॉइंट", "काम"]
+body = """
+Action points shows mine, all I can see, or by meeting, with filters by status. Each shows its assignees and their own status (set yours: pending, in progress, blocked, done), the deadline and where it came from:
+- Stated: said in the meeting (with the quote).
+- Set by Smriti – please accept: a suggested deadline that is not binding until you accept or change it.
+- Changed by a person.
+Overdue is shown only for binding deadlines. Proposed updates found in later meetings wait for you to confirm or reject them. Each item links to the moment it was said.
+"""
+
+[[section]]
+id = "deadline"
+route = "/actions"
+title = "Accept or change a deadline"
+who = "everyone"
+keywords = ["accept deadline", "change deadline", "due date", "set by smriti", "deadline badlo", "डेडलाइन"]
+body = """
+A deadline Set by Smriti waits for the assignee: choose Accept (it becomes binding) or Change (pick a new date). Only stated or accepted deadlines can make anything overdue.
+"""
+
+[[section]]
+id = "search"
+route = "/search"
+page = true
+title = "Search transcripts"
+who = "everyone"
+keywords = ["search", "find", "keyword", "word", "dhundo", "dhundhna", "khojo", "khojna", "shabd", "खोज", "खोजें", "खोजना", "ढूंढें", "ढूँढें", "शब्द"]
+body = """
+Search finds words in the transcripts you can open, in any script (Devanagari or Roman), with filters for date, speaker, person and meeting. Press / or Ctrl+K anywhere for quick search.
+"""
+
+[[section]]
+id = "ask"
+route = "/ask"
+page = true
+title = "Ask a question about meetings"
+who = "everyone"
+keywords = ["ask", "question", "q&a", "answer", "puchho", "sawal", "सवाल", "पूछो"]
+body = """
+Ask answers questions about meetings you can open, citing the lines it used. If the meetings do not say, it answers "unknown". You can turn sources such as the glossary or pinned meetings off.
+"""
+
+[[section]]
+id = "inbox"
+route = "/inbox"
+page = true
+title = "Inbox"
+who = "everyone"
+keywords = ["inbox", "notifications", "approvals", "alerts", "suchna", "सूचना"]
+body = """
+Inbox has your notifications, proposed action point updates you may decide, and approvals waiting for you. Mute kinds of notifications in Settings > Notifications (safety notices stay on).
+"""
+
+[[section]]
+id = "voice"
+route = "/voice"
+page = true
+title = "Enroll your voice"
+who = "everyone"
+keywords = ["voice", "enroll", "voiceprint", "record my voice", "voice enrollment", "awaaz", "आवाज़", "आवाज"]
+body = """
+Voice enrollment is optional and needs your consent. On My voice, read the consent, then talk freely for about 40 seconds (at least 30 seconds of speech) while the meter shows your level. Smriti checks the recording (long enough, not too quiet, loud or noisy), lets you play it back, and keeps only a voiceprint, never the audio. You can add a second recording from another device, see the history, go back to an earlier version, or delete it at any time.
+"""
+
+[[section]]
+id = "settings"
+route = "/settings"
+page = true
+title = "Settings"
+who = "everyone"
+keywords = ["settings", "preferences", "setting", "सेटिंग"]
+body = """
+Settings has Profile, Notifications, Voice, Privacy and data, Sessions, Help and (for admins) Admin.
+"""
+
+[[section]]
+id = "settings_section"
+route = "/settings/:section"
+page = true
+title = "A settings section"
+who = "everyone"
+keywords = ["profile", "photo", "name", "time zone", "theme", "dark mode", "summary language", "export", "sessions", "sign out", "help", "shortcuts", "feedback"]
+body = """
+- Profile (/settings/profile): name, photo, summary language, time zone, start page and theme.
+- Notifications (/settings/notifications): mute kinds of notifications.
+- Voice (/settings/voice): your voice enrollment.
+- Privacy and data (/settings/privacy): download your data and see what you share.
+- Sessions (/settings/sessions): where you are signed in; sign out one or all.
+- Help (/settings/help): the guide, keyboard shortcuts, the welcome tour and Send feedback.
+"""
+
+[[section]]
+id = "admin_status"
+route = "/admin/status"
+page = true
+title = "Status (admins)"
+who = "admin"
+keywords = ["status", "health", "worker", "indic worker", "backup", "system status"]
+body = """
+Status shows the system's health: database, storage, workers (including the Indic worker), backups, which recognizer transcribed recent meetings and credit use.
+"""
+
+[[section]]
+id = "admin_performance"
+route = "/admin/performance"
+page = true
+title = "Performance (admins)"
+who = "admin"
+keywords = ["performance", "dashboard", "cost", "speed", "metrics", "evaluations"]
+body = """
+Performance shows numbers only: transcription and AI speed, cost in rupees, pipeline health and evaluation results over time.
+"""
+
+[[section]]
+id = "admin_organization"
+route = "/admin/organization"
+page = true
+title = "Organization (admins)"
+who = "admin"
+keywords = ["organization", "logo", "brand", "summary language", "retention", "organisation"]
+body = """
+Organization holds your organization's name and logo, admin e-mails, summary language and retention days.
+"""
+
+[[section]]
+id = "admin_voice"
+route = "/admin/voice-enrollment"
+page = true
+title = "Voice enrollment status (admins)"
+who = "admin"
+keywords = ["voice enrollment status", "who enrolled", "remind", "enrollment reminder"]
+body = """
+Voice enrollment shows who has enrolled, when and with what quality (status only, never a voice), and lets admins send a reminder once a day.
+"""
+
+[[section]]
+id = "admin_users"
+route = "/admin/users"
+page = true
+title = "People and roles (admins)"
+who = "admin"
+keywords = ["users", "invite", "add people", "role", "make admin", "deactivate", "set password link", "invite kaise", "इनवाइट"]
+body = """
+Admins invite colleagues (one or many by name and e-mail) and get a one-time set-password link to send them; no admin ever types a password. Change roles here; nobody changes their own role, and making someone an admin may need a second admin's approval.
+"""
+
+[[section]]
+id = "set_password"
+route = "/set-password"
+page = true
+title = "Set your password"
+who = "everyone"
+keywords = ["set password", "password link", "forgot password", "password"]
+body = """
+Open the one-time link an admin sent you and choose your password. A link works once and expires; ask an admin for a new one if needed.
+"""
+
+[[section]]
+id = "google_signin"
+route = "/signin/google"
+page = true
+title = "Sign in with Google"
+who = "everyone"
+keywords = ["google", "sign in", "login", "log in"]
+body = """
+Sign in with your organization's Google account. Sessions end after 8 hours.
+"""
+
+[[section]]
+id = "assistant"
+route = "/"
+title = "The Smriti Assistant"
+who = "everyone"
+keywords = ["assistant", "help", "what can you do", "madad", "मदद"]
+body = """
+The assistant (the button at the bottom of every page) explains how the app works, in English, Hindi or Hinglish, with links to the right page. It answers from this guide only and says when it does not know.
+"""

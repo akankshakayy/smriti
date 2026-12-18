@@ -8,6 +8,7 @@ python -m smriti_eval asr-turns [--turns reference]  # whole-track pieces vs per
 python -m smriti_eval asr-draft <conversation id> <sample name>   # draft a sample from Smriti
 python -m smriti_eval qa                          # score search on the question golden set
 python -m smriti_eval answers                     # score the Q&A agent's cited answers (real LLM)
+python -m smriti_eval assistant                   # score the Smriti Assistant (real LLM, 11.11)
 python -m smriti_eval actions                     # score action point extraction and follow-up
 python -m smriti_eval golden-pack                 # draft packs for meetings in golden/selected.txt
 python -m smriti_eval all                         # every suite (make eval)
@@ -267,6 +268,33 @@ def _answers(include_drafts: bool) -> int:
     print(answer_eval.format_table(result))
     print()
     _store(path)
+    return 0
+
+
+def _assistant() -> int:
+    from dataclasses import replace
+
+    from smriti_backend.agent.harness import AgentLimits
+    from smriti_backend.assistant.agent import HelpAgent
+    from smriti_backend.db import get_sessionmaker
+    from smriti_backend.llm import get_gateway
+    from smriti_eval import assistant_eval
+
+    sessions, gateway = get_sessionmaker(), get_gateway()
+    result, path = assistant_eval.run(
+        assistant_eval.load(),
+        sessions,
+        # The per-person hourly rate is for people; the eval account asks 60+ at once.
+        HelpAgent(
+            sessions,
+            gateway,
+            limits=replace(AgentLimits.from_settings(), runs_per_user_per_hour=10_000),
+        ),
+        model=gateway.model_name,
+        provider=gateway.provider,
+    )
+    print(json.dumps(result["totals"], indent=2))
+    print(f"saved {path}")
     return 0
 
 
@@ -570,6 +598,7 @@ def main() -> int:
     answers = commands.add_parser("answers", help="score the Q&A agent's cited answers")
     answers.add_argument("--include-drafts", action="store_true", help="also score drafts")
     acts = commands.add_parser("actions", help="score action point extraction and follow-up")
+    assist = commands.add_parser("assistant", help="score the Smriti Assistant (real LLM)")
     acts.add_argument("--include-drafts", action="store_true", help="also score drafts")
     pack = commands.add_parser(
         "golden-pack", help="draft golden packs for meetings in selected.txt"
@@ -582,7 +611,7 @@ def main() -> int:
     every.add_argument("--include-drafts", action="store_true")
     every.add_argument("--asr-provider", action="append", choices=all_asr_providers())
     every.add_argument("--diarizer", choices=DIARIZERS, help="default: sherpa-onnx")
-    for sub in (answers, acts, pack, every):
+    for sub in (answers, acts, assist, pack, every):
         sub.add_argument(
             "--llm-provider", choices=LLM_PROVIDERS, help="instead of LLM_PROVIDER (compare)"
         )
@@ -705,6 +734,8 @@ def _dispatch(args: argparse.Namespace) -> int:
             return _answers(args.include_drafts)
         if args.command == "actions":
             return _actions(args.include_drafts)
+        if args.command == "assistant":
+            return _assistant()
         if args.command == "enhance-eval":
             from smriti_eval.enhance_eval import run as run_enhance
 
