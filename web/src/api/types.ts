@@ -238,6 +238,8 @@ export interface StageStatus {
   stage: StageName;
   state: StageState;
   job_id: string | null;
+  /** The job that stands for the stage, e.g. transcribe_indic for transcribe. */
+  job_stage?: string | null;
   attempts: number;
   max_attempts: number | null;
   /** Exception type and message of the last attempt, when it failed or is being retried. */
@@ -247,6 +249,8 @@ export interface StageStatus {
   finished_at: string | null;
   /** "ai_usage_limit": waiting for the AI provider's usage limit to reset, until `waiting_until`. */
   waiting_for?: string | null;
+  /** "indic_worker": the Indic worker is down since `waiting_since` (10.61). */
+  waiting_since?: string | null;
   waiting_until?: string | null;
 }
 

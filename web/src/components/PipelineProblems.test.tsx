@@ -170,7 +170,7 @@ describe("a stopped stage", () => {
     expect(card).toHaveTextContent(/Everything done before it is kept/);
     expect(card).not.toHaveTextContent(/attempt/);
     await userEvent.selectOptions(screen.getByLabelText("Speech recognizer"), "indic_worker");
-    expect(screen.getByRole("option", { name: "Indic worker (on premises)" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Indic-Transcribe (on premises)" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /Start again/ }));
     expect(onRetry).toHaveBeenCalledWith("transcribe", ["indic_worker"]);
   });

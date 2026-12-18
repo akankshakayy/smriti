@@ -137,7 +137,15 @@ Environment=OMP_NUM_THREADS={THREADS} MKL_NUM_THREADS={THREADS} PYTHONUNBUFFERED
 ExecStart=%h/{REMOTE}/.venv/bin/python -m smriti_worker indic-worker
 Restart=always
 RestartSec=30
-Nice=10
+# Transcription has priority on the R730 over every other Smriti host service (the
+# voice host runs at CPUWeight 20, Nice 19): CPU, I/O and a memory floor.
+Nice=0
+CPUWeight=1000
+IOWeight=1000
+CPUQuota=800%
+MemoryLow=8G
+MemoryMax=16G
+MemorySwapMax=4G
 
 [Install]
 WantedBy=default.target

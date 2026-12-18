@@ -47,6 +47,7 @@ from smriti_backend.orgs.models import Organization
 from smriti_backend.pii.models import PiiScreening, PiiSpan
 from smriti_backend.qa.models import Question, QuestionSource
 from smriti_backend.recordings.models import AudioTrack, TrackChunk
+from smriti_backend.remote_asr.health import TranscriptionWorkerOutage
 from smriti_backend.remote_asr.models import ServiceToken
 from smriti_backend.scripts_view.models import SegmentScript, TranscriptViewChoice
 from smriti_backend.search.models import SearchChunk
@@ -77,6 +78,7 @@ __all__ = [
     "SegmentScript",
     "TranscriptViewChoice",
     "ServiceToken",
+    "TranscriptionWorkerOutage",
     "VoiceEnrollmentEvent",
     "EnrollInvite",
     "MeetingAttendee",

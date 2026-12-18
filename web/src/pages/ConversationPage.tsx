@@ -43,7 +43,7 @@ import { MeetingRecorder } from "../components/MeetingRecorder";
 import { UploadPanel } from "../components/UploadPanel";
 import { Empty, ErrorAlert, Loading, StatusPill } from "../components/ui";
 import { formatDateTime } from "../lib/format";
-import { displayStatus, hasText, MEETING_LABEL, pipelineStatus, shouldPoll, stageOf } from "../lib/status";
+import { displayStatus, hasText, MEETING_LABEL, pipelineStatus, PROVIDER_LABEL, shouldPoll, stageOf } from "../lib/status";
 import { useAsync, useInterval } from "../lib/useAsync";
 import { usePageTitle } from "../lib/title";
 import { toast, toastError } from "../lib/toast";
@@ -268,6 +268,12 @@ export function ConversationPage() {
           <span aria-hidden>·</span>
           <span>{formatDateTime(c.created_at)}</span>
           {c.owner_id !== user.id && <span className="pill pill-violet">Shared with you · {c.my_access}</span>}
+          {c.transcribed_with && (
+            <span className={`pill ${c.transcription_fallback ? "pill-sun" : ""}`} title="The model that made the current transcript">
+              Transcript: {PROVIDER_LABEL[c.transcribed_with] ?? c.transcribed_with}
+              {c.transcription_fallback ? " (fallback)" : ""}
+            </span>
+          )}
           <span className="spacer" />
           {textReady && (
             <Link className="btn btn-sm" to={`/ask?conversation=${c.id}`}>
@@ -284,7 +290,6 @@ export function ConversationPage() {
             <PipelineStepper conversation={c} trackCount={trackList.length} jobs={jobs.data} />
             <div className="meeting-meta">
               <Freshness at={c.processed_at} />
-              {c.transcribed_with && <span className="pill">Transcribed with {c.transcribed_with}</span>}
             </div>
             {running && (c.owner_id === user.id || user.role === "admin") && (
               <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
@@ -296,21 +301,22 @@ export function ConversationPage() {
                 </span>
               </div>
             )}
-            <FallbackBanner
-              conversation={c}
-              canRetranscribe={
-                (c.owner_id === user.id || user.role === "admin") &&
-                (uiSettings.data?.cloud_providers ?? []).includes("sarvam")
-              }
-              onQueued={() => void reloadAll()}
-            />
           </div>
         </details>
+        {/* 10.61: a fallback is never hidden behind Details. */}
+        <FallbackBanner
+          conversation={c}
+          canRetranscribe={
+            (c.owner_id === user.id || user.role === "admin") &&
+            (uiSettings.data?.cloud_providers ?? []).includes("sarvam")
+          }
+          onQueued={() => void reloadAll()}
+        />
       </header>
 
       <div className="stack" style={{ gap: 16 }}>
         <ErrorAlert error={jobs.error ?? stopError} />
-        <PipelineProblems status={jobs.data} canRetry={canEdit} onRetry={retry} />
+        <PipelineProblems status={jobs.data} canRetry={canEdit} onRetry={retry} onChanged={() => void reloadAll()} />
         {status !== "awaiting_audio" && jobs.data?.state === "idle" && status !== "summarized" && (
           <Empty icon={<CircleSlash size={30} />} tone="orb-sun" title="Processing isn't running">
             Nothing is queued for this meeting and nothing failed, so it won't finish on its own. An admin

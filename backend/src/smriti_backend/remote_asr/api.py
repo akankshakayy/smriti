@@ -594,7 +594,12 @@ class FailIn(BaseModel):
 
 @router.post("/jobs/{job_id}/fail")
 def fail(
-    job_id: uuid.UUID, body: FailIn, token: Token, db: DbSession, queue: AppJobQueue
+    job_id: uuid.UUID,
+    body: FailIn,
+    token: Token,
+    db: DbSession,
+    queue: AppJobQueue,
+    settings: AppSettings,
 ) -> dict[str, str]:
     job = _held_job(db, token, job_id, body.lease_token)
     claimed = _claimed(job)
@@ -607,7 +612,16 @@ def fail(
         if job.stage == DIARIZE_STAGE:
             speaker_versions.fail(db, uuid.UUID(job.payload["version_id"]), body.error)
         elif job.stage == REMOTE_STAGE:
-            hand_over(db, queue, job, "worker_failed", cancel=False)
+            # 10.61: with ASR_FALLBACK_MODE=wait the failure stays visible on the
+            # meeting page (run it again with Indic-Transcribe or choose another model).
+            hand_over(
+                db,
+                queue,
+                job,
+                "worker_failed",
+                cancel=False,
+                fallback=settings.asr_fallback_mode == "auto",
+            )
     _audit(db, token, AuditAction.EDIT, "remote_job", job_id, event="failed", outcome=final)
     db.commit()
     return {"status": final}

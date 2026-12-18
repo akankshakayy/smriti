@@ -23,6 +23,7 @@ from smriti_backend.conversations.retranscribe_api import router as retranscribe
 from smriti_backend.conversations.router import router as conversations_router
 from smriti_backend.conversations.sources import router as sources_router
 from smriti_backend.conversations.speakers import router as speakers_router
+from smriti_backend.conversations.transcription_api import router as transcription_router
 from smriti_backend.governance.router import router as approval_requests_router
 from smriti_backend.home.router import router as home_router
 from smriti_backend.killswitch.router import router as ai_switch_router
@@ -79,6 +80,7 @@ def create_app() -> FastAPI:
     app.include_router(conversations_router)
     app.include_router(deletion_router)
     app.include_router(retranscribe_router)
+    app.include_router(transcription_router)
     app.include_router(speakers_router)
     app.include_router(speaker_id_router)
     app.include_router(voice_router)

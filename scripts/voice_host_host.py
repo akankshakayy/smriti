@@ -26,8 +26,8 @@ from eko_deploy import ENV_FILE, env_values, ssh  # noqa: E402
 from indic_worker_host import APP_URL, CANDIDATES, REMOTE  # noqa: E402
 
 SERVICE = "smriti-voice-host"
-THREADS = 16
-MEMORY_MAX = "40G"
+THREADS = 8  # at most 8 of the R730's 40 cores (CPUQuota below)
+MEMORY_MAX = "24G"
 PROGRESS = "voice-host-progress.log"
 
 
@@ -93,8 +93,14 @@ Environment=PYTHONUNBUFFERED=1
 ExecStart=%h/{REMOTE}/.venv/bin/python -m smriti_worker voice-host --progress %h/{REMOTE}/{PROGRESS}
 Restart=always
 RestartSec=30
+# The voice evals never slow transcription: lowest CPU and I/O share, at most 8
+# cores, a hard memory cap (each model also runs in its own process).
 MemoryMax={MEMORY_MAX}
-Nice=10
+MemorySwapMax=0
+CPUQuota=800%
+CPUWeight=20
+IOWeight=20
+Nice=19
 
 [Install]
 WantedBy=default.target

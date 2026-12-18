@@ -213,9 +213,15 @@ def bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def chain_settings() -> Any:  # noqa: ANN401
+def chain_settings(mode: str = "auto") -> Any:  # noqa: ANN401
+    """The deployed chain. These tests check the automatic hand-over (ASR_FALLBACK_MODE
+    =auto); the default, waiting for the worker (10.61), is in test_indic_outage.py."""
     return get_settings().model_copy(
-        update={"asr_providers": ("indic_worker", "faster_whisper"), "voiceprint_key": None}
+        update={
+            "asr_providers": ("indic_worker", "faster_whisper"),
+            "voiceprint_key": None,
+            "asr_fallback_mode": mode,
+        }
     )
 
 
@@ -905,3 +911,180 @@ def test_audio_added_later_goes_to_the_worker_alone_and_is_shifted(
             .order_by(TranscriptSegment.start_ms))]  # fmt: skip
     # The earlier line kept; the new one moved after the first part's 10 s.
     assert got == [(0, 9_000, "पहला हिस्सा"), (10_500, 13_000, "दूसरा")]
+
+
+# --- 10.61: no silent fallback, outage alerts, choosing a model ----------------------
+
+
+@pytest.fixture
+def chain_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The deployed chain with the default ASR_FALLBACK_MODE (wait)."""
+    monkeypatch.setenv("ASR_PROVIDERS", "indic_worker,faster_whisper")
+    monkeypatch.delenv("ASR_FALLBACK_MODE", raising=False)
+    get_settings.cache_clear()
+
+
+def test_a_meeting_waits_for_the_worker_and_a_person_may_choose_another_model(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    queue: PostgresJobQueue,
+    chain_env: None,
+) -> None:
+    cid = world["eko_meeting"]
+    settings = get_settings()
+    assert settings.asr_fallback_mode == "wait"
+    # The worker has never called in: the job still goes to it (no silent fallback).
+    plan = delegate(sessions, queue, settings, cid, list(settings.asr_chain), None)
+    assert plan.delegated and plan.attempts == []
+    with sessions.begin() as db:
+        db.execute(update(Job).where(Job.stage == REMOTE_STAGE).values(
+            created_at=datetime.now(UTC) - timedelta(hours=2)))  # fmt: skip
+        assert hand_over_stale(db, queue, settings) == 0
+    with sessions() as db:
+        remote = db.scalars(select(Job).where(Job.stage == REMOTE_STAGE)).one()
+        assert remote.status == JobStatus.PENDING
+        assert not db.scalars(select(Job).where(Job.stage == "transcribe")).all()
+        assert not db.scalars(select(Notification).where(Notification.kind == "asr_fallback")).all()
+
+    # The meeting page says so.
+    alice, bob = world["alice"], world["bob"]
+    transcribe = next(
+        s
+        for s in client.get(f"/conversations/{cid}/status", headers=alice.headers).json()["stages"]
+        if s["stage"] == "transcribe"
+    )
+    assert (transcribe["state"], transcribe["waiting_for"]) == ("pending", "indic_worker")
+
+    # What can run now, and why not.
+    models = {
+        m["provider"]: m
+        for m in client.get(
+            f"/conversations/{cid}/transcription/models", headers=alice.headers
+        ).json()
+    }
+    assert models["indic_worker"]["default"] and not models["indic_worker"]["available"]
+    assert models["indic_worker"]["reason"] == "The Indic worker is down"
+    assert models["faster_whisper"]["available"]
+    # A model that is not available is refused with its reason; nobody else may choose.
+    url = f"/conversations/{cid}/transcription/use-model"
+    r = client.post(url, json={"provider": "indic_worker"}, headers=alice.headers)
+    assert (r.status_code, r.json()["detail"]) == (422, "The Indic worker is down")
+    assert (
+        client.post(url, json={"provider": "faster_whisper"}, headers=bob.headers).status_code
+        == 404
+    )
+
+    # The owner chooses Whisper now: the waiting job is cancelled, one new job queued.
+    r = client.post(url, json={"provider": "faster_whisper"}, headers=alice.headers)
+    assert r.status_code == 200 and r.json()["cancelled_jobs"] == 1
+    with sessions() as db:
+        remote = db.scalars(select(Job).where(Job.stage == REMOTE_STAGE)).one()
+        assert (remote.status, remote.cancelled_by) == (JobStatus.CANCELLED, alice.id)
+        chosen = db.scalars(select(Job).where(Job.stage == "transcribe")).one()
+        assert chosen.payload["providers"] == ["faster_whisper"]
+        audit = db.scalars(select(AuditLog).where(AuditLog.resource_id == str(chosen.id))).one()
+        assert audit.details["provider"] == "faster_whisper" and audit.details["chosen"]
+    # A second click is not a second job.
+    assert (
+        client.post(url, json={"provider": "faster_whisper"}, headers=alice.headers).status_code
+        == 409
+    )
+
+
+def test_a_failure_reported_by_the_worker_is_not_handed_over_on_its_own(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    queue: PostgresJobQueue,
+    chain_env: None,
+) -> None:
+    cid = world["eko_meeting"]
+    client.post("/worker/transcription/claim", headers=bearer(TOKEN))
+    settings = get_settings()
+    assert delegate(sessions, queue, settings, cid, list(settings.asr_chain), None).delegated
+    job = client.post("/worker/transcription/claim", headers=bearer(TOKEN)).json()
+    r = client.post(
+        f"/worker/transcription/jobs/{job['job_id']}/fail",
+        json={"lease_token": job["lease_token"], "error": "RuntimeError", "retryable": False},
+        headers=bearer(TOKEN),
+    )
+    assert r.json()["status"] == "failed"
+    with sessions() as db:
+        assert not db.scalars(select(Job).where(Job.stage == "transcribe")).all()
+    transcribe = next(
+        s
+        for s in client.get(f"/conversations/{cid}/status", headers=world["alice"].headers).json()[
+            "stages"
+        ]
+        if s["stage"] == "transcribe"
+    )
+    assert transcribe["state"] == "failed"
+
+
+def test_an_outage_alerts_admins_once_and_says_when_it_is_back(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    chain_env: None,
+) -> None:
+    from smriti_backend.remote_asr.health import TranscriptionWorkerOutage, check_workers
+
+    settings = get_settings()
+    root, alice, acme_admin = world["root"], world["alice"], world["acme_admin"]
+    client.post("/worker/transcription/claim", headers=bearer(TOKEN))
+    client.post("/worker/transcription/claim", headers=bearer(ACME_TOKEN))
+    assert client.get("/transcription/health", headers=alice.headers).json()["indic_worker"] == "up"
+    with sessions.begin() as db:
+        assert check_workers(db, settings) == []
+        # Eko's worker went quiet 10 minutes ago (Acme's still calls in).
+        quiet = datetime.now(UTC) - timedelta(minutes=10)
+        db.execute(update(ServiceToken).where(ServiceToken.organization_id != world["acme"])
+                   .values(last_seen_at=quiet))  # fmt: skip
+        assert check_workers(db, settings) == ["down"]
+        assert check_workers(db, settings) == []  # once per outage
+    health = client.get("/transcription/health", headers=alice.headers).json()
+    assert health["indic_worker"] == "down" and health["down_since"]
+    assert (
+        client.get("/transcription/health", headers=acme_admin.headers).json()["indic_worker"]
+        == "up"
+    )
+    with sessions() as db:
+        down = db.scalars(
+            select(Notification).where(Notification.kind == "indic_worker_down")
+        ).all()
+        assert {n.user_id for n in down} == {root.id}  # Eko's admins only
+        assert db.scalars(
+            select(AuditLog).where(AuditLog.resource_type == "transcription_worker")
+        ).one()
+
+    # A meeting transcribed by Whisper meanwhile is counted when it comes back.
+    with sessions.begin() as db:
+        db.add(
+            Transcript(
+                conversation_id=world["eko_meeting"],
+                kind=TranscriptKind.RAW_ASR,
+                provider="faster_whisper",
+                fallback_reason="worker_down",
+            )
+        )
+    client.post("/worker/transcription/claim", headers=bearer(TOKEN))
+    with sessions.begin() as db:
+        assert check_workers(db, settings) == ["back"]
+        outage = db.scalars(select(TranscriptionWorkerOutage)).one()
+        assert outage.ended_at is not None and outage.other_model_meetings == 1
+        back = db.scalars(
+            select(Notification).where(Notification.kind == "indic_worker_back")
+        ).one()
+        assert back.payload["minutes"] >= 10 and back.payload["other_model_meetings"] == 1
+    assert client.get("/transcription/health", headers=alice.headers).json()["indic_worker"] == "up"
+
+    # The start-up list names the meeting with counts only.
+    from smriti_backend.ops.asr_fallbacks import fallback_meetings
+
+    with sessions() as db:
+        rows = fallback_meetings(db)
+    assert [(r["conversation_id"], r["reason"], r["edited"]) for r in rows] == [
+        (str(world["eko_meeting"]), "worker_down", False)
+    ]
+    assert "Weekly sync" not in json.dumps(rows)

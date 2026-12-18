@@ -184,6 +184,10 @@ class Settings(BaseSettings):
     # fallback providers (worker_down).
     indic_worker_fallback_after_seconds: float = Field(default=600.0, gt=0)
     indic_worker_max_attempts: int = Field(default=2, ge=1)
+    # What happens to a meeting while the Indic worker is down or failed it (10.61):
+    # "wait" (default): it waits for the worker and its page offers another model now;
+    # "auto": the old behaviour, handed to the fallback providers on its own.
+    asr_fallback_mode: Literal["wait", "auto"] = "wait"
     # On the worker host: the app's address and how often to ask for work; cuts per
     # speaker turn (same speaker merged across gaps up to MERGE_GAP, padded, at most
     # MAX_CUT seconds including the padding).

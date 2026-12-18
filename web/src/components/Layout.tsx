@@ -1,4 +1,4 @@
-import { Home, Inbox, LayoutGrid, ListChecks, LogOut, Menu, MessageCircleQuestion, RefreshCw, Search, Settings, X } from "lucide-react";
+import { Home, Inbox, LayoutGrid, ListChecks, LogOut, Menu, MessageCircleQuestion, RefreshCw, Search, Settings, TriangleAlert, X } from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
@@ -8,7 +8,7 @@ import { useNewVersion } from "../lib/useNewVersion";
 import { useAsync, useInterval } from "../lib/useAsync";
 
 import { useAuth, useUser } from "../auth/AuthContext";
-import { initials, setDisplayTimeZone } from "../lib/format";
+import { formatDateTime, initials, setDisplayTimeZone } from "../lib/format";
 import { useShortcuts } from "../lib/useShortcuts";
 import { CloudBadge } from "./CloudBadge";
 import { GlobalSearch } from "./GlobalSearch";
@@ -23,12 +23,20 @@ export function Layout() {
   // Sidebar numbers (14.8, 14.12): refreshed on load, after any change (several
   // changes at once are one refresh), when the window comes back, and every minute.
   const counts = useAsync(() => api.getMyCounts(), []);
-  useInterval(() => void counts.reload(), 60_000, true);
+  // 10.61: is the Indic worker up? Checked with the counts (every minute, on focus).
+  const asrHealth = useAsync(() => api.transcriptionHealth(), []);
+  useInterval(() => {
+    void counts.reload();
+    void asrHealth.reload();
+  }, 60_000, true);
   useEffect(() => {
     let timer: number | undefined;
     const refresh = () => {
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => void counts.reload(), 400);
+      timer = window.setTimeout(() => {
+        void counts.reload();
+        void asrHealth.reload();
+      }, 400);
     };
     const onVisible = () => document.visibilityState === "visible" && refresh();
     window.addEventListener("smriti:counts", refresh);
@@ -40,7 +48,7 @@ export function Layout() {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [counts.reload]);
+  }, [counts.reload, asrHealth.reload]);
   // The organization's name and logo (plan 22.2); "Smriti" until it loads.
   const branding = useAsync(() => api.getBranding(), []);
   const [logoUrl, setLogoUrl] = useState<string>();
@@ -217,6 +225,16 @@ export function Layout() {
             <button type="button" className="btn btn-primary" onClick={() => window.location.reload()}>
               <RefreshCw size={15} /> Reload
             </button>
+          </div>
+        )}
+        {asrHealth.data?.indic_worker === "down" && (
+          <div className="outage-banner" role="alert">
+            <TriangleAlert size={18} aria-hidden />
+            <p>
+              Indic-Transcribe is down
+              {asrHealth.data.down_since ? ` since ${formatDateTime(asrHealth.data.down_since)}` : ""}. New meetings wait
+              for it and are transcribed when it is back; on a meeting&apos;s page you can choose another model now.
+            </p>
           </div>
         )}
         <div className="page-enter" key={location.pathname}>

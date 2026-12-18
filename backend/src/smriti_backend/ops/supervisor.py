@@ -209,6 +209,22 @@ def log_asr_mix() -> None:
         logger.exception("asr mix failed")
 
 
+def log_asr_fallbacks() -> None:
+    """Meetings of the last 14 days transcribed by another model because the Indic
+    worker could not take them (10.61): ids, times, model, reason, edit counts."""
+    try:
+        import json
+
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.ops.asr_fallbacks import fallback_meetings
+
+        with get_sessionmaker()() as db:
+            rows = fallback_meetings(db)
+        logger.info("ASR FALLBACKS %s", json.dumps({"meetings": len(rows), "rows": rows}))
+    except Exception:
+        logger.exception("asr fallbacks failed")
+
+
 def record_cloud_llm_default() -> None:
     """10.35: audit the install's CLOUD_LLM_ALL_MEETINGS for the operator when it changes,
     and say in the log whether Claude may run every meeting's LLM steps."""
@@ -357,6 +373,7 @@ def main() -> int:
     bootstrap_service_token()
     threading.Thread(target=backfill_metrics, name="backfill-metrics", daemon=True).start()
     threading.Thread(target=log_asr_mix, name="asr-mix", daemon=True).start()
+    threading.Thread(target=log_asr_fallbacks, name="asr-fallbacks", daemon=True).start()
     threading.Thread(target=log_voice_profiles, name="voice-profiles", daemon=True).start()
     record_cloud_llm_default()
     threading.Thread(

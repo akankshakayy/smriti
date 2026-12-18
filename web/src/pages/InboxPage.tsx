@@ -242,6 +242,12 @@ export function notificationText(n: AppNotification): string {
   if (n.kind === "asr_fallback") {
     return `Transcription fell back from ${String(p.from ?? "the first provider")} to ${String(p.to ?? "another")} (${String(p.reason ?? "").replace(/_/g, " ")}) for meeting ${String(p.conversation_id ?? "")}.`;
   }
+  if (n.kind === "indic_worker_down") {
+    return `Indic-Transcribe is down (last heard ${p.down_since ? formatDateTime(String(p.down_since)) : "a while ago"}). New meetings wait for it; on a meeting's page you can choose another model now.`;
+  }
+  if (n.kind === "indic_worker_back") {
+    return `Indic-Transcribe is back after ${Number(p.minutes ?? 0)} minutes. ${Number(p.other_model_meetings ?? 0)} meeting(s) were transcribed by another model meanwhile.`;
+  }
   if (n.kind === "asr_auth_failed") {
     return `Sarvam rejected its API key: transcription of meeting ${String(p.conversation_id ?? "")} failed (no fallback). Check SARVAM_API_KEY.`;
   }
