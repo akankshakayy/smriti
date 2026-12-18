@@ -1396,29 +1396,41 @@ def test_the_open_set_voice_eval_counts_wrong_names_numbers_only(
             headers=owner.headers,
         )
 
+    from smriti_backend.jobs import Job, PostgresJobQueue
+    from smriti_worker import voice_clips, voice_host
+
     class Fake:
-        def __init__(self, path: Path, threads: int) -> None:
-            self.name, self.seconds_in, self.seconds_spent = path.stem, 1.0, 0.1
+        def __init__(self) -> None:
+            self.seconds_in, self.seconds_spent = 1.0, 0.1
 
         def embed(self, pcm: np.ndarray | None) -> np.ndarray | None:
             v = ToneExtractor().embed(pcm) if pcm is not None else None
             return None if v is None else voice_eval.unit(np.asarray(v, dtype=float))
 
     real_prints = voice_eval.enrolled_prints
-    monkeypatch.setattr(voice_eval, "Embedder", Fake)
     monkeypatch.setattr(
         voice_eval,
         "enrolled_prints",
         lambda s, st, org, model: real_prints(s, st, org, "fake:tones"),
     )
+    monkeypatch.setenv("VOICE_EMBED_KEY", base64.b64encode(bytes(range(32, 64))).decode())
+    get_settings.cache_clear()
     rng = np.random.default_rng(0)
-    monkeypatch.setattr(
-        voice_eval,
-        "public_cohort",
-        lambda st, e: voice_eval.unit(rng.standard_normal((20, 3))),
-    )
+    cohort = voice_eval.unit(rng.standard_normal((20, 3)))
+    queue = PostgresJobQueue(sessions, default_max_attempts=1, retry_backoff_seconds=0)
     caplog.set_level("INFO")
-    result = voice_eval.run(sessions, storage, get_settings(), models=False, batch=False)
+    # 10.60: planned here (no model or audio in the app), embedded by the host (played
+    # in-process), scored here.
+    planned = voice_eval.plan(
+        sessions, storage, get_settings(), models=False, batch=False, queue=queue
+    )
+    assert planned["status"].startswith("queued"), planned
+    score_id = voice_host.run_in_process(
+        sessions, storage, get_settings(), queue, lambda name: Fake(), lambda name: cohort
+    )
+    with sessions() as db:
+        embed_id = db.get(Job, uuid.UUID(score_id)).payload["embed_job_id"]
+    result = voice_clips.score_job(sessions, storage, get_settings(), embed_id)
     now = result["matching_now"]
     assert (now["speakers"], now["enrolled_speakers"], now["not_enrolled_speakers"]) == (3, 1, 2)
     assert (now["correct"], now["wrong_to_not_enrolled"], now["wrong_to_enrolled"]) == (1, 1, 0)

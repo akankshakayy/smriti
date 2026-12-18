@@ -33,7 +33,10 @@ from smriti_backend.remote_asr.service import REMOTE_STAGES, hand_over_stale
 from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id.calibration import ensure_weekly_job as ensure_weekly_calibration
 from smriti_backend.speaker_id.enrollment_admin import ensure_daily_digest
+from smriti_backend.storage import get_storage
 from smriti_backend.telemetry.direct import DirectTelemetry
+from smriti_backend.voice_host.service import STAGE as VOICE_EMBED_STAGE
+from smriti_backend.voice_host.service import on_startup, purge_stale
 from smriti_worker import actions, diarize, index, screen, summarize
 from smriti_worker.runner import RunnerConfig, run_forever
 from smriti_worker.stages import HANDLERS
@@ -54,12 +57,20 @@ def _run() -> None:
     signal.signal(signal.SIGTERM, request_stop)
     settings = get_settings()
     sessions = get_sessionmaker()
+    # 10.60: no temporary voice embeddings survive a restart.
+    with sessions.begin() as db:
+        on_startup(db, get_storage())
 
     def paused_stages() -> frozenset[str]:
         # The global AI kill switch: AI stages wait (not fail) while it is off.
         with sessions() as db:
             # The Indic worker's jobs are never run here (10.17).
-            return frozenset(REMOTE_STAGES) | (frozenset() if ai_enabled(db) else AI_STAGES)
+            # Nor the R730 voice runner's (10.60).
+            return (
+                frozenset(REMOTE_STAGES)
+                | {VOICE_EMBED_STAGE}
+                | (frozenset() if ai_enabled(db) else AI_STAGES)
+            )
 
     last_day: list[str] = []
     last_handover = [0.0]
@@ -72,6 +83,9 @@ def _run() -> None:
             last_handover[0] = now
             with sessions.begin() as db:
                 hand_over_stale(db, get_job_queue(), settings)
+            # 10.60: temporary voice embeddings past their use or 24 hours go.
+            with sessions.begin() as db:
+                purge_stale(db, get_storage(), settings)
         # Once per IST day: queue the overdue check (plan 10.7), the voice
         # enrollment summary for admins (10.12 follow-up) and, once per ISO week, the
         # voice matching recalibration (10.38).
@@ -144,6 +158,11 @@ def main() -> None:
         action="store_true",
         help="take only speech-enhancement trial jobs (needs DeepFilterNet)",
     )
+    voice = commands.add_parser(
+        "voice-host", help="the voice-model runner on the R730 host: voice eval embeddings (10.60)"
+    )
+    voice.add_argument("--once", action="store_true", help="at most one job, then exit")
+    voice.add_argument("--progress", help="also append progress lines (numbers only) here")
     relay = commands.add_parser(
         "llm-relay", help="the on-prem LLM relay on the host: the app's LLM calls on Ollama (10.24)"
     )
@@ -167,7 +186,7 @@ def main() -> None:
         "backfill-metrics", help="store transcription numbers (16.7) from existing raw ASR output"
     )
     commands.add_parser(
-        "voice-eval", help="run the open-set voice matching eval here (numbers only, 10.43)"
+        "voice-eval", help="queue the open-set voice matching eval for the R730 host (10.43, 10.60)"
     )
     commands.add_parser("mark-overdue", help="store overdue statuses now (normally daily)")
     commands.add_parser(
@@ -197,6 +216,10 @@ def main() -> None:
         from smriti_backend.llm.relay import serve
 
         return serve(get_settings(), once=args.once)
+    if args.command == "voice-host":
+        from smriti_worker.voice_host import main as voice_main
+
+        return voice_main(once=args.once, progress_path=args.progress)
     if args.command == "indic-worker":
         from smriti_worker.indic_worker import main as indic_main
 
@@ -218,10 +241,9 @@ def main() -> None:
         filled = backfill_words(get_sessionmaker(), get_storage())
         print(f"word confidences stored for {filled} segment(s)")
     elif args.command == "voice-eval":
-        from smriti_backend.storage import get_storage
-        from smriti_worker.voice_eval import run as run_voice_eval
+        from smriti_worker.voice_eval import plan as plan_voice_eval
 
-        run_voice_eval(get_sessionmaker(), get_storage(), get_settings())
+        print(plan_voice_eval(get_sessionmaker(), get_storage(), get_settings()))
     elif args.command == "mark-overdue":
         with get_sessionmaker().begin() as db:
             changed = mark_overdue(db)

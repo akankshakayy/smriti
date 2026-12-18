@@ -102,6 +102,19 @@ def bootstrap_service_token() -> None:
             logger.info("llm relay token: %s", outcome)
     except Exception:
         logger.exception("llm relay token: bootstrap failed")
+    try:
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.remote_asr.models import SCOPE_VOICE
+        from smriti_backend.remote_asr.service import bootstrap_token
+
+        voice = get_settings().voice_host_token
+        with get_sessionmaker().begin() as db:
+            outcome = bootstrap_token(
+                db, voice.get_secret_value() if voice else None, "voice-host", SCOPE_VOICE
+            )
+            logger.info("voice host token: %s", outcome)
+    except Exception:
+        logger.exception("voice host token: bootstrap failed")
 
 
 def run_one_shot(delay: float) -> None:

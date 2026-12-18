@@ -100,10 +100,14 @@ def voices_of(turns: list[dict[str, Any]]) -> dict[str, dict[str, list[tuple[int
     return out
 
 
+# (speech, clean pieces, the whole speech's embedding, [(seconds, piece embedding)])
+Embedded = tuple[Speech, list[Piece], Any, list[tuple[float, Any]]]
+
+
 def clean_speech(
     voices: dict[str, dict[str, list[tuple[int, int]]]],
     label: str,
-    audio: SpeakerAudio,
+    audio: SpeakerAudio | None,
     min_dbfs: float,
 ) -> tuple[Speech, list[Piece]]:
     """The voice's time on its own (no other voice on the track at once), loud enough,
@@ -118,7 +122,8 @@ def clean_speech(
         speech.overlap_seconds += (
             sum(e - s for s, e in mine) - sum(e - s for s, e in alone)
         ) / 1000
-        pcm = audio.pcm(TrackSource(source))
+        # No audio (10.60, planning for the host): nothing is judged faint here.
+        pcm = audio.pcm(TrackSource(source)) if audio is not None else None
         for s, e in alone:
             if e - s < MIN_PIECE_MS:
                 continue
@@ -204,9 +209,12 @@ def run(
     extractor: Any,  # noqa: ANN401 - VoiceprintExtractor (embed, model_name)
     *,
     method: Method | None = None,
+    embedded: Callable[[str, dict], Embedded] | None = None,
 ) -> dict[str, Any] | None:
     """`method` (10.59): another way of scoring (its voiceprints, score function, bars
-    and what counts as sure); by default the production one."""
+    and what counts as sure); by default the production one. `embedded` (10.60): each
+    voice's speech and embeddings made elsewhere (the R730 host), so no audio or model
+    is loaded here; given a label and the voices, it returns them."""
     started = time.perf_counter()
     with sessions() as db:
         version = db.get(SpeakerVersion, version_id)
@@ -222,7 +230,7 @@ def run(
             rules = rules_for(db, conversation.id, ORGANIZATION, settings)
         else:
             voiceprints, rules = method.voiceprints, method.rules
-        audio = SpeakerAudio(db, storage, conversation.id)
+        audio = SpeakerAudio(db, storage, conversation.id) if embedded is None else None
         created = version.created_at
     _log(
         "MATCHING",
@@ -240,9 +248,15 @@ def run(
     lead = method.sure_lead if method is not None else SURE_LEAD
     speakers = []
     for label in sorted(voices, key=lambda x: int(x.split()[-1])):
-        speech, clean = clean_speech(voices, label, audio, settings.low_audio_dbfs)
+        if embedded is not None:
+            speech, clean, whole_v, piece_vs = embedded(label, voices)
+        else:
+            assert audio is not None
+            speech, clean = clean_speech(voices, label, audio, settings.low_audio_dbfs)
         if not voiceprints or too_little(speech, rules) is not None:
             d = decide(voiceprints and {u: 0.0 for u in voiceprints}, [], speech, rules)
+        elif embedded is not None:
+            d = decide(score(whole_v), [(sec, score(v)) for sec, v in piece_vs], speech, rules)
         else:
             pcm, _ = audio.speech(clean, settings.speaker_match_max_seconds)
             whole = score(extractor.embed(pcm) if pcm is not None else None)

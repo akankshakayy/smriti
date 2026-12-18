@@ -2,15 +2,17 @@
 answer key, scoring variants, and the best one matched again as ANOTHER speaker version
 (the earlier version, speaker names and suggestions untouched); numbers only in the
 logs; once per meeting. Matching uses the enrollment part of a voiceprint unless
-SPEAKER_MATCH_USE_LEARNED. Synthetic tones stand in for voices."""
+SPEAKER_MATCH_USE_LEARNED. Synthetic tones stand in for voices.
+
+10.60: the app plans (times only) and scores; the R730 host's work (embedding with
+every model) is played here in-process by `voice_host.run_in_process`. No model and no
+audio is loaded by the app's plan or score."""
 
 import base64
-import gc
 import io
 import logging
 import uuid
 import wave
-import weakref
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -27,18 +29,18 @@ from smriti_backend.conversations.models import (
     SpeakerName,
     TrackSource,
 )
-from smriti_backend.jobs import PostgresJobQueue
+from smriti_backend.jobs import Job, PostgresJobQueue
 from smriti_backend.metrics.models import EvalRun
 from smriti_backend.ops.voice_check import queue_voice_diag
 from smriti_backend.orgs.models import Organization
 from smriti_backend.recordings.models import AudioTrack
-from smriti_backend.settings import Settings, get_settings
+from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id import crypto
 from smriti_backend.speaker_id.matching import print_column
 from smriti_backend.speaker_id.models import SpeakerSuggestion, VoiceProfile
 from smriti_backend.speaker_versions.models import SpeakerVersion
 from smriti_backend.storage import LocalFileStorage
-from smriti_worker import voice_diag, voice_eval
+from smriti_worker import voice_clips, voice_diag, voice_eval, voice_host
 
 from .conftest import MakeActor
 
@@ -84,9 +86,16 @@ def wav(tones: list[tuple[int, float]]) -> bytes:
     return out.getvalue()
 
 
+EMBED_KEY = base64.b64encode(bytes(range(32, 64))).decode()
+COHORT = np.random.default_rng(7).normal(size=(12, 4))
+COHORT[:, :3] *= 0.2  # public voices: none of the meeting's
+COHORT /= np.linalg.norm(COHORT, axis=1, keepdims=True)
+
+
 @pytest.fixture(autouse=True)
 def env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VOICEPRINT_KEY", KEY)
+    monkeypatch.setenv("VOICE_EMBED_KEY", EMBED_KEY)
     monkeypatch.setenv("SPEAKER_MATCH_MIN_SPEECH", "5")
     get_settings.cache_clear()
     # Short blocks and trials for a two-minute recording.
@@ -95,18 +104,38 @@ def env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(voice_diag, "MIN_TRIAL_SECONDS", 4.0)
     monkeypatch.setattr(voice_diag, "MIN_TARGET_TRIALS", 2)
 
-    def load_model(name: str, settings: Settings) -> voice_diag.ModelRun:
-        production = name == settings.diarization_embedding_model.stem
-        return voice_diag.ModelRun(name, ToneEmbedder(len(name)), production, 0.0, 1.0, "test")
+    # The app never loads a model or computes a cohort (10.60): only the host does.
+    def no_model(*_a: object, **_k: object) -> None:
+        raise AssertionError("a voice model was loaded in the app")
 
-    monkeypatch.setattr(voice_diag, "load_model", load_model)
-    cohort = np.random.default_rng(7).normal(size=(12, 4))
-    cohort[:, :3] *= 0.2  # public voices: none of the meeting's
-    monkeypatch.setattr(
-        voice_eval,
-        "public_cohort",
-        lambda settings, e: cohort / np.linalg.norm(cohort, axis=1, keepdims=True),
+    monkeypatch.setattr(voice_eval, "Embedder", no_model)
+    monkeypatch.setattr(voice_eval, "public_cohort", no_model)
+
+
+def host(sessions: sessionmaker[Session], world: dict[str, Any]) -> str | None:
+    """The R730 runner's work, in this process."""
+    return voice_host.run_in_process(
+        sessions,
+        world["store"],
+        get_settings(),
+        world["queue"],
+        lambda name: ToneEmbedder(len(name)),
+        lambda name: COHORT,
     )
+
+
+def diagnose(
+    sessions: sessionmaker[Session], world: dict[str, Any], models: tuple[str, ...]
+) -> dict[str, Any]:
+    out = voice_diag.plan(
+        sessions, world["store"], get_settings(), "2/12/26", models=models, queue=world["queue"]
+    )
+    assert out["status"].startswith("queued"), out
+    score_job = host(sessions, world)
+    assert score_job is not None
+    with sessions() as db:
+        embed_id = db.get(Job, uuid.UUID(score_job)).payload["embed_job_id"]
+    return voice_clips.score_job(sessions, world["store"], get_settings(), embed_id)
 
 
 def _profile(
@@ -246,12 +275,10 @@ def test_diagnosis_end_to_end(
         assert queue_voice_diag(db, queue, org, "2/12/26") == {"status": "already queued"}
 
     caplog.set_level(logging.INFO, logger="smriti_worker.voice_diag")
-    summary = voice_diag.run(
-        sessions, world["store"], get_settings(), "2/12/26", models=("other_model",)
-    )
+    summary = diagnose(sessions, world, ("other_model",))
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("VOICE DIAG")]
     sections = {line.split(" ")[2] for line in lines}
-    assert {"PRINTS", "TRUTH", "VARIANT", "MODEL", "SUMMARY", "NEW", "DONE"} <= sections
+    assert {"QUEUED", "PRINTS", "TRUTH", "VARIANT", "MODEL", "SUMMARY", "NEW", "DONE"} <= sections
     # Numbers only: no user ids, meeting ids or titles in the log.
     text = "\n".join(lines)
     for secret in (str(world["asha"].id), str(world["ravi"].id), str(cid), "2/12/26"):
@@ -283,8 +310,10 @@ def test_diagnosis_end_to_end(
         assert db.scalar(select(func.count()).select_from(SpeakerSuggestion)) == 0
         assert db.scalar(select(func.count()).select_from(SpeakerName)) == 1
 
-    # Once per meeting.
-    voice_diag.run(sessions, world["store"], get_settings(), "2/12/26", models=())
+    # Once per meeting: nothing more is queued for the host.
+    assert voice_diag.plan(
+        sessions, world["store"], get_settings(), "2/12/26", models=(), queue=queue
+    ) == {"status": "already made"}
     with sessions() as db:
         assert (
             db.scalar(
@@ -298,39 +327,19 @@ def test_diagnosis_end_to_end(
         assert queue_voice_diag(db, queue, org, "2/12/26") == {"status": "already made"}
 
 
-def test_one_model_in_memory_at_a_time_and_numbers_stored(
-    sessions: sessionmaker[Session], world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+def test_numbers_stored_with_each_models_host_memory(
+    sessions: sessionmaker[Session], world: dict[str, Any]
 ) -> None:
-    """The 11-Dec outage: every model stayed loaded. Now each is released before the
-    next loads, the chosen one is loaded again for the version, and the run's numbers
-    are kept as an eval_runs row (the server log keeps only 2,000 lines)."""
-    alive: weakref.WeakSet[Any] = weakref.WeakSet()
-    loaded: list[str] = []
-    fake = voice_diag.load_model
-
-    def load_model(name: str, settings: Settings) -> voice_diag.ModelRun:
-        gc.collect()
-        assert len(alive) == 0, "another model is still in memory"
-        run_ = fake(name, settings)
-        alive.add(run_.embedder)
-        loaded.append(name)
-        return run_
-
-    monkeypatch.setattr(voice_diag, "load_model", load_model)
-    summary = voice_diag.run(
-        sessions, world["store"], get_settings(), "2/12/26", models=("other_model", "third")
-    )
-    production = get_settings().diarization_embedding_model.stem
-    chosen = summary["chosen"]["variant"].split("|")[0]
-    # Cohort, then each model once, then the chosen one again for the version.
-    assert loaded == [production, production, "other_model", "third", chosen]
-
+    """Every model's numbers, including its peak memory measured on the host, are kept
+    as an eval_runs row (the server log keeps only 2,000 lines); no ids or titles."""
+    summary = diagnose(sessions, world, ("other_model", "third"))
     with sessions() as db:
         row = db.scalars(select(EvalRun).where(EvalRun.suite == "voice_diagnosis")).one()
     assert row.totals["variants"] == summary["variants"]
     assert row.totals["chosen.made_version"] == 1.0
     assert row.totals["chosen.crossfit.coverage"] == summary["chosen"]["crossfit"]["coverage"]
-    assert any(k.startswith("model.third.") and k.endswith("peak_mb") for k in row.totals)
+    for model in ("other_model", "third", get_settings().diarization_embedding_model.stem):
+        assert row.totals[f"model.{model}.peak_mb"] == 1.0
     text = repr(row.totals) + repr(row.model) + repr(row.samples)
     for secret in (str(world["asha"].id), str(world["ravi"].id), str(world["cid"]), "2/12/26"):
         assert secret not in text

@@ -199,7 +199,11 @@ def test_enrollment_only_ever_enrolls_the_signed_in_person(
     voice_routes = [p for p in routes if "voice" in p]
     mine = [p for p in voice_routes if p.startswith("/me/voice")]
     assert mine and all("{" not in p for p in mine)
-    admin_routes = {p: set(routes[p]) for p in voice_routes if p not in mine}
+    # The R730 voice runner's machine routes (10.60, service token of scope `voice`)
+    # never name a person: job and track ids only.
+    runner = [p for p in voice_routes if p.startswith("/worker/voice/")]
+    assert runner and all("user" not in p for p in runner)
+    admin_routes = {p: set(routes[p]) for p in voice_routes if p not in mine + runner}
     assert admin_routes == {
         "/admin/voice-enrollment": {"get"},
         "/admin/voice-enrollment/{user_id}/remind": {"post"},

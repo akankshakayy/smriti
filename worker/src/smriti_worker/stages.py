@@ -404,8 +404,8 @@ def match_candidate(payload: dict[str, Any]) -> None:
 
 
 def voice_eval(payload: dict[str, Any]) -> None:
-    """The offline open-set voice matching eval (10.43-10.46): numbers only, logged
-    and stored as an eval run."""
+    """The offline open-set voice matching eval (10.43-10.46): planned here (no model,
+    no audio) and queued for the R730 host (10.60); `voice_score` computes the numbers."""
     from smriti_worker.voice_eval import handle
 
     handle(payload, get_sessionmaker(), get_storage(), get_settings())
@@ -413,14 +413,25 @@ def voice_eval(payload: dict[str, Any]) -> None:
 
 def voice_diag(payload: dict[str, Any]) -> None:
     """Why voice matching cannot tell people apart, and the best fix as another new
-    speaker version (10.59): numbers only, logged. Runs only while
-    OPS_VOICE_DIAG_MEETINGS is set: a leftover job (e.g. taken back after the app was
-    stopped mid-run) fails at once instead of loading the models again."""
+    speaker version (10.59): numbers only, logged. Planned here and queued for the
+    R730 host (10.60: no model or audio in the app). Runs only while
+    OPS_VOICE_DIAG_MEETINGS is set: a leftover job fails at once."""
     if not (get_settings().ops_voice_diag_meetings or "").strip():
         raise PermanentError("voice_diag is switched off (OPS_VOICE_DIAG_MEETINGS empty)")
     from smriti_worker.voice_diag import handle
 
     handle(payload, get_sessionmaker(), get_storage(), get_settings())
+
+
+def voice_score(payload: dict[str, Any]) -> None:
+    """The R730 host's embeddings for a voice eval (10.60): read into memory, deleted
+    from storage at once, then scored (numpy only, no model, no audio)."""
+    from smriti_worker.voice_clips import score_job
+
+    try:
+        score_job(get_sessionmaker(), get_storage(), get_settings(), str(payload["embed_job_id"]))
+    except (LookupError, TimeoutError, KeyError, ValueError) as exc:
+        raise PermanentError(f"voice embeddings unavailable: {type(exc).__name__}") from exc
 
 
 def diar_eval(payload: dict[str, Any]) -> None:
@@ -538,6 +549,7 @@ HANDLERS: dict[str, Handler] = {
     "identify_speakers": identify_speakers,
     "voice_eval": voice_eval,
     "voice_diag": voice_diag,
+    "voice_score": voice_score,
     "diar_eval": diar_eval,
     "match_candidate": match_candidate,
     "key_eval": key_eval,
