@@ -405,8 +405,11 @@ def test_dashboard_totals_series_and_health(
     assert d["meetings"][0]["conversation_id"] == str(cid)
     assert d["quality"]["verdicts"]["unsupported"] == 1
     # LLM calls by model and by prompt version (snapshots are timestamped now, so the
-    # call totals come from today's window).
-    today = client.get("/admin/performance", headers=admin.headers).json()
+    # call totals come from a window from the seeded day up to today; the default
+    # 30-day window stops covering the seeded jobs on 2026-12-20).
+    today = client.get(
+        "/admin/performance", params={"from": "2026-11-19"}, headers=admin.headers
+    ).json()
     by_model = {(r["provider"], r["model"]): r for r in today["llm"]["by_model"]}
     assert by_model[("claude_cli", "m-claude_cli")]["cost_usd"] == 0.03
     assert by_model[("claude_cli", "m-claude_cli")]["cost_inr_estimate"] == 2.64
