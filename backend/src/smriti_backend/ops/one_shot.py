@@ -7,7 +7,15 @@ containers). OPS_RETRANSCRIBE is a JSON request:
 The one meeting with exactly that title whose owner has that name (case ignored) has
 its pending and running stages cancelled and gets a new `transcribe` job with those
 providers (a new raw version next to any existing one); the usual stages follow.
-Nothing happens unless exactly one meeting matches. Done once per request (an audit
+Nothing happens unless exactly one meeting matches.
+
+    {"fallbacks": true, "providers": ["indic_worker"], "since": "2026-12-17T00:00:00+05:30"}
+
+re-transcribes, the same way, every meeting whose newest transcript came from another
+model because the preferred one was unavailable (`ops.asr_fallbacks`, 10.61), but
+only those nobody has edited and that have no action points yet: a new version must
+never hide a person's corrections or duplicate tracked action points. The others are
+listed as skipped (10.62's Run again handles them). Done once per request (an audit
 entry holds the request's hash); the log shows the number of matches and the
 meeting's id only, never its title or content.
 """
@@ -16,6 +24,7 @@ import hashlib
 import json
 import logging
 import uuid
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy import String, cast, func, or_, select
@@ -35,8 +44,10 @@ RESOURCE = "ops_retranscribe"
 
 def _request(raw: str) -> tuple[dict[str, Any], str]:
     data = json.loads(raw)
-    if not isinstance(data, dict) or not data.get("title") or not data.get("owner"):
-        raise ValueError("OPS_RETRANSCRIBE needs title and owner")
+    if not isinstance(data, dict) or not (
+        data.get("fallbacks") is True or (data.get("title") and data.get("owner"))
+    ):
+        raise ValueError("OPS_RETRANSCRIBE needs title and owner, or fallbacks: true")
     providers = data.get("providers") or []
     if not isinstance(providers, list) or not all(isinstance(p, str) for p in providers):
         raise ValueError("providers must be a list of names")
@@ -78,6 +89,8 @@ def ops_retranscribe(sessions: sessionmaker[Session], queue: JobQueue, settings:
         )
         if done is not None:
             return "already done"
+        if data.get("fallbacks") is True:
+            return _rerun_fallbacks(db, queue, data, digest)
         found = matches(db, str(data["title"]), str(data["owner"]))
         if len(found) != 1:
             return f"{len(found)} matching meeting(s): nothing done (exactly one is needed)"
@@ -116,6 +129,62 @@ def ops_retranscribe(sessions: sessionmaker[Session], queue: JobQueue, settings:
             f"1 matching meeting ({cid}): {len(cancelled)} job(s) cancelled, "
             f"transcription queued ({job_id})"
         )
+
+
+def _queue_again(
+    db: Session, queue: JobQueue, cid: uuid.UUID, providers: list[str] | None
+) -> tuple[uuid.UUID, list[Any], uuid.UUID | None]:
+    cancelled = cancel_pipeline(db, cid, None)
+    raw = db.scalar(
+        select(Transcript.id)
+        .where(Transcript.conversation_id == cid, Transcript.kind == TranscriptKind.RAW_ASR)
+        .order_by(Transcript.created_at.desc(), Transcript.id)
+        .limit(1)
+    )
+    payload: dict[str, Any] = {"conversation_id": str(cid), "replaces": str(raw) if raw else None}
+    if providers:
+        payload["providers"] = providers
+    return queue.enqueue("transcribe", payload, session=db), cancelled, raw
+
+
+def _rerun_fallbacks(db: Session, queue: JobQueue, data: dict[str, Any], digest: str) -> str:
+    from smriti_backend.ops.asr_fallbacks import fallback_meetings
+
+    since = datetime.fromisoformat(data["since"]) if data.get("since") else None
+    rows = fallback_meetings(db, since=since)
+    queued, skipped = [], []
+    for row in rows:
+        cid = uuid.UUID(row["conversation_id"])
+        if row["edited"] or row["action_points"]:
+            skipped.append(str(cid))
+            continue
+        job_id, cancelled, raw = _queue_again(db, queue, cid, data.get("providers"))
+        queued.append(str(cid))
+        record(
+            db,
+            actor_id=None,
+            action=AuditAction.EDIT,
+            resource_type=RESOURCE,
+            resource_id=cid,
+            details={
+                "request": digest,
+                "fallback_rerun": True,
+                "cancelled": len(cancelled),
+                "job_id": str(job_id),
+                "providers": data.get("providers"),
+                "replaces": str(raw) if raw else None,
+            },
+        )
+    if not queued:
+        # Still mark the request done, so it is not looked at again at every start.
+        record(
+            db,
+            actor_id=None,
+            action=AuditAction.EDIT,
+            resource_type=RESOURCE,
+            details={"request": digest, "fallback_rerun": True, "queued": 0},
+        )
+    return json.dumps({"fallback_meetings": len(rows), "queued": queued, "skipped": skipped})
 
 
 STAGES_RESOURCE = "ops_run_stages"
