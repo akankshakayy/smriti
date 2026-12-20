@@ -286,6 +286,7 @@ def test_only_admins_switch_tools_and_it_is_audited(
     assert {n: (t["risk"], t["needs_approval"]) for n, t in listed.items()} == {
         "get_summary": ("read", False),
         "rename_conversation": ("write", True),
+        "search_app_guide": ("read", False),
         "search_transcripts": ("read", False),
     }
     assert listed["search_transcripts"]["parameters"]["properties"]["query"]["type"] == "string"
@@ -435,5 +436,6 @@ def test_the_registry_holds_the_built_in_tools() -> None:
     assert {t.name: t.risk for t in REGISTRY.all()} == {
         "get_summary": RiskLevel.READ,
         "rename_conversation": RiskLevel.WRITE,
+        "search_app_guide": RiskLevel.READ,
         "search_transcripts": RiskLevel.READ,
     }

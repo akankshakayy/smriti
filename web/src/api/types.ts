@@ -835,3 +835,25 @@ export interface OrganizationUpdate {
   cloud_allowed_recordings?: string[] | null;
   cloud_llm_all_meetings?: boolean | null;
 }
+
+/** The Smriti Assistant (plan 11.7). */
+export type AssistantStatus = "pending" | "answered" | "unknown" | "stopped" | "failed";
+
+export interface AssistantSectionLink {
+  id: string;
+  title: string;
+  link: string;
+}
+
+export interface AssistantMessage {
+  id: string;
+  thread_id: string;
+  text: string;
+  page: string | null;
+  status: AssistantStatus;
+  answer: { text: string; sections: AssistantSectionLink[] }[];
+  follow_up: string | null;
+  error: string | null;
+  created_at: string;
+  finished_at: string | null;
+}

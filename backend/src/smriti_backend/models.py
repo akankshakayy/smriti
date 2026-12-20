@@ -14,6 +14,7 @@ from smriti_backend.actions.models import (
 from smriti_backend.agent.models import AgentRun, AgentStep, ToolApproval, ToolSetting
 from smriti_backend.answer_key.models import AnswerKeyScore, AnswerKeyVersion
 from smriti_backend.asr_usage import ProviderUsageDay
+from smriti_backend.assistant.models import AssistantMessage
 from smriti_backend.audit.models import AuditLog
 from smriti_backend.auth.models import RefreshToken, User
 from smriti_backend.context.models import (
@@ -79,6 +80,7 @@ __all__ = [
     "TranscriptViewChoice",
     "ServiceToken",
     "TranscriptionWorkerOutage",
+    "AssistantMessage",
     "VoiceEnrollmentEvent",
     "EnrollInvite",
     "MeetingAttendee",

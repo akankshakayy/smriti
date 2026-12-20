@@ -488,7 +488,8 @@
   height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 28px 32px 56px;
+  /* Room below the last card for the assistant's Help button (11.7). */
+  padding: 28px 32px 96px;
 }
 
 .page-head {
@@ -597,7 +598,7 @@
   .main {
     height: auto;
     overflow: visible;
-    padding: 16px 16px calc(88px + env(safe-area-inset-bottom));
+    padding: 16px 16px calc(148px + env(safe-area-inset-bottom)); /* bottom bar + Help button */
   }
   /* The sidebar becomes a drawer. */
   .sidebar {
@@ -1202,4 +1203,134 @@
 }
 .outage-banner p {
   margin: 0;
+}
+
+/* ---------- Smriti Assistant (11.7): help on every page ---------- */
+.assistant-fab {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 18px 0 14px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--violet-deep);
+  color: var(--on-primary);
+  font: inherit;
+  font-weight: 800;
+  box-shadow: var(--clay);
+  cursor: pointer;
+  transition: background var(--dur-1) ease;
+}
+.assistant-fab:focus-visible {
+  outline: 3px solid var(--accent-text);
+  outline-offset: 2px;
+}
+.assistant-panel {
+  position: fixed;
+  right: 20px;
+  bottom: 80px;
+  z-index: 46;
+  display: grid;
+  grid-template-rows: auto 1fr auto auto;
+  gap: 12px;
+  width: min(420px, calc(100vw - 40px));
+  height: min(600px, calc(100vh - 120px));
+  padding: 18px;
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  animation: fade var(--dur-2) ease;
+}
+.assistant-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.assistant-head p {
+  margin: 2px 0 0;
+  font-size: 13px;
+}
+.assistant-list {
+  overflow-y: auto;
+  display: grid;
+  align-content: start;
+  gap: 14px;
+}
+.assistant-suggestions,
+.assistant-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.assistant-suggestions .chip,
+.assistant-links .chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--surface-sunken);
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 750;
+  text-decoration: none;
+  cursor: pointer;
+}
+.assistant-you {
+  justify-self: end;
+  max-width: 85%;
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--violet-soft);
+  color: var(--text);
+  white-space: pre-wrap;
+}
+.assistant-reply {
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+.assistant-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 4px;
+}
+.assistant-form {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.assistant-form textarea {
+  flex: 1;
+  resize: none;
+}
+@media (max-width: 900px) {
+  .assistant-fab {
+    right: 14px;
+    bottom: calc(76px + env(safe-area-inset-bottom));
+    padding: 0 14px;
+  }
+  .assistant-fab-label {
+    display: none;
+  }
+  .assistant-panel {
+    inset: 0;
+    width: auto;
+    height: auto;
+    border-radius: 0;
+    padding: 14px 14px calc(14px + env(safe-area-inset-bottom));
+  }
+  .assistant-suggestions .chip,
+  .assistant-links .chip {
+    min-height: 44px;
+  }
 }

@@ -80,6 +80,16 @@ class AnswerReply(_Lenient):
     answer: list[CitedText | str | Any] | None = None
 
 
+class GuideItem(_Lenient):
+    text: str | None = None
+    sections: list[str] | str | None = None
+
+
+class AssistantReply(_Lenient):
+    answer: list[GuideItem | Any] | None = None
+    follow_up: str | None = None
+
+
 class Verdict(_Lenient):
     claim: Any = None
     supported: Any = None

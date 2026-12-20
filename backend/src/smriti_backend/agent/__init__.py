@@ -12,6 +12,7 @@ from smriti_backend.agent.harness import (
     decide,
 )
 from smriti_backend.agent.tools import REGISTRY, RiskLevel, Tool, ToolContext, ToolRegistry, tool
+from smriti_backend.assistant import tools as assistant_tools  # noqa: F401
 
 __all__ = [
     "REGISTRY",

@@ -1,5 +1,6 @@
 import { API_BASE, rawRequest, request, tokens, upload } from "./client";
 import type {
+  AssistantMessage,
   TranscriptScripts,
   TranscriptView,
   AppNotification,
@@ -617,3 +618,12 @@ export const adminListServiceTokens = () => request<ServiceTokenInfo[]>("/admin/
 
 export const adminRevokeServiceToken = (id: string) =>
   request<ServiceTokenInfo>(`/admin/service-tokens/${id}/revoke`, { method: "POST" });
+
+/** Smriti Assistant (11.7): send a message (answered in the background; poll it). */
+export const sendAssistantMessage = (body: { text: string; page?: string | null; thread_id?: string | null }) =>
+  request<AssistantMessage>("/assistant/messages", { method: "POST", json: body });
+
+export const getAssistantMessage = (id: string) => request<AssistantMessage>(`/assistant/messages/${id}`);
+
+export const listAssistantMessages = (threadId: string) =>
+  request<AssistantMessage[]>(`/assistant/messages?thread_id=${encodeURIComponent(threadId)}`);
