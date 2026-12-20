@@ -297,7 +297,7 @@ p0 = [
 "11.4" = { name = "Understand 'yesterday', 'last week' in Indian time" }
 "11.5" = { name = "Add related past meetings to summaries" }
 "11.6" = { name = "Measure answer quality on checked questions", notes = "Runner built (reports/2026-11-22-qa-agent.md); questions still drafts" }
-"11.7" = { outcome = "Anyone can ask Smriti how the app works and get the answer with a link to the page", name = "Smriti Assistant explains the app" }
+"11.7" = { outcome = "Anyone can ask Smriti how the app works and get the answer with a link to the page", name = "Smriti Assistant explains the app", notes = "Report: reports/2026-12-18-assistant-help.md. Help golden set 66/66 in English, Hindi and Hinglish." }
 "11.8" = { outcome = "The assistant does things for me with my own rights, and asks before changing anything", name = "Smriti Assistant acts for me, safely" }
 "11.9" = { outcome = "I can talk to the assistant and hear it answer; it asks out loud before acting", name = "Talk to the Smriti Assistant" }
 "11.10" = { outcome = "A new organization is set up by talking to the assistant", name = "Set up a new organization with the assistant" }
