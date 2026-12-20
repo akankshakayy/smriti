@@ -41,6 +41,7 @@ from smriti_backend.conversations.models import (
     TranscriptKind,
     TranscriptSegment,
 )
+from smriti_backend.conversations.versions import current_raw_id, current_transcript, is_current
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.recordings.parts import current_audio
 from smriti_backend.speaker_id.attendees import speaker_hint
@@ -332,10 +333,11 @@ def mic_turns(duration_ms: int, echo: Sequence[EchoRegion]) -> list[SpeakerTurn]
 
 
 def previous_labels(
-    session: Session, conversation_id: uuid.UUID
+    session: Session, conversation_id: uuid.UUID, version_id: uuid.UUID | None = None
 ) -> list[tuple[TrackSource, int, int, str]]:
-    """The newest diarized version's labelled lines (track, start, end, label)."""
-    newest = session.scalar(
+    """The labelled lines (track, start, end, label) of `version_id`, else of the
+    newest diarized version."""
+    newest = version_id or session.scalar(
         select(Transcript.id)
         .where(
             Transcript.conversation_id == conversation_id,
@@ -477,16 +479,23 @@ def _load_input(
     storage: Storage,
     conversation_id: uuid.UUID,
     again: bool = False,
+    run: bool = False,
 ) -> _Input | None:
-    """What to diarize (the newest raw version), or None if it is already diarized."""
+    """What to diarize (the newest raw version; for `again`, the raw version of the
+    current one), or None if it is already diarized. For a Run again version (`run`,
+    10.62), the current version's speakers lend their labels, so names people
+    confirmed stay with the same voices."""
     with sessions() as session:
         conversation = session.get(Conversation, conversation_id)
         if conversation is None:
             raise DiarizationInputError(f"conversation {conversation_id} not found")
+        chosen = current_raw_id(session, conversation_id) if again else None
         raw = session.scalars(
             select(Transcript).where(
                 Transcript.conversation_id == conversation_id,
-                Transcript.id.in_(latest_raw_ids()),
+                Transcript.id == chosen
+                if chosen is not None
+                else Transcript.id.in_(latest_raw_ids()),
             )
         ).first()
         if raw is None or raw.raw_output_key is None:
@@ -510,9 +519,21 @@ def _load_input(
             provider_output=raw_output.get("provider_output"),
             speakers_hint=speaker_hint(session, conversation),
             audio_parts=raw.audio_parts,
-            previous=previous_labels(session, conversation_id) if raw.audio_parts > 1 else [],
+            previous=_previous(session, conversation_id, raw, run),
             decided=load_decided(session, conversation_id) if again else None,
         )
+
+
+def _previous(
+    session: Session, conversation_id: uuid.UUID, raw: Transcript, run: bool
+) -> list[tuple[TrackSource, int, int, str]]:
+    """Labelled lines whose labels the new speakers take over (see carry_labels)."""
+    if run:
+        current = current_transcript(session, conversation_id)
+        if current is None or current.kind != TranscriptKind.DIARIZED:
+            return []
+        return previous_labels(session, conversation_id, current.id)
+    return previous_labels(session, conversation_id) if raw.audio_parts > 1 else []
 
 
 def _find_echo(
@@ -540,6 +561,7 @@ def diarize_conversation(
     queue: JobQueue,
     echo_config: EchoConfig | None = None,
     reidentify: dict | None = None,
+    run_id: uuid.UUID | None = None,
 ) -> uuid.UUID | None:
     """Create the diarized transcript version and enqueue `screen` in the same
     transaction. Returns its id, or None if it already existed (a retried job is a
@@ -551,7 +573,13 @@ def diarize_conversation(
     if reidentify is not None and _reidentified(sessions, conversation_id, reidentify):
         logger.info("conversation %s: speakers already re-identified", conversation_id)
         return None
-    data = _load_input(sessions, storage, conversation_id, again=reidentify is not None)
+    data = _load_input(
+        sessions,
+        storage,
+        conversation_id,
+        again=reidentify is not None,
+        run=run_id is not None and reidentify is None,
+    )
     if data is None:
         logger.info("conversation %s is already diarized", conversation_id)
         return None
@@ -766,6 +794,16 @@ def diarize_conversation(
                         "transcript_id": str(transcript_id),
                     },
                 )
+            session.flush()
+            if not is_current(session, transcript_id):
+                # A Run again version waits to be compared and chosen (10.62): the
+                # later stages run when a person makes it current.
+                logger.info(
+                    "conversation %s: diarized version %s is not current (Run again)",
+                    conversation_id,
+                    transcript_id,
+                )
+                return transcript_id
             # The current version changed: screen it for PII (plan 6.2), which then
             # queues summarize and the search re-index.
             queue.enqueue("screen", {"conversation_id": str(conversation_id)}, session=session)

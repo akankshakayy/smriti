@@ -169,7 +169,9 @@ class PostgresJobQueue:
                 Job.stage.in_(only_stages) if only_stages is not None else true(),
                 Job.organization_id == organization_id if organization_id else true(),
             )
-            .order_by(Job.run_after, Job.created_at)
+            # Run again jobs (10.62) wait behind every other due job, so a run someone
+            # asked for never holds up a new meeting or a live transcription.
+            .order_by(Job.payload.has_key("run_id"), Job.run_after, Job.created_at)
             .limit(1)
             .with_for_update(skip_locked=True)
         )

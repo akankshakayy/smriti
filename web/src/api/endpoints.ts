@@ -619,6 +619,109 @@ export const adminListServiceTokens = () => request<ServiceTokenInfo[]>("/admin/
 export const adminRevokeServiceToken = (id: string) =>
   request<ServiceTokenInfo>(`/admin/service-tokens/${id}/revoke`, { method: "POST" });
 
+// Run again (10.62): transcribe again with a chosen model, compare versions, choose one.
+export interface RunModelOption extends Omit<TranscriptionModel, "down_since"> {
+  expected_seconds: number | null;
+}
+
+export interface RunOptions {
+  kind: "transcribe";
+  models: RunModelOption[];
+  downstream: string[];
+  audio_seconds: number | null;
+  blocked: string | null;
+}
+
+export interface TranscriptVersion {
+  raw_id: string;
+  transcript_id: string;
+  kind: string;
+  provider: string | null;
+  model_label: string;
+  model: string | null;
+  created_at: string;
+  fallback_reason: string | null;
+  lines: number;
+  speakers: number;
+  corrections: number;
+  has_summary: boolean;
+  current: boolean;
+  state: "ready" | "preparing";
+  run_id: string | null;
+  requested_by: string | null;
+  requested_at: string | null;
+}
+
+export interface PendingRun {
+  run_id: string;
+  provider: string;
+  model_label: string;
+  requested_by: string | null;
+  requested_at: string;
+  state: "queued" | "running" | "waiting" | "failed" | "cancelled";
+  error: string | null;
+}
+
+export interface CompareLine {
+  segment_id: string;
+  source: string | null;
+  start_ms: number;
+  end_ms: number;
+  speaker: string | null;
+  text: string;
+}
+
+export interface CompareRow {
+  start_ms: number;
+  end_ms: number;
+  a: CompareLine[];
+  b: CompareLine[];
+  similarity: number;
+}
+
+export interface Comparison {
+  a: string;
+  b: string;
+  rows: CompareRow[];
+  differing: number;
+  similarity: number;
+}
+
+export interface CarryItem {
+  segment_id: string;
+  start_ms: number;
+  end_ms: number;
+  source: string | null;
+  corrected: string;
+  target_segment_id: string | null;
+  target_text: string | null;
+  reason: string | null;
+}
+
+export const runOptions = (id: string) => request<RunOptions>(`/conversations/${id}/runs/options`);
+
+export const requestRun = (id: string, model: string) =>
+  request<{ run_id: string; job_id: string | null; model: string }>(`/conversations/${id}/runs`, {
+    method: "POST",
+    json: { kind: "transcribe", model },
+  });
+
+export const transcriptVersions = (id: string) =>
+  request<{ versions: TranscriptVersion[]; pending: PendingRun[] }>(`/conversations/${id}/transcript-versions`);
+
+export const compareVersions = (id: string, a: string, b: string) =>
+  request<Comparison>(
+    `/conversations/${id}/transcript-versions/compare?a=${encodeURIComponent(a)}&b=${encodeURIComponent(b)}`,
+  );
+
+export const carryOver = (id: string, transcriptId: string) =>
+  request<CarryItem[]>(`/conversations/${id}/transcript-versions/${transcriptId}/carry-over`);
+
+export const chooseVersion = (id: string, transcriptId: string, carry: string[]) =>
+  request<{ transcript_id: string; carried: number; action_points_kept: boolean }>(
+    `/conversations/${id}/transcript-versions/${transcriptId}/choose`,
+    { method: "POST", json: { carry } },
+  );
 /** Smriti Assistant (11.7): send a message (answered in the background; poll it). */
 export const sendAssistantMessage = (body: { text: string; page?: string | null; thread_id?: string | null }) =>
   request<AssistantMessage>("/assistant/messages", { method: "POST", json: body });

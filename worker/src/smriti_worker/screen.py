@@ -37,8 +37,14 @@ class ScreenInputError(Exception):
 
 
 def screen_conversation(
-    conversation_id: uuid.UUID, sessions: sessionmaker[Session], queue: JobQueue
+    conversation_id: uuid.UUID,
+    sessions: sessionmaker[Session],
+    queue: JobQueue,
+    keep_actions: bool = False,
 ) -> int:
+    """`keep_actions` (a version chosen in Run again, 10.62): the meeting's tracked
+    action points stay as they are, so extraction is not queued again (rewriting
+    them as proposals is 10.63)."""
     with sessions.begin() as session:
         if session.get(Conversation, conversation_id) is None:
             raise ScreenInputError(f"conversation {conversation_id} not found")
@@ -68,7 +74,7 @@ def screen_conversation(
         )
         # Summary and action points at the same time (10.25): extraction reads the
         # screened lines, not the summary, so it need not wait for it.
-        for stage in ("summarize", "extract_actions"):
+        for stage in ("summarize",) if keep_actions else ("summarize", "extract_actions"):
             queue.enqueue(stage, {"conversation_id": str(conversation_id)}, session=session)
         request_reindex(session, queue, conversation_id)
         request_romanize(session, queue, conversation_id)  # the Roman view (10.29)

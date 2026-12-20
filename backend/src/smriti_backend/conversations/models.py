@@ -66,6 +66,11 @@ class Conversation(OrgScoped, Base):
     # How many parts the recording has (plan 10.22): 1 until the owner continues it or
     # adds audio; while the recording is open, the last part is the one being added.
     recording_parts: Mapped[int] = mapped_column(default=1, server_default="1")
+    # The transcript version a person chose as current (10.62); None: the newest
+    # (TRANSCRIPT_PRECEDENCE). A run again never changes it on its own.
+    current_transcript_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("transcripts.id", ondelete="SET NULL", use_alter=True)
+    )
 
 
 class Transcript(OrgScoped, Base):

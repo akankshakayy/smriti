@@ -137,7 +137,13 @@ def latest_jobs(
     """The newest job of each pipeline stage, through the access check (rule 4)."""
     stmt = (
         select(Job)
-        .where(Job.conversation_id == conversation_id, Job.stage.in_(JOB_STAGES))
+        .where(
+            Job.conversation_id == conversation_id,
+            Job.stage.in_(JOB_STAGES),
+            # Run again jobs (10.62) belong to a version not chosen yet: shown with the
+            # versions, not as the meeting's own processing.
+            ~Job.payload.has_key("run_id"),
+        )
         .order_by(Job.created_at.desc(), Job.id)
     )
     stmt = restrict_to_accessible(stmt, user, Job.conversation_id, level)
@@ -173,7 +179,11 @@ def pipeline_states(
         return {}
     stmt = (
         select(Job)
-        .where(Job.conversation_id.in_(ids), Job.stage.in_(JOB_STAGES))
+        .where(
+            Job.conversation_id.in_(ids),
+            Job.stage.in_(JOB_STAGES),
+            ~Job.payload.has_key("run_id"),
+        )
         .ext(distinct_on(Job.conversation_id, Job.stage))
         .order_by(Job.conversation_id, Job.stage, Job.created_at.desc(), Job.id)
     )

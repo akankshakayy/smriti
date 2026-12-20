@@ -39,6 +39,7 @@ from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.metrics.collect import run_metrics
 from smriti_backend.notifications.admins import notify_admins
 from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.runs.service import raw_written
 from smriti_backend.settings import Settings, get_settings
 from smriti_backend.storage import Storage
 from smriti_worker.asr import (
@@ -228,6 +229,7 @@ def transcribe_conversation(
     settings: Settings | None = None,
     fallbacks: Sequence[Transcriber] = (),
     prior_attempts: Sequence[dict[str, str]] = (),
+    run_id: uuid.UUID | None = None,
 ) -> uuid.UUID | None:
     """Create a raw ASR transcript version and enqueue the `diarize` stage in the
     same transaction. With `replaces`, a new version next to that one. Returns its
@@ -327,6 +329,7 @@ def transcribe_conversation(
         is_cloud=bool(getattr(used, "is_cloud", False)),
         audio_parts=work.audio_parts,
         base_id=work.base_id,
+        run_id=run_id,
     )
 
 
@@ -369,6 +372,7 @@ def write_raw_version(
     run_extra: dict[str, Any] | None = None,
     audio_parts: int = 1,
     base_id: uuid.UUID | None = None,
+    run_id: uuid.UUID | None = None,
 ) -> uuid.UUID | None:
     """Write the raw version (Storage + rows), its metrics and the audit entries, and
     queue `diarize`, in one transaction. Also used for the Indic worker's result
@@ -442,6 +446,9 @@ def write_raw_version(
             )
             session.flush()
             kept = keep_lines(session, base_id, conversation_id, transcript_id)
+            # Run again (10.62): the run's version waits to be compared and chosen;
+            # any other new version (more audio, a model chosen now) becomes current.
+            raw_written(session, conversation_id, transcript_id, run_id)
             pairs = [
                 (
                     TranscriptSegment(
@@ -467,7 +474,14 @@ def write_raw_version(
             session.add_all(
                 words_rows(row.id, transcript_id, asr.words) for row, asr in pairs if asr.words
             )
-            queue.enqueue("diarize", {"conversation_id": str(conversation_id)}, session=session)
+            queue.enqueue(
+                "diarize",
+                {
+                    "conversation_id": str(conversation_id),
+                    **({"run_id": str(run_id)} if run_id else {}),
+                },
+                session=session,
+            )
             run = run_metrics(
                 transcript_id,
                 conversation_id,

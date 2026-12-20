@@ -126,6 +126,7 @@ def queue_remote(
     parts: list[int] | None = None,
     base: uuid.UUID | None = None,
     live: bool = False,
+    run_id: uuid.UUID | None = None,
 ) -> uuid.UUID:
     """The remote job for the Indic worker (in the caller's transaction). `parts`: the
     recording parts to transcribe (plan 10.22; default the first), `base`: the raw
@@ -140,6 +141,8 @@ def queue_remote(
             "parts": parts or [0],
             "base": str(base) if base else None,
             **({"live": True} if live else {}),
+            # Run again (10.62): the version it makes is that run's.
+            **({"run_id": str(run_id)} if run_id else {}),
         },
         max_attempts=settings.indic_worker_max_attempts,
         session=db,

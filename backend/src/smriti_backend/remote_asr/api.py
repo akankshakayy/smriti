@@ -486,6 +486,7 @@ def result(
             "remote_job_id": str(job.id),
             "parts": job_parts(job.payload),
             "base": job.payload.get("base"),
+            "run_id": job.payload.get("run_id"),
         },
         session=db,
     )

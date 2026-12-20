@@ -50,6 +50,7 @@ from smriti_backend.qa.models import Question, QuestionSource
 from smriti_backend.recordings.models import AudioTrack, TrackChunk
 from smriti_backend.remote_asr.health import TranscriptionWorkerOutage
 from smriti_backend.remote_asr.models import ServiceToken
+from smriti_backend.runs.models import PipelineRun
 from smriti_backend.scripts_view.models import SegmentScript, TranscriptViewChoice
 from smriti_backend.search.models import SearchChunk
 from smriti_backend.speaker_id.models import (
@@ -80,6 +81,7 @@ __all__ = [
     "TranscriptViewChoice",
     "ServiceToken",
     "TranscriptionWorkerOutage",
+    "PipelineRun",
     "AssistantMessage",
     "VoiceEnrollmentEvent",
     "EnrollInvite",

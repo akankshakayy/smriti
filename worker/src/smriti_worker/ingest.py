@@ -70,6 +70,7 @@ def ingest_transcription(
     settings: Settings,
     parts: list[int] | None = None,
     base_id: uuid.UUID | None = None,
+    run_id: uuid.UUID | None = None,
 ) -> uuid.UUID | None:
     if not storage.exists(result_key):
         logger.info("conversation %s: remote result already ingested", conversation_id)
@@ -129,6 +130,7 @@ def ingest_transcription(
         },
         audio_parts=work.audio_parts,
         base_id=work.base_id,
+        run_id=run_id,
     )
     storage.delete(result_key)
     return transcript_id
