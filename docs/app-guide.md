@@ -57,6 +57,13 @@ Page: `/conversations/:id` · For: The meeting's owner and editors
 
 When the Indic worker is down, a meeting waits for Indic-Transcribe and its page says so; nothing switches model on its own. Owners and editors can keep waiting (recommended) or choose Use another model now: only models that can run now can be chosen, the others say why. A banner on every page says when Indic-Transcribe is down.
 
+## Transcribe a meeting again with another model, compare and choose
+
+Page: `/conversations/:id` · For: The meeting's owner and editors
+
+Owners and editors can press Run again in the meeting's header to transcribe the whole meeting again with a chosen model (Indic-Transcribe by default; unavailable models say why). The dialog says what it redoes and about how long it takes. The new version does not replace the current one: it waits in the Transcript versions card.
+In Transcript versions, Compare with current shows both versions side by side, moment by moment. Use this version makes it the transcript everyone sees; your line corrections are offered for carry-over, and confirmed speaker names stay with the same voices. Its summary and search follow. Action points stay as they are. Older versions are kept, so you can switch back.
+
 ## Name the speakers
 
 Page: `/conversations/:id` · For: The meeting's owner and editors

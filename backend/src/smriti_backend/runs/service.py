@@ -308,7 +308,7 @@ def _names(db: Session, ids: set[uuid.UUID]) -> dict[uuid.UUID, str]:
     if not ids:
         return {}
     rows = db.execute(select(User.id, User.display_name, User.username).where(User.id.in_(ids)))
-    return {i: d or u for i, d, u in rows.tuples()}
+    return {i: d or u for i, d, u in rows}
 
 
 def _run_state(db: Session, run: PipelineRun) -> tuple[str, str | None]:
