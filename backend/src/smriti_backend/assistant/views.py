@@ -39,8 +39,10 @@ class ActionOut(BaseModel):
     needs_title: bool = False
     done: str | None = None
     navigate: str | None = None
-    # Something the page does itself (stop_recording).
+    # Something the page does itself (stop_recording, delete_meeting).
     client: str | None = None
+    # A change's arguments (ids), for the card that edits them (the typed title).
+    arguments: dict[str, Any] | None = None
     items: list[ItemOut] = []
 
 
@@ -149,6 +151,7 @@ def action_outs(db: Session, user: User, actions: list[dict[str, Any]] | None) -
             out.approval_id = approval.id
             args = approval.approved_arguments or approval.arguments
             out.title = _describe(db, user, tool, args)
+            out.arguments = {k: v for k, v in args.items() if k != "confirm_title"}
             if approval.status == ApprovalStatus.PENDING:
                 out.status = "awaiting_confirmation"
             elif approval.status == ApprovalStatus.REJECTED:

@@ -26,6 +26,7 @@ from smriti_backend.auth.models import Role, User
 from smriti_backend.governance.models import ApprovalRequest
 from smriti_backend.llm.client import ChatResult, Message
 from smriti_backend.llm.gateway import LLMGateway, PostgresSnapshotStore
+from smriti_backend.llm.models import LLMSnapshot
 
 from .conftest import Actor, MakeActor
 
@@ -162,6 +163,15 @@ def test_a_find_feeds_a_share_that_runs_only_after_the_person_confirms(
                 AuditLog.action == AuditAction.SHARE, AuditLog.actor_user_id == alice.id
             )
         ).one()
+        # The second plan saw the found meetings' titles: it names them to the gateway,
+        # so the cloud guard applies to it (rule 1).
+        plans = db.scalars(
+            select(LLMSnapshot)
+            .where(LLMSnapshot.purpose == "assistant.act")
+            .order_by(LLMSnapshot.created_at)
+        ).all()
+        assert plans[0].context == []
+        assert cid in {c["id"] for c in plans[1].context}
         steps = db.scalars(select(AgentStep).order_by(AgentStep.created_at)).all()
         kinds = [(s.kind, s.tool_name) for s in steps]
         assert kinds.count((StepKind.LLM, None)) == 2

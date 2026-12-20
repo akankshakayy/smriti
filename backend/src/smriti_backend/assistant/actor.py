@@ -37,7 +37,8 @@ from smriti_backend.assistant.agent import AssistantOutputError, HelpAgent, Help
 from smriti_backend.assistant.models import MessageStatus
 from smriti_backend.auth.models import Role, User
 from smriti_backend.guardrails.output import ActReply, OutputSchemaError, check_schema
-from smriti_backend.llm import LLMGateway, get_prompt
+from smriti_backend.llm import ContextItem, LLMGateway, get_prompt
+from smriti_backend.llm.gateway import CloudNotAllowedLLMError
 from smriti_backend.qa.claims import QAOutputError, parse_object
 from smriti_backend.settings import get_settings
 
@@ -144,6 +145,17 @@ def render_result(tool: str, result: Any) -> str:  # noqa: ANN401
     return tag + "".join(rows) + "</result>"
 
 
+def shown_meetings(result: Any) -> dict[str, ContextItem]:  # noqa: ANN401
+    """The meetings and action points a result shows the planner (ids only)."""
+    items: dict[str, ContextItem] = {}
+    if isinstance(result, dict):
+        for m in result.get("meetings", []):
+            items[m["id"]] = ContextItem(source="conversation", id=m["id"], ref=m["id"])
+        for a in result.get("action_points", []):
+            items[a["id"]] = ContextItem(source="action_point", id=a["id"], ref=a["id"])
+    return items
+
+
 def stored_result(result: Any) -> dict[str, Any] | None:  # noqa: ANN401
     """What the message keeps of a read result: ids and links, no titles or names
     (those are looked up when the chat is read, with access checked again)."""
@@ -218,6 +230,12 @@ class AssistantAgent:
         except AgentStopped as stop:
             result.status, result.error = MessageStatus.STOPPED, stop.message
             return result
+        except CloudNotAllowedLLMError as exc:
+            # A meeting it found may not go to the cloud model and no on-prem model is
+            # set up here: nothing was sent; the person is told it could not answer.
+            session.finish(error=f"{type(exc).__name__}: {exc}")
+            result.status, result.error = MessageStatus.FAILED, "cloud model not allowed"
+            return result
         except Exception as exc:
             session.finish(error=f"{type(exc).__name__}: {exc}")
             raise
@@ -241,6 +259,9 @@ class AssistantAgent:
         offered = {t.name: t for t in tools}
         person = f"role: {role}; today: {today or datetime.now(UTC).date().isoformat()}"
         observed: list[str] = []
+        # Meetings whose titles the planner sees (find results): named to the gateway,
+        # so its cloud guard applies (rule 1), as for any call carrying meeting content.
+        named: dict[str, ContextItem] = {}
         for _ in range(MAX_ROUNDS):
             reply = session.complete(
                 get_prompt(*ACT_PROMPT).render(
@@ -254,6 +275,7 @@ class AssistantAgent:
                     ),
                 ),
                 purpose="assistant.act",
+                context=list(named.values()),
             )
             plan = parse_plan(reply.text)
             result.mode = plan.mode
@@ -279,7 +301,9 @@ class AssistantAgent:
                 result.actions.append(action)
                 meta = acts.META.get(name)
                 if action["status"] == "done" and meta is not None and meta.feeds_back:
-                    fed.append(render_result(name, action.pop("_raw")))
+                    raw = action.pop("_raw")
+                    fed.append(render_result(name, raw))
+                    named.update(shown_meetings(raw))
                 action.pop("_raw", None)
                 if action["status"] == "refused" and name in acts.META:
                     why = quoteattr(action["error"] or "")

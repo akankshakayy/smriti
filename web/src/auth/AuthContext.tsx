@@ -92,3 +92,10 @@ export function useUser(): User {
   if (state.status !== "signed_in") throw new Error("useUser while signed out");
   return state.user;
 }
+
+/** The signed-in user, or null outside the provider or while signed out (for parts
+ *  that only add something for some people, such as admins). */
+export function useOptionalUser(): User | null {
+  const value = useContext(AuthContext);
+  return value && value.state.status === "signed_in" ? value.state.user : null;
+}
