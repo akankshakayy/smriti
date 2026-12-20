@@ -45,6 +45,7 @@ def delegate(
     replaces: uuid.UUID | None,
     parts: list[int] | None = None,
     base: uuid.UUID | None = None,
+    run_id: uuid.UUID | None = None,
 ) -> Plan:
     local = [n for n in names if n != PROVIDER]
     if not names or names[0] != PROVIDER:
@@ -62,7 +63,15 @@ def delegate(
             reason = "worker_down"
         else:
             job_id = queue_remote(
-                db, queue, conversation_id, replaces, local, settings, parts=parts, base=base
+                db,
+                queue,
+                conversation_id,
+                replaces,
+                local,
+                settings,
+                parts=parts,
+                base=base,
+                run_id=run_id,
             )
             record(
                 db,

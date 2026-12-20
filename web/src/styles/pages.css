@@ -2074,3 +2074,26 @@ input[type="checkbox"] { width: 20px; height: 20px; flex: none; accent-color: va
 .sv-voice-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .sv-name { font-weight: 700; overflow-wrap: anywhere; }
 .sv-voice .btn { min-height: 44px; }
+
+/* Run again (10.62): versions, compare side by side, carry-over. */
+.modal.modal-wide { width: min(1100px, 100%); }
+.ra-models { display: flex; flex-direction: column; gap: 8px; border: 0; padding: 0; margin: 0; }
+.ra-model { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-md); min-height: 44px; }
+.ra-model[data-disabled="true"] { opacity: 0.7; }
+.ra-model-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ra-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.ra-version { border: 1px solid var(--line); border-radius: var(--radius-md); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.ra-version-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.ra-version .btn { min-height: 44px; }
+.ra-compare { display: grid; grid-template-columns: 72px minmax(0, 1fr) minmax(0, 1fr); gap: 0; font-size: 14px; }
+.ra-compare > div { padding: 8px 10px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.ra-compare-head { font-weight: 700; position: sticky; top: -30px; background: var(--surface); }
+.ra-compare-time { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ra-differs { background: var(--sun-soft); }
+.ra-speaker { font-size: 12px; font-weight: 700; color: var(--text-muted); }
+.ra-carry { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 50vh; overflow: auto; }
+.ra-carry li { border: 1px solid var(--line); border-radius: var(--radius-md); padding: 10px 12px; display: flex; gap: 10px; }
+@media (max-width: 700px) {
+  .ra-compare { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .ra-compare-time { grid-column: 1 / -1; padding-bottom: 0 !important; border-bottom: 0 !important; }
+}

@@ -95,6 +95,7 @@ def transcribe(payload: dict[str, Any]) -> None:
         raise PermanentError("providers must be a list of provider names")
     conversation_id = _conversation_id(payload)
     replaces = _optional_id(payload, "replaces")
+    run_id = _optional_id(payload, "run_id")  # Run again (10.62)
     prior = list(payload.get("prior_attempts") or [])
     sessions = get_sessionmaker()
     try:
@@ -130,6 +131,7 @@ def transcribe(payload: dict[str, Any]) -> None:
         replaces,
         parts=parts,
         base=work.base_id,
+        run_id=run_id,
     )
     if plan.delegated:
         return
@@ -151,6 +153,7 @@ def transcribe(payload: dict[str, Any]) -> None:
             settings=settings,
             fallbacks=fallbacks,
             prior_attempts=[*prior, *plan.attempts],
+            run_id=run_id,
         )
     except SarvamAuthError as exc:
         # A wrong key never falls back silently: fail and tell the admins.
@@ -186,6 +189,7 @@ def diarize(payload: dict[str, Any]) -> None:
             get_job_queue(),
             EchoConfig.from_settings(get_settings()),
             reidentify=payload.get("reidentify"),
+            run_id=_optional_id(payload, "run_id"),
         )
     except (DiarizationInputError, DiarizationModelMissingError, UnreadableAudioError) as exc:
         # A missing model is a setup problem: fail now with the fix in the error,
@@ -252,7 +256,12 @@ def answer_question(payload: dict[str, Any]) -> None:
 def screen(payload: dict[str, Any]) -> None:
     """PII spans of the current transcript version; then summarize and index."""
     try:
-        screen_conversation(_conversation_id(payload), get_sessionmaker(), get_job_queue())
+        screen_conversation(
+            _conversation_id(payload),
+            get_sessionmaker(),
+            get_job_queue(),
+            keep_actions=bool(payload.get("keep_actions")),
+        )
     except ScreenInputError as exc:
         raise PermanentError(str(exc)) from exc
 
@@ -320,6 +329,7 @@ def ingest_transcription(payload: dict[str, Any]) -> None:
             get_settings(),
             parts=[int(p) for p in payload.get("parts") or [0]],
             base_id=_optional_id(payload, "base"),
+            run_id=_optional_id(payload, "run_id"),
         )
     except TranscriptionInputError as exc:
         raise PermanentError(str(exc)) from exc

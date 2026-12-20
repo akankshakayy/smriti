@@ -90,10 +90,13 @@ export function Modal({
   title,
   onClose,
   children,
+  wide = false,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
+  /** Wider, for side-by-side content (Run again's compare). */
+  wide?: boolean;
 }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
@@ -103,7 +106,7 @@ export function Modal({
 
   return (
     <div className="modal-scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal clay" role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`modal clay${wide ? " modal-wide" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="row" style={{ marginBottom: 20 }}>
           <h2 style={{ fontSize: 24 }}>{title}</h2>
           <div className="spacer" />

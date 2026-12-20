@@ -39,6 +39,7 @@ import { Freshness } from "../components/Freshness";
 import { MeetingActionPoints } from "../components/MeetingActionPoints";
 import { MeetingMetricsView } from "../components/MeetingMetrics";
 import { ContinueRecording } from "../components/ContinueRecording";
+import { RunAgainButton, TranscriptVersions } from "../components/RunAgain";
 import { MeetingRecorder } from "../components/MeetingRecorder";
 import { UploadPanel } from "../components/UploadPanel";
 import { Empty, ErrorAlert, Loading, StatusPill } from "../components/ui";
@@ -81,6 +82,8 @@ export function ConversationPage() {
   const c = conversation.data;
   const status = c ? pipelineStatus(c) : undefined;
 
+  // Run again (10.62): bumped when a run is asked for, so the versions list reloads.
+  const [runsKey, setRunsKey] = useState(0);
   const reloadAll = useCallback(async () => {
     setSpeakerEdits(undefined);
     await Promise.all([
@@ -275,6 +278,10 @@ export function ConversationPage() {
             </span>
           )}
           <span className="spacer" />
+          {/* 10.62: transcribe again with a chosen model, as a new version. */}
+          {canEdit && textReady && c.recording_completed_at && (
+            <RunAgainButton conversationId={c.id} onQueued={() => setRunsKey((k) => k + 1)} />
+          )}
           {textReady && (
             <Link className="btn btn-sm" to={`/ask?conversation=${c.id}`}>
               <MessageCircleQuestion size={15} /> Ask about this meeting
@@ -486,6 +493,9 @@ export function ConversationPage() {
         </div>
 
         <aside className="detail-side">
+          {canEdit && textReady && (
+            <TranscriptVersions conversationId={c.id} refreshKey={runsKey} onChosen={() => void reloadAll()} />
+          )}
           {trackList.length > 0 && (
             <section className="card">
               <h2 className="card-title">

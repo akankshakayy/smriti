@@ -24,6 +24,7 @@ from smriti_backend.conversations.models import (
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.jobs import Job, JobStatus, PostgresJobQueue
 from smriti_backend.recordings.models import AudioTrack
+from smriti_backend.runs.models import PipelineRun
 from smriti_backend.storage import LocalFileStorage
 from smriti_worker.asr import AsrResult, AsrSegment, AsrWord
 from smriti_worker.diarization import SpeakerTurn
@@ -309,3 +310,61 @@ def test_a_retranscription_is_diarized_and_becomes_current(
     assert still == old_lines  # the old versions are kept unchanged (rule 2)
     assert diarize_conversation(transcribed, sessions, storage, FakeDiarizer(), queue) is None
     assert enqueue_missing(sessions, queue) == []
+
+
+def test_a_run_again_version_waits_and_keeps_the_voices_labels(
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+    queue: PostgresJobQueue,
+    transcribed: uuid.UUID,
+) -> None:
+    """Run again (10.62): the run's version is diarized but not current, takes the
+    current version's labels for the same voices and queues nothing after it."""
+    first = diarize_conversation(transcribed, sessions, storage, FakeDiarizer(), queue)
+    with sessions.begin() as session:
+        first_raw = session.scalars(
+            select(Transcript.id).where(Transcript.kind == TranscriptKind.RAW_ASR)
+        ).one()
+        # The current version's speakers were relabelled by a person's decisions.
+        for s in segments_of(session, first):  # type: ignore[arg-type]
+            if s.speaker_label == "Speaker 2":
+                s.speaker_label = "Speaker 7"
+        session.get(Conversation, transcribed).current_transcript_id = first_raw  # type: ignore[union-attr]
+        run = PipelineRun(
+            conversation_id=transcribed,
+            kind="transcribe",
+            model="fake",
+            base_transcript_id=first_raw,
+        )
+        session.add(run)
+        session.flush()
+        run_id = run.id
+        for job in session.scalars(select(Job)):
+            job.transition(JobStatus.RUNNING)
+            job.transition(JobStatus.SUCCEEDED)
+    new_raw = transcribe_conversation(
+        transcribed, sessions, storage, FakeTranscriber(), queue, replaces=first_raw, run_id=run_id
+    )
+    with sessions() as session:
+        assert session.get(PipelineRun, run_id).result_transcript_id == new_raw  # type: ignore[union-attr]
+        [diarize_job] = session.scalars(
+            select(Job).where(Job.stage == "diarize", Job.status == JobStatus.PENDING)
+        ).all()
+        assert diarize_job.payload["run_id"] == str(run_id)
+    second = diarize_conversation(
+        transcribed, sessions, storage, FakeDiarizer(), queue, run_id=run_id
+    )
+    with sessions() as session:
+        current = session.scalars(
+            select(Transcript.id).where(
+                Transcript.conversation_id == transcribed,
+                Transcript.id.in_(current_transcript_ids()),
+            )
+        ).one()
+        assert current == first  # the run's version waits to be chosen
+        labels = {s.speaker_label for s in segments_of(session, second)}  # type: ignore[arg-type]
+        assert "Speaker 7" in labels and "Speaker 2" not in labels
+        later = session.scalars(
+            select(Job.stage).where(Job.status == JobStatus.PENDING, Job.stage != "diarize")
+        ).all()
+        assert later == []
