@@ -28,6 +28,7 @@ _MODELS: dict[str, str] = {
     "actions.follow_up_verify": "smriti_backend.guardrails.output:VerdictReply",
     "transcript.translate": "smriti_backend.guardrails.output:TranslationReply",
     "assistant.help": "smriti_backend.guardrails.output:AssistantReply",
+    "assistant.act": "smriti_backend.guardrails.output:ActReply",
     "assistant.verify": "smriti_backend.guardrails.output:VerdictReply",
 }
 

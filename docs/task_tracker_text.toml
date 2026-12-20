@@ -349,7 +349,7 @@ p0 = [
 "14.21" = { outcome = "Broken pages and phone layouts are caught before every release", name = "Check every page automatically before each release", notes = "reports/2026-12-10-page-checks-before-deploy.md" }
 
 # Phase 15
-"15.1" = { name = "Decide which AI model the admin assistant uses", needs = "decide which model may see admin data" }
+"15.1" = { name = "Decide which AI model the admin assistant uses", needs = "decide which model may see admin data", notes = "Decided 20-Dec by the project lead: the current default LLM (Claude CLI) through the gateway for now; on-prem later." }
 "15.2" = { name = "Let the admin assistant read results, health and settings (no meeting text)" }
 "15.3" = { name = "Admin assistant can only suggest changes, which need approval" }
 "15.4" = { name = "Weekly report on how to improve, from failures and corrections" }

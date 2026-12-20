@@ -254,15 +254,17 @@ def answer_question(payload: dict[str, Any]) -> None:
 
 
 def assistant_reply(payload: dict[str, Any]) -> None:
-    """A message to the Smriti Assistant: find guide sections, answer, verify (11.7)."""
-    from smriti_backend.assistant.agent import HelpAgent, run_message
+    """A message to the Smriti Assistant: plan, then act (confirmed tool calls, 11.8) or
+    help (guide sections, answer, verify; 11.7)."""
+    from smriti_backend.assistant.actor import AssistantAgent
+    from smriti_backend.assistant.agent import run_message
 
     message_id = _optional_id(payload, "message_id")
     if message_id is None:
         raise PermanentError(f"invalid payload {payload!r}: needs message_id")
     sessions = get_sessionmaker()
     try:
-        run_message(message_id, sessions, HelpAgent(sessions, get_gateway()))
+        run_message(message_id, sessions, AssistantAgent(sessions, get_gateway()))
     except (LLMConfigError, PromptError) as exc:
         raise PermanentError(str(exc)) from exc
 

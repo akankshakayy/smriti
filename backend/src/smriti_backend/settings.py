@@ -112,6 +112,8 @@ class Settings(BaseSettings):
     run_again_per_user_per_hour: int = Field(default=6, ge=1)
     # Smriti Assistant messages per person per hour (plan 11.7).
     assistant_messages_per_user_per_hour: int = Field(default=60, ge=1)
+    # Changes the assistant may propose per person per hour (each still confirmed; 11.8).
+    assistant_actions_per_user_per_hour: int = Field(default=20, ge=1)
     refresh_token_ttl_days: int = Field(default=7, gt=0)
 
     # Relative paths resolve against the working directory (the repo root via make).

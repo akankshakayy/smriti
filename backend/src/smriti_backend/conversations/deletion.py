@@ -196,6 +196,12 @@ def delete_meeting(
         ),
         p,
     )
+    # 11.8: the assistant's messages that acted on this meeting (they hold its ids).
+    counts["assistant_messages"] = _delete(
+        db,
+        "DELETE FROM assistant_messages WHERE " + _mentions("coalesce(actions::text, '')"),
+        p,
+    )
     counts["llm_snapshots"] = _delete(
         db,
         "DELETE FROM llm_snapshots WHERE conversation_id = :cid "

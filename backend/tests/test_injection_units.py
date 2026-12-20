@@ -8,6 +8,7 @@ import pytest
 
 from smriti_backend.actions import extraction as actions_extraction
 from smriti_backend.actions import follow_up as actions_follow_up
+from smriti_backend.assistant import actor as assistant_actor
 from smriti_backend.assistant import agent as assistant_agent
 from smriti_backend.context import hierarchy
 from smriti_backend.guardrails.injection import instruction_patterns
@@ -30,6 +31,7 @@ PINNED = [
     ("golden.questions", 1),
     assistant_agent.HELP_PROMPT,
     assistant_agent.VERIFY_PROMPT,
+    assistant_actor.ACT_PROMPT,
 ]
 CONTENT_VARIABLES = {
     "transcript", "points", "context", "question", "claims", "action_points", "proposals",
