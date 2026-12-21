@@ -203,7 +203,12 @@ def test_enrollment_only_ever_enrolls_the_signed_in_person(
     # never name a person: job and track ids only.
     runner = [p for p in voice_routes if p.startswith("/worker/voice/")]
     assert runner and all("user" not in p for p in runner)
-    admin_routes = {p: set(routes[p]) for p in voice_routes if p not in mine + runner}
+    # Voice commands (18.8-18.13): the signed-in person's own commands and the
+    # recognizer's machine routes; command ids only, never a person.
+    commands = [p for p in voice_routes if p.startswith(("/voice/", "/worker/voice-commands/"))]
+    assert set(commands) >= {"/voice/status", "/voice/commands", "/voice/actions"}
+    assert all("user" not in p for p in commands)
+    admin_routes = {p: set(routes[p]) for p in voice_routes if p not in mine + runner + commands}
     assert admin_routes == {
         "/admin/voice-enrollment": {"get"},
         "/admin/voice-enrollment/{user_id}/remind": {"post"},

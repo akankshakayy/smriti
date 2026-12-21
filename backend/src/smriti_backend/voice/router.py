@@ -282,8 +282,7 @@ def voice_action(
     from smriti_backend.agent.models import StepStatus
     from smriti_backend.assistant import views
     from smriti_backend.assistant.actor import actions_this_hour, plain_error
-    from smriti_backend.llm import get_gateway
-    from smriti_backend.llm.client import AIDisabledError
+    from smriti_backend.llm import AIDisabledError, get_gateway
 
     if body.tool not in VOICE_TOOLS:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail="not a voice action")
