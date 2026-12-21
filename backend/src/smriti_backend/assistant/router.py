@@ -9,14 +9,16 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
 
 from smriti_backend.api.deps import AppJobQueue, AppSettings, DbSession
 from smriti_backend.assistant import guide
 from smriti_backend.assistant.models import AssistantMessage, MessageStatus
+from smriti_backend.assistant.views import ActionOut, action_outs
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
-from smriti_backend.auth.models import Role
+from smriti_backend.auth.models import Role, User
 from smriti_backend.killswitch.service import ai_enabled
 
 router = APIRouter(prefix="/assistant", tags=["assistant"])
@@ -60,6 +62,10 @@ class MessageOut(BaseModel):
     answer: list[AnswerItem]
     follow_up: str | None
     error: str | None
+    # 11.8: how it was handled (help / act / ask / refuse), a short line, and actions.
+    mode: str | None = None
+    say: str | None = None
+    actions: list[ActionOut] = []
     created_at: datetime
     finished_at: datetime | None
 
@@ -72,7 +78,7 @@ class GuideSectionOut(BaseModel):
     body: str
 
 
-def _out(row: AssistantMessage) -> MessageOut:
+def _out(db: Session, user: User, row: AssistantMessage) -> MessageOut:
     # A stopped run says why in plain words; other errors only their kind.
     error = row.error if row.status == MessageStatus.STOPPED else None
     if row.status == MessageStatus.FAILED:
@@ -88,6 +94,9 @@ def _out(row: AssistantMessage) -> MessageOut:
         error=error,
         created_at=row.created_at,
         finished_at=row.finished_at,
+        mode=row.mode,
+        say=row.say,
+        actions=action_outs(db, user, row.actions),
     )
 
 
@@ -149,7 +158,7 @@ def send_message(
     )
     db.commit()
     db.refresh(row)
-    return _out(row)
+    return _out(db, user, row)
 
 
 @router.get("/messages/{message_id}", response_model=MessageOut)
@@ -173,7 +182,7 @@ def get_message(
             request=request,
         )
         db.commit()
-    return _out(row)
+    return _out(db, user, row)
 
 
 @router.get("/messages", response_model=list[MessageOut])
@@ -199,7 +208,7 @@ def list_messages(
         request=request,
     )
     db.commit()
-    return [_out(r) for r in reversed(rows)]
+    return [_out(db, user, r) for r in reversed(rows)]
 
 
 @router.get("/guide", response_model=list[GuideSectionOut])

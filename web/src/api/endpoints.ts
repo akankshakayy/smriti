@@ -2,6 +2,7 @@ import { API_BASE, rawRequest, request, tokens, upload } from "./client";
 import type {
   VoiceCommand,
   VoiceStatus,
+  AdminApprovalRequest,
   AssistantMessage,
   TranscriptScripts,
   TranscriptView,
@@ -419,6 +420,16 @@ export const decideApproval = (id: string, decision: "approve" | "reject", args?
   });
 
 export const listPendingProposals = () => request<PendingProposal[]>("/action-points/proposals");
+
+/** Maker-checker requests of my organization (admins; 13.1, 11.8). */
+export const listApprovalRequests = (status: "pending" | "approved" | "rejected" = "pending") =>
+  request<AdminApprovalRequest[]>(`/admin/approval-requests?status=${status}`);
+
+export const decideApprovalRequest = (id: string, decision: "approve" | "reject") =>
+  request<AdminApprovalRequest>(`/admin/approval-requests/${id}/decision`, {
+    method: "POST",
+    json: { decision },
+  });
 
 export const listNotifications = () => request<AppNotification[]>("/notifications");
 

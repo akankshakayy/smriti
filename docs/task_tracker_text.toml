@@ -298,10 +298,10 @@ p0 = [
 "11.5" = { name = "Add related past meetings to summaries" }
 "11.6" = { name = "Measure answer quality on checked questions", notes = "Runner built (reports/2026-11-22-qa-agent.md); questions still drafts" }
 "11.7" = { outcome = "Anyone can ask Smriti how the app works and get the answer with a link to the page", name = "Smriti Assistant explains the app", notes = "Report: reports/2026-12-18-assistant-help.md. Help golden set 66/66 in English, Hindi and Hinglish." }
-"11.8" = { outcome = "The assistant does things for me with my own rights, and asks before changing anything", name = "Smriti Assistant acts for me, safely" }
+"11.8" = { notes = "Report: reports/2026-12-21-assistant-acts.md. 22 tools with the person's own permissions; every change confirmed on screen; admin changes through a second admin.", outcome = "The assistant does things for me with my own rights, and asks before changing anything", name = "Smriti Assistant acts for me, safely" }
 "11.9" = { outcome = "I can talk to the assistant and hear it answer; it asks out loud before acting", name = "Talk to the Smriti Assistant" }
-"11.10" = { outcome = "A new organization is set up by talking to the assistant", name = "Set up a new organization with the assistant" }
-"11.11" = { outcome = "The assistant's answers and actions are checked on 80+ test requests in three languages", name = "Check the assistant on test requests" }
+"11.10" = { notes = "Report: reports/2026-12-21-assistant-acts.md. Setup checklist and admin tools through the assistant; the consent text stays the fixed notice awaiting compliance approval (not an organization setting).", outcome = "A new organization is set up by talking to the assistant", name = "Set up a new organization with the assistant" }
+"11.11" = { notes = "Report: reports/2026-12-21-assistant-acts.md. Golden set ready: 66 help questions + 44 action requests (en/hi/Hinglish); the full real-model run stopped at the Claude usage limit (35/37 passed before it), rerun after the reset.", outcome = "The assistant's answers and actions are checked on 80+ test requests in three languages", name = "Check the assistant on test requests" }
 
 # Phase 12
 "12.1" = { name = "Desktop recorder app with login" }
@@ -349,7 +349,7 @@ p0 = [
 "14.21" = { outcome = "Broken pages and phone layouts are caught before every release", name = "Check every page automatically before each release", notes = "reports/2026-12-10-page-checks-before-deploy.md" }
 
 # Phase 15
-"15.1" = { name = "Decide which AI model the admin assistant uses", needs = "decide which model may see admin data" }
+"15.1" = { name = "Decide which AI model the admin assistant uses", needs = "decide which model may see admin data", notes = "Decided 20-Dec by the project lead: the current default LLM (Claude CLI) through the gateway for now; on-prem later." }
 "15.2" = { name = "Let the admin assistant read results, health and settings (no meeting text)" }
 "15.3" = { name = "Admin assistant can only suggest changes, which need approval" }
 "15.4" = { name = "Weekly report on how to improve, from failures and corrections" }

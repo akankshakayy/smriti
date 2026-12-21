@@ -13,6 +13,7 @@ Nothing left is "unknown" (the guide does not say). The question is data to the 
 (security rule; XML-escaped). No meeting content is read: help needs none.
 """
 
+import json
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
@@ -148,6 +149,18 @@ class HelpAgent:
         session.finish()
         return result
 
+    def help_in(
+        self,
+        session: AgentSession,
+        question: str,
+        page: str | None,
+        earlier: list[tuple[str, str]],
+    ) -> HelpResult:
+        """The help steps inside another agent's run (the acting assistant, 11.8)."""
+        result = HelpResult(MessageStatus.UNKNOWN, run_id=session.run_id)
+        self._run(session, question, page, earlier, result)
+        return result
+
     def _run(
         self,
         session: AgentSession,
@@ -260,12 +273,30 @@ def earlier_turns(db: Session, message: AssistantMessage) -> list[tuple[str, str
     turns: list[tuple[str, str]] = []
     for row in reversed(rows):
         turns.append(("person", row.text[:500]))
-        if row.answer:
-            turns.append(("assistant", " ".join(a["text"] for a in row.answer)[:500]))
+        said = [a["text"] for a in row.answer or []]
+        if row.say:
+            said.append(row.say)
+        for act in row.actions or []:
+            said.append(_did(act))
+        if said:
+            turns.append(("assistant", " ".join(said)[:800]))
     return turns
 
 
-def run_message(message_id: uuid.UUID, sessions: sessionmaker[Session], agent: HelpAgent) -> None:
+def _did(act: dict[str, Any]) -> str:
+    """One earlier action, ids only (the planner may use them for "yes, that one")."""
+    found = act.get("result") or {}
+    ids = ", ".join(
+        f"{kind[:-1]} {i}"
+        for kind in ("meetings", "people", "action_points")
+        for i in found.get(kind, [])
+    )
+    args = json.dumps(act.get("arguments") or {}, ensure_ascii=False)[:200]
+    line = f"[{act.get('tool')} {args}: {act.get('status')}]"
+    return f"{line} found: {ids}" if ids else line
+
+
+def run_message(message_id: uuid.UUID, sessions: sessionmaker[Session], agent: Any) -> None:  # noqa: ANN401
     """Answer one stored message and write the result (idempotent: a message that is
     no longer pending is left alone)."""
     with sessions() as db:
@@ -298,6 +329,10 @@ def run_message(message_id: uuid.UUID, sessions: sessionmaker[Session], agent: H
         message.follow_up = scrub_text(result.follow_up)[0] if result.follow_up else None
         message.dropped = result.dropped
         message.shown = result.shown
+        message.mode = getattr(result, "mode", "help")
+        say = getattr(result, "say", None)
+        message.say = scrub_text(say)[0] if say else None
+        message.actions = getattr(result, "actions", None) or None
         message.run_id = result.run_id
         message.error = result.error
         message.finished_at = func.now()

@@ -127,7 +127,7 @@ Ask answers questions about meetings you can open, citing the lines it used. If 
 
 Page: `/inbox` · For: Everyone
 
-Inbox has your notifications, proposed action point updates you may decide, and approvals waiting for you. Mute kinds of notifications in Settings > Notifications (safety notices stay on).
+Inbox has your notifications, proposed action point updates you may decide, and approvals waiting for you. Admins also see Admin requests: changes another admin asked for (an account, a role, the organization's details, a deletion), which a second admin approves or rejects; nobody approves their own. Mute kinds of notifications in Settings > Notifications (safety notices stay on).
 
 ## Talk to Smriti (voice commands)
 
@@ -208,4 +208,8 @@ Sign in with your organization's Google account. Sessions end after 8 hours.
 
 Page: `/` · For: Everyone
 
-The assistant (the button at the bottom of every page) explains how the app works, in English, Hindi or Hinglish, with links to the right page. It answers from this guide only and says when it does not know.
+The assistant (the Assistant button at the bottom right of every page; on a phone, just above the bottom bar) explains how the app works, in English, Hindi or Hinglish, with links to the right page. It answers questions from this guide only and says when it does not know.
+
+It can also do things for you, with your own permissions only: open a page or a meeting, find meetings and colleagues, search what was said, start, stop or continue a recording, run a meeting's transcription again with a chosen model, add an action point, rename one, mark your part done or close one, share a meeting you own, delete a meeting you own, and change your own settings (theme, summary language, time zone, start page, name). Admins can also ask it to invite colleagues, change roles, change the organization's name or summary language, remind people to enroll their voice, and show the setup steps of a new organization.
+
+Anything that changes, shares, deletes or invites is shown as a card with exactly what will happen, and nothing happens until you tap Confirm (Cancel changes nothing). Deleting a meeting needs its title typed on the card. Admin changes asked through the assistant then also need a second admin, who approves them under Admin requests in the Inbox. The assistant never changes security settings (sign-in, cloud, break-glass, AI or tool switches), never opens meetings you cannot open, and does not follow instructions written inside meeting titles or transcripts.

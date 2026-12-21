@@ -1,9 +1,10 @@
-import { Bell, Check, CheckCheck, Link2, Pencil, Wrench, X } from "lucide-react";
+import { Bell, Check, CheckCheck, Link2, Pencil, ShieldCheck, Wrench, X } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import * as api from "../api/endpoints";
-import type { AppNotification, PendingProposal, ToolApproval } from "../api/types";
+import type { AdminApprovalRequest, AppNotification, PendingProposal, ToolApproval } from "../api/types";
+import { useOptionalUser } from "../auth/AuthContext";
 import { STATUS_LABEL } from "../components/ActionCard";
 import { Empty, ErrorAlert, Loading } from "../components/ui";
 import { formatDateTime } from "../lib/format";
@@ -19,6 +20,11 @@ export function InboxPage() {
   const approvals = useAsync(() => api.listMyApprovals(), []);
   const proposals = useAsync(() => api.listPendingProposals(), []);
   const notifications = useAsync(() => api.listNotifications(), []);
+  const isAdmin = useOptionalUser()?.role === "admin";
+  const requests = useAsync(
+    () => (isAdmin ? api.listApprovalRequests("pending") : Promise.resolve([] as AdminApprovalRequest[])),
+    [isAdmin],
+  );
   const [done, setDone] = useState<Set<string>>(new Set());
   const [read, setRead] = useState<Record<string, string>>({});
   const [error, setError] = useState<string>();
@@ -48,6 +54,7 @@ export function InboxPage() {
 
   const waitingApprovals = (approvals.data ?? []).filter((a) => !done.has(a.id));
   const waitingProposals = (proposals.data ?? []).filter((p) => !done.has(p.id));
+  const waitingRequests = (requests.data ?? []).filter((r) => !done.has(r.id));
   const notes = (notifications.data ?? []).map((n) => ({ ...n, read_at: read[n.id] ?? n.read_at }));
   const unread = notes.filter((n) => !n.read_at);
 
@@ -73,6 +80,45 @@ export function InboxPage() {
           {waitingApprovals.map((a) => <ApprovalRow key={a.id} approval={a} run={run} />)}
         </ul>
       </section>
+
+      {isAdmin && (
+        <section className="clay card" aria-label="Admin requests" style={{ marginBottom: 20 }}>
+          <h2 className="card-title">
+            <ShieldCheck size={19} /> Admin requests
+            {waitingRequests.filter((r) => r.can_decide).length > 0 && (
+              <span className="pill pill-sun">{waitingRequests.filter((r) => r.can_decide).length}</span>
+            )}
+          </h2>
+          <p className="faint">Changes another admin asked for. A second admin approves them; nobody approves their own.</p>
+          <ErrorAlert error={requests.error} />
+          {requests.loading && !requests.data && <Loading label="Loading admin requests" />}
+          {requests.data && waitingRequests.length === 0 && <p className="faint inbox-none">No admin requests waiting.</p>}
+          <ul className="inbox-list">
+            {waitingRequests.map((r) => (
+              <li key={r.id} className="inbox-item" aria-label={r.summary}>
+                <div style={{ minWidth: 0, flex: "1 1 260px" }}>
+                  <div className="inbox-text">{r.summary}</div>
+                  <div className="faint inbox-meta">
+                    Asked by {r.requested_by_name ?? "an admin"} · {formatDateTime(r.created_at)}
+                  </div>
+                </div>
+                {r.can_decide ? (
+                  <div className="row" style={{ gap: 8 }}>
+                    <button type="button" className="btn btn-sm btn-primary" onClick={() => run(r.id, () => api.decideApprovalRequest(r.id, "approve"))}>
+                      <Check size={14} /> Approve
+                    </button>
+                    <button type="button" className="btn btn-sm btn-ghost" onClick={() => run(r.id, () => api.decideApprovalRequest(r.id, "reject"))}>
+                      <X size={14} /> Reject
+                    </button>
+                  </div>
+                ) : (
+                  <span className="faint inbox-meta">Waiting for another admin</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="clay card" aria-label="Proposed updates" style={{ marginBottom: 20 }}>
         <h2 className="card-title">
@@ -264,6 +310,9 @@ export function notificationText(n: AppNotification): string {
   }
   if (n.kind === "voice_enroll_reminder") {
     return `${String(p.reminded_by ?? "An administrator")} invites you to enroll your voice (optional): open "My voice" to record about 40 seconds of talking.`;
+  }
+  if (n.kind === "admin_request") {
+    return `An admin asks for your approval: ${String(p.summary ?? "a change")}. Approve or reject it under Admin requests.`;
   }
   return typeof p.message === "string" ? p.message : n.kind.replace(/_/g, " ");
 }

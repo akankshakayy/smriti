@@ -1,18 +1,22 @@
-import { HelpCircle, Loader2, SendHorizonal, X } from "lucide-react";
+import { Loader2, SendHorizonal, Sparkles, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { getAssistantMessage, listAssistantMessages, sendAssistantMessage } from "../api/endpoints";
-import type { AssistantMessage } from "../api/types";
+import type { AssistantAction, AssistantMessage } from "../api/types";
 import { errorMessage } from "../api/client";
 import { useInterval } from "../lib/useAsync";
+import { toast } from "../lib/toast";
+import { AssistantActionCard, afterConfirmed } from "./AssistantActions";
 
 const THREAD_KEY = "smriti.assistant.thread";
 const SUGGESTIONS = [
   "How do I record a meeting?",
+  "Open my action points",
   "Voice enroll kaise karu?",
-  "मीटिंग शेयर कैसे करें?",
-  "What does this page do?",
+  "मेरी पिछली मीटिंग खोलो",
 ];
+// Tools whose only result is a page to open: opened at once when they finish.
+const OPENS = new Set(["open_page", "open_meeting", "search_meetings"]);
 
 function storedThread(): string | null {
   try {
@@ -22,8 +26,10 @@ function storedThread(): string | null {
   }
 }
 
-/** The Smriti Assistant (plan 11.7): help on every page, answered from the app guide
- *  with links to the page. The panel is a dialog on desktop and full screen on phones. */
+/** The Smriti Assistant (plans 11.7, 11.8): on every page it explains the app from the
+ *  app guide and does things for the person with their own permissions. A change is a
+ *  card with exactly what will run; nothing happens until they tap Confirm. The panel
+ *  is a dialog on desktop and full screen on phones. */
 export function AssistantPanel() {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
@@ -31,6 +37,8 @@ export function AssistantPanel() {
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const location = useLocation();
+  const navigate = useNavigate();
+  const opened = useRef(new Set<string>());
   const input = useRef<HTMLTextAreaElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
@@ -66,13 +74,43 @@ export function AssistantPanel() {
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
+  const closeOnPhone = useCallback(() => setOpen(window.matchMedia("(min-width: 901px)").matches), []);
+
+  const refresh = useCallback(
+    async (id: string) => {
+      const fresh = await getAssistantMessage(id);
+      setMessages((all) => all.map((x) => (x.id === fresh.id ? fresh : x)));
+      // "Open my action points": go there as soon as the answer is in (once).
+      const [only] = fresh.actions ?? [];
+      if (fresh.status !== "pending" && fresh.actions?.length === 1 && only.status === "done" && OPENS.has(only.tool) && only.navigate && !opened.current.has(fresh.id)) {
+        opened.current.add(fresh.id);
+        navigate(only.navigate);
+        closeOnPhone();
+      }
+      return fresh;
+    },
+    [navigate, closeOnPhone],
+  );
+
   const poll = useCallback(() => {
     for (const m of messages.filter((x) => x.status === "pending")) {
-      void getAssistantMessage(m.id)
-        .then((fresh) => setMessages((all) => all.map((x) => (x.id === fresh.id ? fresh : x))))
-        .catch(() => undefined);
+      void refresh(m.id).catch(() => undefined);
     }
-  }, [messages]);
+  }, [messages, refresh]);
+
+  const decided = useCallback(
+    async (messageId: string, action: AssistantAction, typedTitle: string) => {
+      const fresh = await refresh(messageId);
+      const now = fresh.actions?.find((a) => a.approval_id === action.approval_id);
+      if (!now || now.status !== "done") return;
+      const said = await afterConfirmed(now, typedTitle, (path) => {
+        navigate(path);
+        closeOnPhone();
+      });
+      if (said ?? now.done) toast(said ?? now.done ?? "Done.");
+    },
+    [refresh, navigate, closeOnPhone],
+  );
   useInterval(poll, 1500, open && pending);
 
   async function send(question: string) {
@@ -102,19 +140,19 @@ export function AssistantPanel() {
         ref={opener}
         type="button"
         className="assistant-fab"
-        aria-label="Smriti Assistant: help with the app"
+        aria-label="Smriti Assistant: help and actions"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <HelpCircle size={22} aria-hidden />
-        <span className="assistant-fab-label">Help</span>
+        <Sparkles size={22} aria-hidden />
+        <span className="assistant-fab-label">Assistant</span>
       </button>
       {open && (
         <section className="assistant-panel clay" role="dialog" aria-modal="false" aria-label="Smriti Assistant">
           <header className="assistant-head">
             <div>
               <h2 className="card-title">Smriti Assistant</h2>
-              <p className="faint">How the app works, in English, Hindi or Hinglish.</p>
+              <p className="faint">Ask how the app works, or tell me what to do. English, हिंदी or Hinglish.</p>
             </div>
             <button type="button" className="btn btn-icon btn-ghost" aria-label="Close the assistant" onClick={() => setOpen(false)}>
               <X size={18} />
@@ -133,7 +171,7 @@ export function AssistantPanel() {
             {messages.map((m) => (
               <div key={m.id} className="assistant-turn">
                 <p className="assistant-you">{m.text}</p>
-                <AssistantAnswer message={m} onNavigate={() => setOpen(window.matchMedia("(min-width: 901px)").matches)} />
+                <AssistantAnswer message={m} onNavigate={closeOnPhone} onDecided={(a, t) => decided(m.id, a, t)} />
               </div>
             ))}
           </div>
@@ -155,8 +193,8 @@ export function AssistantPanel() {
               rows={2}
               maxLength={2000}
               value={text}
-              placeholder="Ask how to do something…"
-              aria-label="Your question"
+              placeholder="Ask, or tell me what to do…"
+              aria-label="Your message to the assistant"
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
@@ -175,12 +213,34 @@ export function AssistantPanel() {
   );
 }
 
-function AssistantAnswer({ message, onNavigate }: { message: AssistantMessage; onNavigate: () => void }) {
+function AssistantAnswer({
+  message,
+  onNavigate,
+  onDecided,
+}: {
+  message: AssistantMessage;
+  onNavigate: () => void;
+  onDecided: (action: AssistantAction, typedTitle: string) => Promise<void>;
+}) {
   if (message.status === "pending") {
     return (
       <p className="assistant-reply faint">
-        <Loader2 size={14} className="spin" aria-hidden /> Looking it up…
+        <Loader2 size={14} className="spin" aria-hidden /> Working on it…
       </p>
+    );
+  }
+  if (message.status === "stopped" || message.status === "failed") {
+    return <p className="assistant-reply danger-text">{message.error ?? "The assistant could not answer."}</p>;
+  }
+  const actions = message.actions ?? [];
+  if (message.mode && message.mode !== "help" && (message.say || actions.length)) {
+    return (
+      <div className="assistant-reply">
+        {message.say && <p>{message.say}</p>}
+        {actions.map((a, i) => (
+          <AssistantActionCard key={`${a.tool}-${a.approval_id ?? i}`} action={a} onNavigate={onNavigate} onDecided={onDecided} />
+        ))}
+      </div>
     );
   }
   if (message.status === "unknown") {
@@ -189,9 +249,6 @@ function AssistantAnswer({ message, onNavigate }: { message: AssistantMessage; o
         I don&apos;t know that from the app guide. Try Settings &gt; Help, or ask in other words.
       </p>
     );
-  }
-  if (message.status !== "answered") {
-    return <p className="assistant-reply danger-text">{message.error ?? "The assistant could not answer."}</p>;
   }
   const links = new Map(message.answer.flatMap((a) => a.sections).map((s) => [s.link + s.id, s]));
   return (

@@ -18,6 +18,9 @@ const SILENCE_LEVEL = 0.01;
 
 type Phase = "idle" | "notice" | "recording" | "finishing" | "done";
 
+/** Window event another part of the app sends to this page's recorder. */
+export const RECORDER_EVENT = "smriti:recorder";
+
 function pickMimeType(): string {
   const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
   const supported = typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported;
@@ -200,6 +203,19 @@ function InRoomRecorder({ conversation, onDone }: Props) {
       setPhase("idle");
     }
   }
+
+  // The Smriti Assistant (11.8) asks to stop only after the person confirmed it on
+  // its card: the same stop as the button.
+  const stopRef = useRef(stop);
+  stopRef.current = stop;
+  useEffect(() => {
+    if (phase !== "recording") return;
+    const onAsk = (e: Event) => {
+      if ((e as CustomEvent<{ action?: string }>).detail?.action === "stop") void stopRef.current();
+    };
+    window.addEventListener(RECORDER_EVENT, onAsk);
+    return () => window.removeEventListener(RECORDER_EVENT, onAsk);
+  }, [phase]);
 
   async function finish(count: number, type: string) {
     await api.finalizeChunks(id, "mic", count, type);

@@ -858,6 +858,41 @@ export interface AssistantMessage {
   error: string | null;
   created_at: string;
   finished_at: string | null;
+  /** 11.8: how it was handled, a short line, and what it did or proposes. */
+  mode?: "help" | "act" | "ask" | "refuse" | null;
+  say?: string | null;
+  actions?: AssistantAction[];
+}
+
+export type AssistantActionStatus = "done" | "awaiting_confirmation" | "cancelled" | "refused" | "error";
+
+/** One thing the assistant did or proposes (11.8). Writes wait for the person:
+ *  `title` (written by code, not the AI) is exactly what Confirm runs. */
+export interface AssistantAction {
+  tool: string;
+  risk: "read" | "write" | "external" | string;
+  status: AssistantActionStatus;
+  title: string;
+  error: string | null;
+  approval_id: string | null;
+  needs_title: boolean;
+  done: string | null;
+  navigate: string | null;
+  client: string | null;
+  arguments?: Record<string, unknown> | null;
+  items: { title: string; link: string | null; detail: string | null }[];
+}
+
+/** A maker-checker request (13.1) a second admin decides (Inbox). */
+export interface AdminApprovalRequest {
+  id: string;
+  created_at: string;
+  kind: string;
+  status: "pending" | "approved" | "rejected";
+  summary: string;
+  requested_by_name: string | null;
+  can_decide: boolean;
+  result: Record<string, unknown> | null;
 }
 
 // --- Voice commands (plans 18.9-18.13) ----------------------------------------------------

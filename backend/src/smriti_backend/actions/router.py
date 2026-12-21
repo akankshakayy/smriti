@@ -27,7 +27,7 @@ from smriti_backend.actions.models import (
     StatusProposal,
 )
 from smriti_backend.actions.service import Loaded, load, refresh_status
-from smriti_backend.api.deps import DbSession
+from smriti_backend.api.deps import DbSession, SessionFactory
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
@@ -630,5 +630,40 @@ def decide_proposal(
         proposed_status=proposal.proposed_status.value,
         from_meeting=str(proposal.conversation_id),
     )
+    db.commit()
+    return action_point_outs(db, user, [point])[0]
+
+
+class CreateIn(BaseModel):
+    conversation_id: uuid.UUID
+    title: str = Field(min_length=3, max_length=500)
+    assignee_user_id: uuid.UUID | None = None
+    due_date: date | None = None
+
+
+@router.post("", response_model=ActionPointOut, status_code=status.HTTP_201_CREATED)
+def create_action_point(
+    body: CreateIn, user: CurrentUser, db: DbSession, factory: SessionFactory, request: Request
+) -> ActionPointOut:
+    """Add an action point by hand to a meeting you can edit (plan 11.8): you are its
+    source, so it cites nothing; the assignee is the person you pick; a deadline you set
+    is `manual`, binding once the assignee has it as theirs (`actions.manual`)."""
+    from smriti_backend.access.dependencies import require_conversation_access
+    from smriti_backend.actions.manual import create_manual
+
+    conversation = require_conversation_access(AccessLevel.EDITOR, AuditAction.EDIT)(
+        conversation_id=body.conversation_id, user=user, db=db, factory=factory, request=request
+    )
+    try:
+        point = create_manual(
+            db,
+            user,
+            conversation,
+            title=body.title,
+            assignee_user_id=body.assignee_user_id,
+            due=body.due_date,
+        )
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     db.commit()
     return action_point_outs(db, user, [point])[0]

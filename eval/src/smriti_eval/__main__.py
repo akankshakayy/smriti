@@ -275,7 +275,7 @@ def _assistant() -> int:
     from dataclasses import replace
 
     from smriti_backend.agent.harness import AgentLimits
-    from smriti_backend.assistant.agent import HelpAgent
+    from smriti_backend.assistant.actor import AssistantAgent
     from smriti_backend.db import get_sessionmaker
     from smriti_backend.llm import get_gateway
     from smriti_eval import assistant_eval
@@ -284,14 +284,16 @@ def _assistant() -> int:
     result, path = assistant_eval.run(
         assistant_eval.load(),
         sessions,
-        # The per-person hourly rate is for people; the eval account asks 60+ at once.
-        HelpAgent(
+        # The per-person hourly rates are for people; the eval accounts ask 100+ at once.
+        AssistantAgent(
             sessions,
             gateway,
             limits=replace(AgentLimits.from_settings(), runs_per_user_per_hour=10_000),
+            actions_per_hour=10_000,
         ),
         model=gateway.model_name,
         provider=gateway.provider,
+        actions=assistant_eval.load(assistant_eval.ACTIONS),
     )
     print(json.dumps(result["totals"], indent=2))
     print(f"saved {path}")

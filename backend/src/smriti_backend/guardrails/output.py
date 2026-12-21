@@ -90,6 +90,17 @@ class AssistantReply(_Lenient):
     follow_up: str | None = None
 
 
+class PlannedCall(_Lenient):
+    tool: str | None = None
+    arguments: dict[str, Any] | None = None
+
+
+class ActReply(_Lenient):
+    mode: str
+    say: str | None = None
+    calls: list[PlannedCall | Any] | None = None
+
+
 class Verdict(_Lenient):
     claim: Any = None
     supported: Any = None
