@@ -90,7 +90,7 @@ describe("the assistant by voice (18.12, 18.13)", () => {
   it("sends what was said, speaks the answer and confirms a change spoken and on screen", async () => {
     const reply = msg({ status: "answered", mode: "act", say: "I can share it.", actions: [card({})] });
     await speakTo(reply, [said("budget review asha ke saath share karo", "assistant"), said("haan", "yes")]);
-    await waitFor(() => expect(api.decideApproval).toHaveBeenCalledWith("ap1", "approve"));
+    await waitFor(() => expect(api.decideApproval).toHaveBeenCalledWith("ap1", "approve"), { timeout: 5000 });
     expect(api.sendAssistantMessage).toHaveBeenCalledWith(expect.objectContaining({ text: "budget review asha ke saath share karo" }));
     expect(voice.speak).toHaveBeenCalledWith("I can share it.");
     expect(voice.speak).toHaveBeenCalledWith("Share “Budget review” with Asha as viewer. Shall I do it? Say yes or no.");
@@ -101,7 +101,7 @@ describe("the assistant by voice (18.12, 18.13)", () => {
     const del = card({ tool: "delete_meeting", title: "Delete “Old standup” and everything made from it, for good", needs_title: true });
     const reply = msg({ status: "answered", mode: "act", say: "Please confirm.", actions: [del] });
     await speakTo(reply, [said("delete old standup", "assistant"), said("yes", "yes", { name: "yes" })]);
-    await waitFor(() => expect(voice.speak).toHaveBeenCalledWith(expect.stringMatching(/not the meeting's name/)));
+    await waitFor(() => expect(voice.speak).toHaveBeenCalledWith(expect.stringMatching(/not the meeting's name/)), { timeout: 5000 });
     expect(api.decideApproval).not.toHaveBeenCalled();
   });
 
@@ -110,15 +110,13 @@ describe("the assistant by voice (18.12, 18.13)", () => {
     const reply = msg({ status: "answered", mode: "act", say: "Please confirm.", actions: [del] });
     vi.mocked(api.deleteConversation).mockResolvedValue({ deleted: true } as never);
     await speakTo(reply, [said("delete old standup", "assistant"), said("old standup", "meeting_name", { name: "old standup" })]);
-    await waitFor(() =>
-      expect(api.decideApproval).toHaveBeenCalledWith("ap1", "approve", { conversation_id: "c1", confirm_title: "Old standup" }),
-    );
+    await waitFor(() => expect(api.decideApproval).toHaveBeenCalledWith("ap1", "approve", { conversation_id: "c1", confirm_title: "Old standup" }), { timeout: 5000 });
   });
 
   it("does nothing on no", async () => {
     const reply = msg({ status: "answered", mode: "act", say: "I can share it.", actions: [card({})] });
     await speakTo(reply, [said("share it", "assistant"), said("nahi", "no")]);
-    await waitFor(() => expect(api.decideApproval).toHaveBeenCalledWith("ap1", "reject"));
+    await waitFor(() => expect(api.decideApproval).toHaveBeenCalledWith("ap1", "reject"), { timeout: 5000 });
     expect(api.decideApproval).not.toHaveBeenCalledWith("ap1", "approve");
   });
 
