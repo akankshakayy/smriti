@@ -52,6 +52,8 @@ from smriti_backend.summaries.router import router as summaries_router
 from smriti_backend.telemetry.router import router as telemetry_router
 from smriti_backend.telemetry.writer import get_telemetry
 from smriti_backend.users.router import router as users_router
+from smriti_backend.voice.router import router as voice_command_router
+from smriti_backend.voice.router import worker_router as voice_command_worker_router
 from smriti_backend.voice_host.api import router as voice_host_router
 
 
@@ -66,6 +68,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     app = FastAPI(title="Smriti API", version="0.1.0", lifespan=lifespan)
     app.include_router(health.router)
+    app.include_router(voice_command_router)
+    app.include_router(voice_command_worker_router)
     app.include_router(ui_settings_router)
     app.include_router(auth_router)
     app.include_router(admin_router)

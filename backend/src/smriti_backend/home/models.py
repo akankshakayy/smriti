@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, time
 from enum import StrEnum
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, Time, func, text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, String, Time, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -79,6 +79,8 @@ class UserPreferences(OrgScoped, Base):
     muted_notifications: Mapped[list[str]] = mapped_column(
         JSONB, default=list, server_default=text("'[]'::jsonb")
     )
+    # Plan 18.10: the voice assistant (Talk to Smriti on open, the mic); off = no voice.
+    voice_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )

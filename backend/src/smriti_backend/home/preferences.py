@@ -44,6 +44,7 @@ def preferences_of(row: UserPreferences | None) -> dict[str, Any]:
         "time_zone": row.time_zone if row else None,
         "default_time_zone": get_settings().local_timezone,
         "muted_notifications": list(row.muted_notifications or []) if row else [],
+        "voice_enabled": row.voice_enabled if row else True,
     }
 
 

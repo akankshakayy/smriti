@@ -184,6 +184,22 @@ class Settings(BaseSettings):
     # On the host: the Python of the IndicXlit environment (empty: no transliteration).
     xlit_python: str = ""
     indic_worker_alive_seconds: float = Field(default=120.0, gt=0)
+    # Voice commands (plans 18.8-18.13): short command audio goes only to the on-prem
+    # recognizer on the Indic worker's host (`python -m smriti_worker voice-commands`),
+    # in memory, never stored. Off: the API refuses commands and the app hides the mic.
+    voice_commands: bool = True
+    voice_command_max_seconds: float = Field(default=10.0, gt=0, le=30)
+    # How long a person's request waits for the recognizer's text.
+    voice_command_timeout_seconds: float = Field(default=8.0, gt=0, le=30)
+    # The recognizer holds a claim this long when nothing is waiting.
+    voice_command_claim_wait_seconds: float = Field(default=20.0, gt=0, le=60)
+    # The recognizer counts as available if it asked for work this recently.
+    voice_recognizer_alive_seconds: float = Field(default=60.0, gt=0)
+    voice_commands_per_user_per_hour: int = Field(default=200, gt=0)
+    # On the recognizer's host: which model ("indic_core", or "faster_whisper:<size>",
+    # chosen by measurement, 18.8) and how many CPU threads.
+    voice_command_model: str = "indic_core"
+    voice_command_threads: int = Field(default=8, gt=0)
     # A remote job nobody claimed for this long while no worker is alive goes to the
     # fallback providers (worker_down).
     indic_worker_fallback_after_seconds: float = Field(default=600.0, gt=0)
