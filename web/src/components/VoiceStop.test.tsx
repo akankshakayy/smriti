@@ -32,7 +32,7 @@ describe("Smriti, stop recording (18.11)", () => {
     vi.mocked(voice.listenOnce).mockImplementation(async (opts) => {
       calls++;
       if (calls === 1) return { wav: new Blob(["x"]), speechMs: 900 };
-      return new Promise((resolve) => opts.signal?.addEventListener("abort", () => resolve({ wav: null, speechMs: 0 })));
+      return new Promise((resolve) => opts?.signal?.addEventListener("abort", () => resolve({ wav: null, speechMs: 0 })));
     });
     vi.mocked(api.sendVoiceCommand).mockResolvedValueOnce(cmd("stop_recording"));
     vi.mocked(api.proposeVoiceAction).mockResolvedValue({ approval_id: "ap9", status: "awaiting_confirmation" } as never);
@@ -40,7 +40,7 @@ describe("Smriti, stop recording (18.11)", () => {
     render(<VoiceStop stream={stream} onStop={onStop} />);
     expect(await screen.findByRole("alertdialog", { name: "Stop the recording?" })).toBeInTheDocument();
     const first = vi.mocked(voice.listenOnce).mock.calls[0][0];
-    expect(first.dropLongerMs).toBe(3000);
+    expect(first?.dropLongerMs).toBe(3000);
     expect(api.sendVoiceCommand).toHaveBeenCalledWith(expect.any(Blob), "nothing", true, expect.anything());
     expect(onStop).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Stop recording" }));
@@ -52,7 +52,7 @@ describe("Smriti, stop recording (18.11)", () => {
 
   it("can be turned off for the recording, and is absent when voice is off", async () => {
     vi.mocked(voice.listenOnce).mockImplementation(
-      (opts) => new Promise((resolve) => opts.signal?.addEventListener("abort", () => resolve({ wav: null, speechMs: 0 }))),
+      (opts) => new Promise((resolve) => opts?.signal?.addEventListener("abort", () => resolve({ wav: null, speechMs: 0 }))),
     );
     const { unmount } = render(<VoiceStop stream={stream} onStop={vi.fn()} />);
     await userEvent.click(await screen.findByRole("button", { name: /Turn off/ }));

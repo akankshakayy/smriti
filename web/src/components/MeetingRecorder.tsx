@@ -8,6 +8,7 @@ import { ChunkUploader, type UploaderState } from "../lib/chunkUploader";
 import { ErrorAlert } from "./ui";
 import { LiveWaveform } from "./LiveWaveform";
 import { VoiceStop } from "./VoiceStop";
+import { setRecordingActive } from "../lib/voice";
 
 /** The recording notice; its version is stored with the consent. */
 export const NOTICE_VERSION = "web-recorder-1";
@@ -216,6 +217,13 @@ function InRoomRecorder({ conversation, onDone }: Props) {
     };
     window.addEventListener(RECORDER_EVENT, onAsk);
     return () => window.removeEventListener(RECORDER_EVENT, onAsk);
+  }, [phase]);
+
+  // 18.11: Smriti stays silent while this recording runs.
+  useEffect(() => {
+    if (phase !== "recording") return;
+    setRecordingActive(true);
+    return () => setRecordingActive(false);
   }, [phase]);
 
   // Started by voice or the assistant (`?record=1`, 18.10): open the recorder at once;

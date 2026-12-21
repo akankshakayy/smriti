@@ -1,4 +1,5 @@
-import { languageOf, localVoice, quotedTitle, sameName } from "./voice";
+import { vi } from "vitest";
+import { languageOf, localVoice, quotedTitle, sameName, setRecordingActive, speak } from "./voice";
 
 const voice = (name: string, lang: string, localService: boolean) =>
   ({ name, lang, localService, default: false, voiceURI: name }) as SpeechSynthesisVoice;
@@ -26,5 +27,17 @@ describe("voice helpers (18.11, 18.13)", () => {
   it("finds the title in a confirmation card", () => {
     expect(quotedTitle("Delete “Old standup” and everything made from it, for good")).toBe("Old standup");
     expect(quotedTitle("Switch to dark theme")).toBeNull();
+  });
+
+  it("never speaks while a recording runs", async () => {
+    const spoken = vi.fn();
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: { getVoices: () => [voice("Rishi", "en-IN", true)], speak: spoken, cancel: vi.fn() },
+    });
+    setRecordingActive(true);
+    expect(await speak("Shall I start?")).toBe(false);
+    expect(spoken).not.toHaveBeenCalled();
+    setRecordingActive(false);
   });
 });

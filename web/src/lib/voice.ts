@@ -123,11 +123,20 @@ export function localVoice(lang: "hi" | "en", voices: SpeechSynthesisVoice[]): S
   return own.find((v) => v.lang.toLowerCase().startsWith(lang)) ?? null;
 }
 
-/** Speak `text` with a device voice; resolves when done (at once if none fits). The
- *  text is always shown on screen too, by the caller. */
+let recordingNow = false;
+/** Set by the recorder (18.11): while a meeting is recorded Smriti never speaks (its
+ *  voice would be in the recording); everything stays on screen as text. */
+export function setRecordingActive(on: boolean): void {
+  recordingNow = on;
+  if (on) stopSpeaking();
+}
+export const isRecordingActive = (): boolean => recordingNow;
+
+/** Speak `text` with a device voice; resolves when done (at once if none fits, or
+ *  while a recording runs). The text is always shown on screen too, by the caller. */
 export function speak(text: string): Promise<boolean> {
   const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
-  if (!synth || !text.trim()) return Promise.resolve(false);
+  if (!synth || !text.trim() || recordingNow) return Promise.resolve(false);
   const voice = localVoice(languageOf(text), synth.getVoices());
   if (!voice) return Promise.resolve(false);
   return new Promise((resolve) => {
