@@ -11,7 +11,8 @@ from smriti_worker.voice_commands import serve_one
 
 
 def _client(handler) -> httpx.Client:  # noqa: ANN001
-    return httpx.Client(base_url="https://app.example/smriti", transport=httpx.MockTransport(handler))
+    transport = httpx.MockTransport(handler)
+    return httpx.Client(base_url="https://app.example/smriti", transport=transport)
 
 
 def test_one_command_is_recognized_and_answered() -> None:
