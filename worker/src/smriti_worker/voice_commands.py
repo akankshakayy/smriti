@@ -67,6 +67,11 @@ def load_recognizer(settings: Settings) -> tuple[str, Callable[[Any], str]]:
                 beam_size=1,
                 vad_filter=False,
                 condition_on_previous_text=False,
+                # A command is a few words: one pass, no temperature retries (which
+                # loop on short Hindi clips), no timestamps.
+                temperature=0.0,
+                without_timestamps=True,
+                max_new_tokens=64,
             )
             return " ".join(s.text for s in segments).strip()
 
