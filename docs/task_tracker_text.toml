@@ -37,7 +37,7 @@ p0 = [
   "5.8",                                            # development-only cloud providers
   "12.8", "12.9",                                   # web recorder, upload page
   "13.2.5", "21.6",                                 # meeting deletion
-  "14.4", "18.4", "18.6",                                   # accepting Smriti-set deadlines (action points)
+  "14.4", "18.4", "18.6", "10.67", "14.22",                                   # accepting Smriti-set deadlines (action points)
   "14.7",                                           # light/dark mode
   "14.18", "14.19", "14.20", "14.21",               # quality checklist, polish, sign-in page, page checks
   "14.8",                                           # My Smriti personal home page
@@ -289,6 +289,7 @@ p0 = [
 "10.64" = { outcome = "Each licence-checked voice model measured on our meetings: accuracy, speed and memory", name = "Compare licence-checked voice models on the R730 server", needs = "Akanksha: label 20-30 minutes of 2/12/26 (enrolled people) in labelling mode" }
 "10.65" = { outcome = "Voiceprints learn from confirmed speech and models are combined, only where wrong names do not rise", name = "Voiceprints from confirmed speech; combine models" }
 "10.66" = { outcome = "Speakers of a meeting are named together, each person at most once, unknown when unsure", name = "Name all speakers of a meeting together" }
+"10.67" = { name = "No \"Speaker 1 / Speaker 2\" in summaries and action points; Summarize again", outcome = "Summaries name people only when certain; owners otherwise to be confirmed; recent meetings can be refreshed", notes = "reports/2026-12-21-downloads-and-speakers.md" }
 
 # Phase 11
 "11.1" = { name = "Question-answering assistant built on the recorded AI steps", notes = "reports/2026-11-22-qa-agent.md" }
@@ -347,6 +348,7 @@ p0 = [
 "14.19" = { outcome = "The app looks calm and polished and stays fast on phones", name = "Polish the look: motion, colours, illustrations, waveform", notes = "reports/2026-12-09-app-polish-and-sign-in.md" }
 "14.20" = { outcome = "The sign-in page shows what Smriti does at a glance", name = "Show what Smriti does on the sign-in page", notes = "reports/2026-12-10-signin-page.md" }
 "14.21" = { outcome = "Broken pages and phone layouts are caught before every release", name = "Check every page automatically before each release", notes = "reports/2026-12-10-page-checks-before-deploy.md" }
+"14.22" = { name = "Download and share a meeting (PDF, Word, text; copy as email)", outcome = "Summaries, action points and transcripts can be downloaded or pasted into an e-mail", notes = "reports/2026-12-21-downloads-and-speakers.md" }
 
 # Phase 15
 "15.1" = { name = "Decide which AI model the admin assistant uses", needs = "decide which model may see admin data", notes = "Decided 20-Dec by the project lead: the current default LLM (Claude CLI) through the gateway for now; on-prem later." }

@@ -50,7 +50,9 @@ describe("SummaryPanel", () => {
     expect(known.getByText("Friday")).toBeInTheDocument();
     rerender(<SummaryPanel kind="action_item" summary={SUMMARY} segments={SEGMENTS} pending={false} onCite={vi.fn()} />);
     const unknown = within(screen.getByText("Book a venue.").closest("li")!);
-    expect(unknown.getAllByText("unknown")).toHaveLength(2);
+    // 10.67: an owner nobody can be sure of is "to be confirmed", never a speaker label.
+    expect(unknown.getByText("Owner: to be confirmed")).toBeInTheDocument();
+    expect(unknown.getAllByText("unknown")).toHaveLength(1);
     // Its cited line isn't in the transcript shown: no dead link.
     expect(unknown.getByRole("button", { name: "Cited line not shown" })).toBeDisabled();
   });

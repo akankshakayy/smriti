@@ -354,6 +354,7 @@ def load_content(db: Session, owner: User, conversation_id: uuid.UUID) -> Meetin
         select(Summary).where(
             Summary.conversation_id == conversation.id,
             Summary.transcript_id.in_(current_transcript_ids()),
+            Summary.replaced_at.is_(None),
         )
     ).first()
     if summary is not None:

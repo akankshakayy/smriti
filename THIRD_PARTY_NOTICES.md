@@ -21,6 +21,7 @@ for a customer). Everything else is permissive.
 | UNKNOWN: check before offering as a service | Speaker-embedding candidates for the voice eval (WeSpeaker ResNet152/221/293-LM and CAM++-LM; 3D-Speaker CAM++, ERes2Net, ERes2NetV2), sherpa-onnx exports | Models | CC-BY-4.0 (WeSpeaker VoxCeleb weights); Apache-2.0 code, weights' licence not stated (3D-Speaker) | worker: offline voice eval only (smriti_worker.voice_eval, plan 10.46); not used for matching | Downloaded at eval time, sha256-pinned; a 3D-Speaker model needs its weights' licence confirmed before production use |
 | copyleft: obligations when distributing | av 18.1.1, 19.0.2 | Python packages | BSD-3-Clause AND LGPL-2.1-or-later | runtime | PyAV is BSD-3-Clause; its binary wheels bundle FFmpeg libraries (LGPL-2.1-or-later) |
 | copyleft: obligations when distributing | certifi 2026.10.23 | Python packages | MPL-2.0 | runtime |  |
+| copyleft: obligations when distributing | fpdf2 2.9.0 | Python packages | LGPL-3.0-only | runtime |  |
 | copyleft: obligations when distributing | psycopg 3.3.6 | Python packages | LGPL-3.0-only | runtime |  |
 | copyleft: obligations when distributing | tqdm 4.70.1 | Python packages | MPL-2.0 AND MIT | runtime |  |
 | copyleft: obligations when distributing | heic-to 1.6.7 | Web app packages | LGPL-3.0 | runtime | Converts iPhone HEIC photos in the browser (profile photo, 14.16). Bundles libheif and libde265 (LGPL-3.0) as WebAssembly; shipped unmodified as its own file (assets/heic-to-*.js), loaded only when a HEIC photo is picked, so it can be replaced. Source: https://github.com/hoppergee/heic-to |
@@ -90,7 +91,7 @@ Separate programs, not linked into Smriti.
 
 runtime = installed with the backend, worker or eval; dev = tests and lint only.
 
-63 entries: 58 ok, 4 copyleft, 1 not used
+69 entries: 63 ok, 5 copyleft, 1 not used
 
 | Package | Version | Licence | Scope | Flag | Note |
 |---|---|---|---|---|---|
@@ -112,6 +113,8 @@ runtime = installed with the backend, worker or eval; dev = tests and lint only.
 | faster-whisper | 1.2.1 | MIT | runtime | ok |  |
 | filelock | 4.2.4 | MIT | runtime | ok |  |
 | flatbuffers | 25.12.19 | Apache-2.0 | runtime | ok |  |
+| fonttools | 4.69.1 | MIT | runtime | ok |  |
+| fpdf2 | 2.9.0 | LGPL-3.0-only | runtime | copyleft: obligations when distributing |  |
 | fsspec | 2026.9.0 | BSD-3-Clause | runtime | ok |  |
 | h11 | 0.16.0 | MIT | runtime | ok |  |
 | hf-xet | 1.7.1 | Apache-2.0 | runtime | ok |  |
@@ -123,6 +126,7 @@ runtime = installed with the backend, worker or eval; dev = tests and lint only.
 | huggingface-hub | 2.3.0 | Apache-2.0 | runtime | ok |  |
 | idna | 3.20 | BSD-3-Clause | runtime | ok |  |
 | iniconfig | 2.3.1 | MIT | dev | ok |  |
+| lxml | 6.2.1 | BSD-3-Clause | runtime | ok |  |
 | mako | 1.4.3 | MIT | runtime | ok |  |
 | markupsafe | 3.0.4 | BSD-3-Clause | runtime | ok |  |
 | numpy | 2.4.6, 2.5.4 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | runtime | ok |  |
@@ -131,6 +135,7 @@ runtime = installed with the backend, worker or eval; dev = tests and lint only.
 | opentelemetry-api | 1.45.1 | Apache-2.0 | runtime | ok |  |
 | packaging | 26.3 | Apache-2.0 OR BSD-2-Clause | runtime | ok |  |
 | pgvector | 0.5.1 | MIT | runtime | ok |  |
+| pillow | 13.0.0 | MIT-CMU | runtime | ok |  |
 | pluggy | 1.7.0 | MIT | dev | ok |  |
 | protobuf | 7.36.2 | BSD-3-Clause | runtime | ok |  |
 | psycopg | 3.3.6 | LGPL-3.0-only | runtime | copyleft: obligations when distributing |  |
@@ -141,6 +146,7 @@ runtime = installed with the backend, worker or eval; dev = tests and lint only.
 | pygments | 2.21.0 | BSD-2-Clause | dev | ok |  |
 | pyjwt | 2.15.1 | MIT | runtime | ok |  |
 | pytest | 9.2.0 | MIT | dev | ok |  |
+| python-docx | 1.2.0 | MIT | runtime | ok |  |
 | python-dotenv | 1.2.4 | BSD-3-Clause | runtime | ok |  |
 | python-multipart | 0.0.32 | Apache-2.0 | runtime | ok |  |
 | pyyaml | 6.0.3 | MIT | runtime | ok |  |
@@ -156,6 +162,7 @@ runtime = installed with the backend, worker or eval; dev = tests and lint only.
 | typing-extensions | 4.16.0 | PSF-2.0 | runtime | ok |  |
 | typing-inspection | 0.4.4 | MIT | runtime | ok |  |
 | tzdata | 2026.6 | Apache-2.0 | runtime | ok | Windows only; not installed on Linux |
+| uharfbuzz | 0.57.0 | Apache-2.0 | runtime | ok |  |
 | uvicorn | 0.54.0 | BSD-3-Clause | runtime | ok |  |
 
 ## Python packages for the speech-to-text evaluation only

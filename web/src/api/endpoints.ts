@@ -771,3 +771,10 @@ export const decideConversationEmail = (cid: string, send: boolean, recipientIds
     method: "PUT",
     json: recipientIds ? { send, recipient_ids: recipientIds } : { send },
   });
+
+// Summarize again (10.67): a new summary with the current prompt; edited items are kept.
+export const summarizeAgain = (cid: string) =>
+  request<{ queued: number; busy: number }>(`/conversations/${cid}/summary/again`, { method: "POST" });
+
+export const summarizeRecentAgain = (days = 14) =>
+  request<{ queued: number; busy: number }>("/me/summaries/again", { method: "POST", json: { days } });

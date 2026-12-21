@@ -7,6 +7,7 @@ import {
   FileText,
   Gauge,
   Handshake,
+  Download,
   Info,
   ListChecks,
   Loader2,
@@ -51,7 +52,9 @@ import { toast, toastError } from "../lib/toast";
 import { ActionsArt, QuietArt } from "../components/Art";
 import { ProcessingTimeline } from "../components/ProcessingTimeline";
 import { takeConversation } from "../lib/prefetch";
+import { SummarizeAgainButton } from "../components/SummarizeAgain";
 
+const MeetingDownloads = lazy(() => import("../components/MeetingDownloads").then((m) => ({ default: m.MeetingDownloads })));
 // 18.6: only the owner sees it, on the Summary tab: kept out of the first load.
 const MeetingEmailCard = lazy(() => import("../components/MeetingEmails").then((m) => ({ default: m.MeetingEmailCard })));
 
@@ -85,6 +88,7 @@ export function ConversationPage() {
   const c = conversation.data;
   const status = c ? pipelineStatus(c) : undefined;
 
+  const [downloadsOpen, setDownloadsOpen] = useState(false);
   // Run again (10.62): bumped when a run is asked for, so the versions list reloads.
   const [runsKey, setRunsKey] = useState(0);
   const reloadAll = useCallback(async () => {
@@ -285,12 +289,21 @@ export function ConversationPage() {
           {canEdit && textReady && c.recording_completed_at && (
             <RunAgainButton conversationId={c.id} onQueued={() => setRunsKey((k) => k + 1)} />
           )}
+          {/* 14.22: download and share, for anyone who can open the meeting. */}
+          <button type="button" className="btn btn-sm" onClick={() => setDownloadsOpen(true)}>
+            <Download size={15} /> Download & share
+          </button>
           {textReady && (
             <Link className="btn btn-sm" to={`/ask?conversation=${c.id}`}>
               <MessageCircleQuestion size={15} /> Ask about this meeting
             </Link>
           )}
         </div>
+        {downloadsOpen && (
+          <Suspense fallback={null}>
+            <MeetingDownloads conversationId={c.id} onClose={() => setDownloadsOpen(false)} />
+          </Suspense>
+        )}
         {/* Secondary information, one tap away (14.9). */}
         <details className="meeting-details">
           <summary>
@@ -424,6 +437,10 @@ export function ConversationPage() {
               <ErrorAlert error={summary.error} />
               <SummaryPanel kind={tab} {...summaryProps} />
             </section>
+          )}
+          {tab === "point" && canEdit && summary.data && (
+            <SummarizeAgainButton conversationId={c.id} outdated={!!summary.data.outdated}
+                                  onQueued={() => void jobs.reload()} />
           )}
           {tab === "point" && isOwner && summary.data && (
             <div style={{ marginTop: 16 }}>

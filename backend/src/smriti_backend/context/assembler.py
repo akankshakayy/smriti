@@ -735,6 +735,7 @@ class Assembler:
                     .where(
                         Summary.conversation_id == cid,
                         Summary.transcript_id.in_(current_transcript_ids()),
+                        Summary.replaced_at.is_(None),
                         shown_to_employees(),  # evaluator: unsupported items hidden (9.2)
                     )
                     .order_by(SummaryItem.position)
