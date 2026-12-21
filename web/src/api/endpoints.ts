@@ -1,6 +1,9 @@
 import { API_BASE, rawRequest, request, tokens, upload } from "./client";
 import type {
   AdminApprovalRequest,
+  ConversationEmail,
+  EmailRecipient,
+  MeetingEmailOverview,
   AssistantMessage,
   TranscriptScripts,
   TranscriptView,
@@ -741,3 +744,30 @@ export const getAssistantMessage = (id: string) => request<AssistantMessage>(`/a
 
 export const listAssistantMessages = (threadId: string) =>
   request<AssistantMessage[]>(`/assistant/messages?thread_id=${encodeURIComponent(threadId)}`);
+
+// Daily meeting e-mail (plan 18.6): my recipient list, each meeting's yes / no, and
+// how tonight's meetings are grouped into e-mails.
+export const listEmailRecipients = () => request<EmailRecipient[]>("/me/email-recipients");
+
+export const addEmailRecipient = (address: string, name?: string) =>
+  request<EmailRecipient>("/me/email-recipients", { method: "POST", json: { address, name: name || null } });
+
+export const updateEmailRecipient = (id: string, change: { name?: string; active?: boolean }) =>
+  request<EmailRecipient>(`/me/email-recipients/${id}`, { method: "PATCH", json: change });
+
+export const removeEmailRecipient = (id: string) =>
+  request<void>(`/me/email-recipients/${id}`, { method: "DELETE" });
+
+export const getMeetingEmails = () => request<MeetingEmailOverview>("/me/meeting-emails");
+
+export const setMeetingEmailGrouping = (groups: string[][]) =>
+  request<MeetingEmailOverview>("/me/meeting-emails/grouping", { method: "PUT", json: { groups } });
+
+export const getConversationEmail = (cid: string) =>
+  request<ConversationEmail>(`/conversations/${cid}/email`);
+
+export const decideConversationEmail = (cid: string, send: boolean, recipientIds?: string[]) =>
+  request<ConversationEmail>(`/conversations/${cid}/email`, {
+    method: "PUT",
+    json: recipientIds ? { send, recipient_ids: recipientIds } : { send },
+  });

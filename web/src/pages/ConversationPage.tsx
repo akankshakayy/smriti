@@ -51,6 +51,7 @@ import { toast, toastError } from "../lib/toast";
 import { ActionsArt, QuietArt } from "../components/Art";
 import { ProcessingTimeline } from "../components/ProcessingTimeline";
 import { takeConversation } from "../lib/prefetch";
+import { MeetingEmailCard } from "../components/MeetingEmails";
 
 /** `?speakers=new` opens the new speaker version (the link sent when it is ready). */
 function searchParamsView(): "current" | "new" {
@@ -421,6 +422,11 @@ export function ConversationPage() {
               <ErrorAlert error={summary.error} />
               <SummaryPanel kind={tab} {...summaryProps} />
             </section>
+          )}
+          {tab === "point" && isOwner && summary.data && (
+            <div style={{ marginTop: 16 }}>
+              <MeetingEmailCard conversationId={c.id} />
+            </div>
           )}
 
           {tab === "actions" && (

@@ -12,6 +12,7 @@ import { useAsync } from "../lib/useAsync";
 import { usePageTitle } from "../lib/title";
 import { toast, toastError } from "../lib/toast";
 import { InboxArt } from "../components/Art";
+import { MeetingEmailInbox } from "../components/MeetingEmails";
 
 /** One place for what waits on me (plan 14.6): tool calls agents want to make for
  *  me, status changes proposed from later meetings, and notifications. */
@@ -119,6 +120,8 @@ export function InboxPage() {
           </ul>
         </section>
       )}
+
+      <MeetingEmailInbox />
 
       <section className="clay card" aria-label="Proposed updates" style={{ marginBottom: 20 }}>
         <h2 className="card-title">
@@ -310,6 +313,19 @@ export function notificationText(n: AppNotification): string {
   }
   if (n.kind === "voice_enroll_reminder") {
     return `${String(p.reminded_by ?? "An administrator")} invites you to enroll your voice (optional): open "My voice" to record about 40 seconds of talking.`;
+  }
+  if (n.kind === "meeting_email_ask") {
+    return "This meeting's summary is ready. Send it in tonight's e-mail? Decide under Meeting e-mails.";
+  }
+  if (n.kind === "meeting_email_grouping") {
+    return `${Number(p.meetings ?? 0)} meetings are approved for tonight's e-mail: choose how to group them under Meeting e-mails${p.held ? " (nothing was sent until you do)" : ""}.`;
+  }
+  if (n.kind === "meeting_email_sent") {
+    return `${Number(p.meetings ?? 0)} meeting(s) were e-mailed to ${Number(p.recipients ?? 0)} recipient(s)${Number(p.failed ?? 0) ? `; ${Number(p.failed)} could not be sent` : ""}.`;
+  }
+  if (n.kind === "meeting_email_problem") {
+    const why = p.reason === "mail_server_not_set" ? "no mail server is set up" : String(p.reason ?? "sending failed").replace(/_/g, " ");
+    return `${Number(p.meetings ?? 0)} approved meeting(s) were not e-mailed: ${why}. They will be tried again tomorrow.`;
   }
   if (n.kind === "admin_request") {
     return `An admin asks for your approval: ${String(p.summary ?? "a change")}. Approve or reject it under Admin requests.`;
