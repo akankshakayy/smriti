@@ -232,9 +232,11 @@ def run(
         cited = [s for item in result.items for s in item.sections]
         # A "where is" question answered by opening that page is a help too.
         opened = [
-            str((a.get("arguments") or {}).get("page"))
+            "search"
+            if a.get("tool") == "search_meetings"
+            else str((a.get("arguments") or {}).get("page"))
             for a in getattr(result, "actions", [])
-            if a.get("tool") == "open_page" and a.get("status") == "done"
+            if a.get("tool") in ("open_page", "search_meetings") and a.get("status") == "done"
         ]
         ok, why = judge(q, result.status, cited + opened)
         rows.append(
