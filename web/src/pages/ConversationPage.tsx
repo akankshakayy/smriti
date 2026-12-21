@@ -15,7 +15,7 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import * as api from "../api/endpoints";
@@ -51,7 +51,9 @@ import { toast, toastError } from "../lib/toast";
 import { ActionsArt, QuietArt } from "../components/Art";
 import { ProcessingTimeline } from "../components/ProcessingTimeline";
 import { takeConversation } from "../lib/prefetch";
-import { MeetingEmailCard } from "../components/MeetingEmails";
+
+// 18.6: only the owner sees it, on the Summary tab: kept out of the first load.
+const MeetingEmailCard = lazy(() => import("../components/MeetingEmails").then((m) => ({ default: m.MeetingEmailCard })));
 
 /** `?speakers=new` opens the new speaker version (the link sent when it is ready). */
 function searchParamsView(): "current" | "new" {
@@ -425,7 +427,9 @@ export function ConversationPage() {
           )}
           {tab === "point" && isOwner && summary.data && (
             <div style={{ marginTop: 16 }}>
-              <MeetingEmailCard conversationId={c.id} />
+              <Suspense fallback={null}>
+                <MeetingEmailCard conversationId={c.id} />
+              </Suspense>
             </div>
           )}
 
