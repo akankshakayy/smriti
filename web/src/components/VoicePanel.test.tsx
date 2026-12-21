@@ -9,7 +9,7 @@ import type { VoiceCommand } from "../api/types";
 import { VoicePanel } from "./VoicePanel";
 
 vi.mock("../api/endpoints", () => ({
-  getVoiceStatus: vi.fn(),
+  getVoiceCommandStatus: vi.fn(),
   sendVoiceCommand: vi.fn(),
   proposeVoiceAction: vi.fn(),
   decideApproval: vi.fn(),
@@ -47,7 +47,7 @@ describe("Talk to Smriti (18.10, 18.13)", () => {
   beforeEach(() => {
     sessionStorage.clear();
     vi.clearAllMocks();
-    vi.mocked(api.getVoiceStatus).mockResolvedValue({ enabled: true, available: true, max_seconds: 10, reason: null });
+    vi.mocked(api.getVoiceCommandStatus).mockResolvedValue({ enabled: true, available: true, max_seconds: 10, reason: null });
     vi.mocked(voice.listenOnce).mockResolvedValue({ wav: new Blob(["x"]), speechMs: 900 });
   });
 
@@ -101,9 +101,9 @@ describe("Talk to Smriti (18.10, 18.13)", () => {
   });
 
   it("stays hidden when voice is off", async () => {
-    vi.mocked(api.getVoiceStatus).mockResolvedValue({ enabled: false, available: true, max_seconds: 10, reason: "off" });
+    vi.mocked(api.getVoiceCommandStatus).mockResolvedValue({ enabled: false, available: true, max_seconds: 10, reason: "off" });
     renderPanel();
-    await waitFor(() => expect(api.getVoiceStatus).toHaveBeenCalled());
+    await waitFor(() => expect(api.getVoiceCommandStatus).toHaveBeenCalled());
     expect(screen.queryByRole("button", { name: /Talk to Smriti/ })).toBeNull();
   });
 });

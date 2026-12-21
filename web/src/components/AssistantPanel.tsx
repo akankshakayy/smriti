@@ -1,7 +1,17 @@
-import { Loader2, SendHorizonal, Sparkles, X } from "lucide-react";
+import { Loader2, Mic, SendHorizonal, Sparkles, Square, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { getAssistantMessage, listAssistantMessages, sendAssistantMessage } from "../api/endpoints";
+import {
+  decideApproval,
+  getAssistantMessage,
+  getVoiceCommandStatus,
+  listAssistantMessages,
+  sendAssistantMessage,
+  sendVoiceCommand,
+} from "../api/endpoints";
+import type { VoiceCommand } from "../api/types";
+import { type Expect, listenOnce, quotedTitle, sameName, speak, stopSpeaking } from "../lib/voice";
+import { VOICE_EVENT } from "./VoicePanel";
 import type { AssistantAction, AssistantMessage } from "../api/types";
 import { errorMessage } from "../api/client";
 import { useInterval } from "../lib/useAsync";
@@ -9,6 +19,11 @@ import { toast } from "../lib/toast";
 import { AssistantActionCard, afterConfirmed } from "./AssistantActions";
 
 const THREAD_KEY = "smriti.assistant.thread";
+/** What the assistant says back, spoken and shown (18.12). */
+export function spokenReply(m: AssistantMessage): string {
+  const parts = [m.say, ...m.answer.map((a) => a.text), m.follow_up, m.error].filter(Boolean) as string[];
+  return parts.join(" ").replace(/\s+/g, " ").trim().slice(0, 600) || "Done.";
+}
 const SUGGESTIONS = [
   "How do I record a meeting?",
   "Open my action points",
@@ -113,9 +128,124 @@ export function AssistantPanel() {
   );
   useInterval(poll, 1500, open && pending);
 
-  async function send(question: string) {
+  // --- Voice (18.12): everything the chat does, by voice. Listens only after a tap
+  // or right after it asks; audio goes to Smriti's on-prem recognizer only.
+  const [voiceOn, setVoiceOn] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [level, setLevel] = useState(0);
+  const listenAbort = useRef<AbortController | null>(null);
+  const spokenIds = useRef(new Set<string>());
+  const handled = useRef(new Set<string>());
+  useEffect(() => {
+    getVoiceCommandStatus()
+      .then((v) => setVoiceOn(v.enabled && v.available))
+      .catch(() => setVoiceOn(false));
+  }, []);
+
+  const hear = useCallback(async (expect: Expect): Promise<VoiceCommand | null> => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      listenAbort.current = controller;
+      setListening(true);
+      const heard = await listenOnce({ signal: controller.signal, onLevel: setLevel });
+      setListening(false);
+      setLevel(0);
+      if (controller.signal.aborted || !heard.wav) return null;
+      try {
+        const cmd = await sendVoiceCommand(heard.wav, expect, false, controller.signal);
+        if (cmd.heard.intent !== "unclear" && cmd.text) return cmd;
+      } catch (e) {
+        setError(errorMessage(e, "I could not hear that. Please type instead."));
+        return null;
+      }
+      if (attempt === 0) await speak("Sorry, I did not catch that. Please say it again.");
+    }
+    return null;
+  }, []);
+
+  /** A change asked for by voice: confirmed spoken and on screen. Deleting needs the
+   *  meeting's name, not just yes; anything unclear leaves the card for a tap. */
+  const confirmByVoice = useCallback(
+    async (messageId: string, action: AssistantAction) => {
+      if (!action.approval_id || handled.current.has(action.approval_id)) return;
+      handled.current.add(action.approval_id);
+      if (action.needs_title) {
+        const title = quotedTitle(action.title) ?? "";
+        await speak(`${action.title}. This cannot be undone. To delete it, say the meeting's name.`);
+        const cmd = await hear("meeting_name");
+        if (!cmd || cmd.heard.intent === "cancel" || cmd.heard.intent === "no") {
+          await speak("Okay, nothing was deleted.");
+          return;
+        }
+        if (!title || !sameName(cmd.heard.slots.name ?? cmd.text, title)) {
+          await speak("That is not the meeting's name, so nothing was deleted. You can type the name on the card.");
+          return;
+        }
+        await decideApproval(action.approval_id, "approve", { ...(action.arguments ?? {}), confirm_title: title });
+        await decided(messageId, action, title);
+        return;
+      }
+      await speak(`${action.title}. Shall I do it? Say yes or no.`);
+      const cmd = await hear("yes_no");
+      if (cmd?.heard.intent === "yes") {
+        await decideApproval(action.approval_id, "approve");
+        await decided(messageId, action, "");
+      } else if (cmd && (cmd.heard.intent === "no" || cmd.heard.intent === "cancel")) {
+        await decideApproval(action.approval_id, "reject");
+        await refresh(messageId);
+        await speak("Okay, I did not do it.");
+      } else {
+        await speak("I left it on the screen. Tap Confirm or Cancel.");
+      }
+    },
+    [hear, decided, refresh],
+  );
+
+  // Speak a voice question's answer once it is in, then confirm by voice.
+  useEffect(() => {
+    for (const m of messages) {
+      if (!spokenIds.current.has(m.id) || m.status === "pending") continue;
+      spokenIds.current.delete(m.id);
+      void (async () => {
+        await speak(spokenReply(m));
+        const waiting = (m.actions ?? []).find((a) => a.status === "awaiting_confirmation");
+        if (waiting) await confirmByVoice(m.id, waiting);
+      })();
+    }
+  }, [messages, confirmByVoice]);
+
+  async function talk(text?: string) {
+    stopSpeaking();
+    let said = text;
+    if (!said) {
+      const cmd = await hear("nothing");
+      if (!cmd) return;
+      if (cmd.heard.intent === "start_recording") {
+        // The recording dialogue (name, in the room or online, repeat, confirm).
+        window.dispatchEvent(new CustomEvent(VOICE_EVENT, { detail: { intent: cmd.heard.intent, slots: cmd.heard.slots } }));
+        return;
+      }
+      said = cmd.text;
+    }
+    const sent = await send(said);
+    if (sent) spokenIds.current.add(sent.id);
+  }
+
+  // The Talk to Smriti panel hands over anything that is not about recording.
+  useEffect(() => {
+    const onVoice = (e: Event) => {
+      const text = (e as CustomEvent<{ text?: string }>).detail?.text;
+      if (!text) return;
+      setOpen(true);
+      void talk(text);
+    };
+    window.addEventListener("smriti:assistant-voice", onVoice);
+    return () => window.removeEventListener("smriti:assistant-voice", onVoice);
+  });
+
+  async function send(question: string): Promise<AssistantMessage | null> {
     const body = question.trim();
-    if (!body || sending) return;
+    if (!body || sending) return null;
     setSending(true);
     setError(null);
     try {
@@ -127,8 +257,10 @@ export function AssistantPanel() {
       }
       setMessages((all) => [...all, sent]);
       setText("");
+      return sent;
     } catch (e) {
       setError(errorMessage(e, "Could not send. Please try again."));
+      return null;
     } finally {
       setSending(false);
     }
@@ -175,6 +307,11 @@ export function AssistantPanel() {
               </div>
             ))}
           </div>
+          {listening && (
+            <p className="assistant-listening" aria-live="assertive">
+              <span className="voice-dot" aria-hidden /> Listening… speak now
+            </p>
+          )}
           {error && (
             <p className="danger-text" role="alert">
               {error}
@@ -203,6 +340,22 @@ export function AssistantPanel() {
                 }
               }}
             />
+            {voiceOn &&
+              (listening ? (
+                <button
+                  type="button"
+                  className="btn btn-icon btn-vermillion"
+                  aria-label="Stop listening"
+                  onClick={() => listenAbort.current?.abort()}
+                  style={{ transform: `scale(${1 + level * 0.3})` }}
+                >
+                  <Square size={18} />
+                </button>
+              ) : (
+                <button type="button" className="btn btn-icon" aria-label="Speak to the assistant" disabled={sending} onClick={() => void talk()}>
+                  <Mic size={18} />
+                </button>
+              ))}
             <button type="submit" className="btn btn-primary btn-icon" aria-label="Send" disabled={sending || !text.trim()}>
               {sending ? <Loader2 size={18} className="spin" /> : <SendHorizonal size={18} />}
             </button>

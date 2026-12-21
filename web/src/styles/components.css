@@ -1415,3 +1415,11 @@
 .assistant-items li {
   margin: 2px 0;
 }
+.assistant-listening {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 750;
+  color: var(--vermillion-text);
+}

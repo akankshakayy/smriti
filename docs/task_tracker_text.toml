@@ -30,6 +30,7 @@ p0 = [
   "10.61", "10.62", "10.63",                    # Indic outage; run again with model choice
   "10.64", "10.65", "10.66",                    # best possible speaker identification
   "11.7", "11.8", "11.9", "11.10", "11.11",     # Smriti Assistant
+  "18.8", "18.9", "18.10", "18.11", "18.12", "18.13",  # voice and microphone
   "9.5", "9.6", "9.7",                          # feedback loop
   "9.8", "9.9", "9.10", "9.11",                 # self-improvement (never self-modifying)
   "4.11",                                           # transcription fallback
@@ -299,6 +300,12 @@ p0 = [
 "11.6" = { name = "Measure answer quality on checked questions", notes = "Runner built (reports/2026-11-22-qa-agent.md); questions still drafts" }
 "11.7" = { outcome = "Anyone can ask Smriti how the app works and get the answer with a link to the page", name = "Smriti Assistant explains the app", notes = "Report: reports/2026-12-18-assistant-help.md. Help golden set 66/66 in English, Hindi and Hinglish." }
 "11.8" = { notes = "Report: reports/2026-12-21-assistant-acts.md. 22 tools with the person's own permissions; every change confirmed on screen; admin changes through a second admin.", outcome = "The assistant does things for me with my own rights, and asks before changing anything", name = "Smriti Assistant acts for me, safely" }
+"18.8" = { outcome = "Smriti listens only when asked, recognizes speech on Eko's own servers and keeps no command audio", name = "Voice privacy rules" }
+"18.9" = { outcome = "Spoken commands in English, Hindi and Hinglish are understood on premises", name = "Understand spoken commands on our own servers" }
+"18.10" = { outcome = "I start a recording by talking to Smriti when the app opens", name = "Start a recording by voice" }
+"18.11" = { outcome = "Smriti shows when it listens, answers out loud and in text, and stays silent while recording", name = "Listening and speaking" }
+"18.12" = { outcome = "Everything the assistant does by chat it also does by voice", name = "The assistant by voice" }
+"18.13" = { outcome = "Changes are confirmed out loud and on screen, and each command answers in under 2 seconds", name = "Spoken confirmations and speed" }
 "11.9" = { outcome = "I can talk to the assistant and hear it answer; it asks out loud before acting", name = "Talk to the Smriti Assistant" }
 "11.10" = { notes = "Report: reports/2026-12-21-assistant-acts.md. Setup checklist and admin tools through the assistant; the consent text stays the fixed notice awaiting compliance approval (not an organization setting).", outcome = "A new organization is set up by talking to the assistant", name = "Set up a new organization with the assistant" }
 "11.11" = { notes = "Report: reports/2026-12-21-assistant-acts.md. Golden set ready: 66 help questions + 44 action requests (en/hi/Hinglish); the full real-model run stopped at the Claude usage limit (35/37 passed before it), rerun after the reset.", outcome = "The assistant's answers and actions are checked on 80+ test requests in three languages", name = "Check the assistant on test requests" }

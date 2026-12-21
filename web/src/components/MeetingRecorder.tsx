@@ -7,6 +7,7 @@ import { formatBytes, formatTimestamp } from "../lib/format";
 import { ChunkUploader, type UploaderState } from "../lib/chunkUploader";
 import { ErrorAlert } from "./ui";
 import { LiveWaveform } from "./LiveWaveform";
+import { VoiceStop } from "./VoiceStop";
 
 /** The recording notice; its version is stored with the consent. */
 export const NOTICE_VERSION = "web-recorder-1";
@@ -217,6 +218,19 @@ function InRoomRecorder({ conversation, onDone }: Props) {
     return () => window.removeEventListener(RECORDER_EVENT, onAsk);
   }, [phase]);
 
+  // Started by voice or the assistant (`?record=1`, 18.10): open the recorder at once;
+  // the recording notice is still confirmed on screen first (rule 6).
+  const askRef = useRef(askToRecord);
+  askRef.current = askToRecord;
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("record") !== "1") return;
+    params.delete("record");
+    const rest = params.toString();
+    window.history.replaceState(window.history.state, "", window.location.pathname + (rest ? `?${rest}` : ""));
+    askRef.current();
+  }, []);
+
   async function finish(count: number, type: string) {
     await api.finalizeChunks(id, "mic", count, type);
     await api.completeRecording(id); // starts transcription and the rest of the pipeline
@@ -311,6 +325,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
         )}
       </div>
       {recording && <LiveWaveform analyser={analyser} />}
+      {recording && stream.current && <VoiceStop stream={stream.current} onStop={() => void stopRef.current()} />}
 
       {silent && recording && (
         <div className="alert" role="alert" style={{ marginTop: 12 }}>

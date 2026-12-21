@@ -897,7 +897,7 @@ export interface AdminApprovalRequest {
 
 // --- Voice commands (plans 18.9-18.13) ----------------------------------------------------
 
-export interface VoiceStatus {
+export interface VoiceCommandStatus {
   enabled: boolean;
   available: boolean;
   max_seconds: number;

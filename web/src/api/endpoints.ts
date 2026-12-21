@@ -1,7 +1,7 @@
 import { API_BASE, rawRequest, request, tokens, upload } from "./client";
 import type {
   VoiceCommand,
-  VoiceStatus,
+  VoiceCommandStatus,
   AdminApprovalRequest,
   AssistantMessage,
   TranscriptScripts,
@@ -746,7 +746,7 @@ export const listAssistantMessages = (threadId: string) =>
 
 // --- Voice commands (plans 18.9-18.13): audio to Smriti's on-prem recognizer only ---------
 
-export const getVoiceStatus = () => request<VoiceStatus>("/voice/status");
+export const getVoiceCommandStatus = () => request<VoiceCommandStatus>("/voice/status");
 
 export async function sendVoiceCommand(
   wav: Blob,

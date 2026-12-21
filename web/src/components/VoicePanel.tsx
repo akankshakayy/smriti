@@ -4,7 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 
 import * as api from "../api/endpoints";
 import { ApiError } from "../api/client";
-import type { VoiceCommand, VoiceStatus } from "../api/types";
+import type { VoiceCommand, VoiceCommandStatus } from "../api/types";
 import { type Expect, listenOnce, speak, stopSpeaking } from "../lib/voice";
 
 /** Ask the voice panel to start its dialogue (from the assistant's mic, or a page). */
@@ -24,7 +24,7 @@ class Stop extends Error {}
  *  Voice can be turned off in Settings > Voice. */
 export function VoicePanel() {
   const navigate = useNavigate();
-  const [status, setStatus] = useState<VoiceStatus | null>(null);
+  const [status, setStatus] = useState<VoiceCommandStatus | null>(null);
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
   const [state, setState] = useState<State>("idle");
@@ -36,7 +36,7 @@ export function VoicePanel() {
   useEffect(() => {
     let alive = true;
     api
-      .getVoiceStatus()
+      .getVoiceCommandStatus()
       .then((s) => {
         if (!alive) return;
         setStatus(s);
