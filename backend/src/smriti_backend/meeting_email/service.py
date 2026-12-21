@@ -1,0 +1,621 @@
+"""Daily meeting e-mail (plan 18.6): permission per meeting, grouping, sending.
+
+    ask_owner(db, conversation_id, settings)      # after the summary is evaluated
+    decide(db, conversation, user, send, ids)     # the owner's yes / no (+ recipients)
+    set_grouping(db, user, groups)                # how tonight's meetings are combined
+    send_for_user(db, user, mailer, settings)     # the evening e-mail(s) of one owner
+    run_evening(sessions, mailer, settings)       # every owner with approved meetings
+
+Nothing is sent without the owner's yes for that meeting. With two or more approved
+meetings waiting, nothing is sent until the owner says how they are grouped (one
+e-mail, one per meeting, or their own groups); approving another meeting asks again.
+Each recipient gets their own e-mail with only the meetings chosen for them. The text
+is the summary items shown to employees and the meeting's cited action points, read
+with the owner's own permissions at sending time and passed through `for_channel`
+(every claim cited, PII scrubbed). Rows hold ids and states only; the audit log holds
+counts and ids, never addresses or text.
+"""
+
+import html
+import logging
+import uuid
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, time, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import String, cast, select, update
+from sqlalchemy.orm import Session, sessionmaker
+
+from smriti_backend.access.query import restrict_to_accessible
+from smriti_backend.actions.access import restrict_action_points
+from smriti_backend.actions.models import ActionPoint, DeadlineSource
+from smriti_backend.audit.logger import record
+from smriti_backend.audit.models import AuditAction, AuditOutcome
+from smriti_backend.auth.models import User
+from smriti_backend.conversations.models import Conversation
+from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.guardrails.output import for_channel
+from smriti_backend.jobs.models import Job
+from smriti_backend.jobs.queue import JobQueue
+from smriti_backend.meeting_email.mailer import Mailer, MailError, OutgoingEmail
+from smriti_backend.meeting_email.models import (
+    EmailRecipient,
+    EmailSend,
+    MeetingEmail,
+    MeetingEmailState,
+)
+from smriti_backend.notifications.models import Notification
+from smriti_backend.orgs.config import sign_in_domain
+from smriti_backend.orgs.models import Organization
+from smriti_backend.settings import Settings
+from smriti_backend.summaries.edits import edited_texts
+from smriti_backend.summaries.models import (
+    Summary,
+    SummaryCitation,
+    SummaryItem,
+    SummaryItemKind,
+    shown_to_employees,
+)
+
+logger = logging.getLogger(__name__)
+
+STAGE = "meeting_email"
+ASK_KIND = "meeting_email_ask"
+GROUPING_KIND = "meeting_email_grouping"
+SENT_KIND = "meeting_email_sent"
+PROBLEM_KIND = "meeting_email_problem"
+
+
+class MeetingEmailError(Exception):
+    """A request the rules refuse; `status` is the HTTP status to answer with."""
+
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+# --- time ------------------------------------------------------------------------
+
+
+def _zone(settings: Settings) -> ZoneInfo:
+    return ZoneInfo(settings.local_timezone)
+
+
+def send_time(settings: Settings) -> time:
+    hh, mm = settings.meeting_email_time.split(":")
+    return time(int(hh), int(mm))
+
+
+def next_send_at(settings: Settings, now: datetime | None = None) -> datetime:
+    """Today's sending time if it is still ahead, else tomorrow's (local time)."""
+    local = (now or datetime.now(UTC)).astimezone(_zone(settings))
+    at = datetime.combine(local.date(), send_time(settings), _zone(settings))
+    return at if local < at else at + timedelta(days=1)
+
+
+def past_send_time(settings: Settings, now: datetime | None = None) -> bool:
+    local = (now or datetime.now(UTC)).astimezone(_zone(settings))
+    return local.time() >= send_time(settings)
+
+
+def ensure_evening_job(
+    db: Session, queue: JobQueue, settings: Settings, now: datetime | None = None
+) -> bool:
+    """Queue today's evening job once it is past the sending time (the caller
+    commits; called every minute by the worker). True if one was queued."""
+    if not settings.meeting_email_enabled or not past_send_time(settings, now):
+        return False
+    day = (now or datetime.now(UTC)).astimezone(_zone(settings)).date().isoformat()
+    exists = db.scalars(
+        select(Job.id).where(Job.stage == STAGE, cast(Job.payload["day"].astext, String) == day)
+    ).first()
+    if exists:
+        return False
+    queue.enqueue(STAGE, {"day": day}, session=db)
+    return True
+
+
+# --- recipients ------------------------------------------------------------------
+
+
+def allowed_domains(db: Session, user: User, settings: Settings) -> frozenset[str]:
+    if settings.meeting_email_domains:
+        return settings.meeting_email_domains
+    org = db.get(Organization, user.organization_id)
+    domain = sign_in_domain(org, settings) if org else None
+    return frozenset({domain}) if domain else frozenset()
+
+
+def check_address(db: Session, user: User, settings: Settings, address: str) -> str:
+    address = address.strip()
+    local, at, domain = address.rpartition("@")
+    if not at or not local or "." not in domain or any(c.isspace() for c in address):
+        raise MeetingEmailError(422, "That is not an e-mail address.")
+    allowed = allowed_domains(db, user, settings)
+    if not allowed:
+        raise MeetingEmailError(
+            422, "No e-mail domain is allowed yet (MEETING_EMAIL_DOMAINS or the sign-in domain)."
+        )
+    if domain.lower() not in allowed:
+        raise MeetingEmailError(
+            422, f"Only addresses at {', '.join(sorted(allowed))} can get meeting e-mails."
+        )
+    return address
+
+
+def recipients_of(db: Session, user_id: uuid.UUID) -> list[EmailRecipient]:
+    return list(
+        db.scalars(
+            select(EmailRecipient)
+            .where(EmailRecipient.user_id == user_id)
+            .order_by(EmailRecipient.created_at)
+        )
+    )
+
+
+def _active_ids(db: Session, user_id: uuid.UUID) -> list[str]:
+    return [str(r.id) for r in recipients_of(db, user_id) if r.active]
+
+
+# --- asking and deciding -----------------------------------------------------------
+
+
+def _notify(
+    db: Session,
+    user_id: uuid.UUID,
+    kind: str,
+    payload: dict[str, Any],
+    conversation_id: uuid.UUID | None = None,
+) -> None:
+    db.add(
+        Notification(user_id=user_id, kind=kind, conversation_id=conversation_id, payload=payload)
+    )
+
+
+def _mark_read(db: Session, user_id: uuid.UUID, kind: str, conversation_id: object = None) -> None:
+    stmt = update(Notification).where(
+        Notification.user_id == user_id, Notification.kind == kind, Notification.read_at.is_(None)
+    )
+    if conversation_id is not None:
+        stmt = stmt.where(Notification.conversation_id == conversation_id)
+    db.execute(stmt.values(read_at=datetime.now(UTC)))
+
+
+def ask_owner(db: Session, conversation_id: uuid.UUID, settings: Settings) -> bool:
+    """Ask the meeting's owner once whether it may go in the daily e-mail (the caller
+    commits). True if asked now."""
+    if not settings.meeting_email_enabled:
+        return False
+    conversation = db.get(Conversation, conversation_id)
+    if conversation is None:
+        return False
+    if db.scalars(
+        select(MeetingEmail.id).where(MeetingEmail.conversation_id == conversation_id)
+    ).first():
+        return False
+    db.add(
+        MeetingEmail(
+            conversation_id=conversation_id,
+            user_id=conversation.owner_id,
+            state=MeetingEmailState.ASKED,
+            recipient_ids=[],
+        )
+    )
+    _notify(db, conversation.owner_id, ASK_KIND, {}, conversation_id)
+    record(
+        db,
+        actor_id=None,
+        action=AuditAction.CREATE,
+        resource_type="meeting_email",
+        resource_id=conversation_id,
+        details={"asked": True},
+    )
+    return True
+
+
+def waiting(db: Session, user_id: uuid.UUID) -> list[MeetingEmail]:
+    """Approved meetings not sent yet, oldest first."""
+    return list(
+        db.scalars(
+            select(MeetingEmail)
+            .where(
+                MeetingEmail.user_id == user_id,
+                MeetingEmail.state == MeetingEmailState.APPROVED,
+            )
+            .order_by(MeetingEmail.decided_at, MeetingEmail.id)
+        )
+    )
+
+
+def needs_grouping(rows: list[MeetingEmail]) -> bool:
+    return len(rows) >= 2 and any(r.group_no is None for r in rows)
+
+
+def _reset_grouping(db: Session, user_id: uuid.UUID) -> None:
+    rows = waiting(db, user_id)
+    for r in rows:
+        r.group_no = None
+    _mark_read(db, user_id, GROUPING_KIND)
+    if len(rows) >= 2:
+        _notify(db, user_id, GROUPING_KIND, {"meetings": len(rows)})
+
+
+def decide(
+    db: Session,
+    conversation: Conversation,
+    user: User,
+    send: bool,
+    recipient_ids: list[uuid.UUID] | None,
+) -> MeetingEmail:
+    """The owner's decision for one meeting (the caller audits and commits)."""
+    if conversation.owner_id != user.id:
+        raise MeetingEmailError(403, "Only the meeting's owner decides what is e-mailed.")
+    row = db.scalars(
+        select(MeetingEmail).where(MeetingEmail.conversation_id == conversation.id)
+    ).first()
+    if row is not None and row.state == MeetingEmailState.SENT:
+        raise MeetingEmailError(409, "This meeting was already e-mailed.")
+    own = {str(r.id): r for r in recipients_of(db, user.id)}
+    if recipient_ids is None:
+        chosen = [i for i, r in own.items() if r.active]
+    else:
+        chosen = [str(i) for i in dict.fromkeys(recipient_ids)]
+        if any(i not in own for i in chosen):
+            raise MeetingEmailError(422, "Pick recipients from your own list.")
+    if send and not chosen:
+        raise MeetingEmailError(422, "Add at least one recipient first (Settings > Notifications).")
+    if row is None:
+        row = MeetingEmail(
+            conversation_id=conversation.id, user_id=user.id, state=MeetingEmailState.ASKED
+        )
+        db.add(row)
+    was_waiting = row.state == MeetingEmailState.APPROVED
+    row.state = MeetingEmailState.APPROVED if send else MeetingEmailState.DECLINED
+    row.recipient_ids = chosen if send else []
+    row.decided_at = datetime.now(UTC)
+    row.group_no = None
+    db.flush()
+    _mark_read(db, user.id, ASK_KIND, conversation.id)
+    if send or was_waiting:
+        # The set of tonight's meetings changed: ask again how to group them.
+        _reset_grouping(db, user.id)
+    return row
+
+
+def set_grouping(db: Session, user: User, groups: list[list[uuid.UUID]]) -> list[MeetingEmail]:
+    """`groups`: each inner list is one e-mail; together exactly the waiting meetings."""
+    rows = waiting(db, user.id)
+    by_id = {r.conversation_id: r for r in rows}
+    flat = [c for g in groups for c in g]
+    if any(not g for g in groups) or len(flat) != len(set(flat)) or set(flat) != set(by_id):
+        raise MeetingEmailError(
+            422, "Each meeting waiting for tonight must be in exactly one e-mail."
+        )
+    for n, group in enumerate(groups, start=1):
+        for cid in group:
+            by_id[cid].group_no = n
+    _mark_read(db, user.id, GROUPING_KIND)
+    return rows
+
+
+# --- composing ----------------------------------------------------------------------
+
+
+@dataclass
+class MeetingContent:
+    conversation_id: uuid.UUID
+    title: str
+    when: datetime | None
+    # (kind label, text, segment ids)
+    items: list[tuple[str, str, list[str]]] = field(default_factory=list)
+    uncited_actions: int = 0
+
+
+SECTION = {
+    SummaryItemKind.POINT: "Summary",
+    SummaryItemKind.DECISION: "Decisions",
+    SummaryItemKind.COMMITMENT: "Commitments",
+}
+
+
+def _deadline_text(d: Any) -> str:  # noqa: ANN401
+    if d is None:
+        return "deadline unknown"
+    when = d.due_date.isoformat() if d.due_date else (d.stated_as or "date unknown")
+    if d.source == DeadlineSource.STATED:
+        return f"stated: {d.stated_as or when}"
+    if d.source == DeadlineSource.SMRITI_SET:
+        state = "accepted" if d.acceptance == "accepted" else "not yet accepted"
+        return f"set by Smriti ({state}): {when}"
+    return f"set by {d.set_by_name or 'a person'}: {when}"
+
+
+def load_content(db: Session, owner: User, conversation_id: uuid.UUID) -> MeetingContent | None:
+    """What may go out for one meeting, read with the owner's permissions."""
+    from smriti_backend.actions.router import action_point_outs
+
+    conversation = db.scalars(
+        restrict_to_accessible(
+            select(Conversation).where(Conversation.id == conversation_id),
+            owner,
+            Conversation.id,
+        )
+    ).first()
+    if conversation is None:
+        return None
+    out = MeetingContent(
+        conversation.id,
+        conversation.title,
+        conversation.recording_completed_at or conversation.created_at,
+    )
+    summary = db.scalars(
+        select(Summary).where(
+            Summary.conversation_id == conversation.id,
+            Summary.transcript_id.in_(current_transcript_ids()),
+        )
+    ).first()
+    if summary is not None:
+        items = list(
+            db.scalars(
+                select(SummaryItem)
+                .where(SummaryItem.summary_id == summary.id, shown_to_employees())
+                .order_by(SummaryItem.position)
+            )
+        )
+        cites: dict[uuid.UUID, list[str]] = defaultdict(list)
+        for item_id, seg in db.execute(
+            select(SummaryCitation.item_id, SummaryCitation.segment_id)
+            .where(SummaryCitation.item_id.in_([i.id for i in items]))
+            .order_by(SummaryCitation.position)
+        ):
+            cites[item_id].append(str(seg))
+        corrected = edited_texts(db, [i.id for i in items])
+        for kind in (SummaryItemKind.POINT, SummaryItemKind.DECISION, SummaryItemKind.COMMITMENT):
+            for i in items:
+                if i.kind != kind:
+                    continue
+                text = corrected.get(i.id, i.text)
+                if i.verdict == "partial":
+                    text += " (check this)"
+                out.items.append((SECTION[kind], text, cites[i.id]))
+    points = list(
+        db.scalars(
+            restrict_action_points(
+                select(ActionPoint)
+                .where(ActionPoint.origin_conversation_id == conversation.id)
+                .order_by(ActionPoint.created_at),
+                owner,
+            )
+        )
+    )
+    for p in action_point_outs(db, owner, points):
+        if not p.evidence_segment_ids:
+            out.uncited_actions += 1  # added by hand: nothing to cite, so not e-mailed
+            continue
+        who = ", ".join(a.display_name for a in p.assignees) or "unknown"
+        state = p.status.value.replace("_", " ")
+        text = f"{p.title} (who: {who}; {_deadline_text(p.deadline)}; status: {state})"
+        out.items.append(("Action points", text, [str(s) for s in p.evidence_segment_ids]))
+    return out
+
+
+def _link(settings: Settings, conversation_id: uuid.UUID, seg: str | None = None) -> str | None:
+    if not settings.public_base_url:
+        return None
+    return f"{settings.public_base_url}/conversations/{conversation_id}" + (
+        f"?seg={seg}" if seg else ""
+    )
+
+
+def compose(meetings: list[MeetingContent], to: str, settings: Settings) -> OutgoingEmail:
+    """One e-mail with these meetings; every claim cited, PII scrubbed (for_channel)."""
+    zone = _zone(settings)
+    message = for_channel(
+        {
+            "kind": "meeting_email",
+            "claims": [
+                {"text": text, "citations": cites} for m in meetings for _, text, cites in m.items
+            ],
+            "titles": [m.title for m in meetings],
+        }
+    )
+    claims = iter(message["claims"])
+    titles = iter(message["titles"])
+    text_parts: list[str] = []
+    html_parts: list[str] = []
+    for m in meetings:
+        title = next(titles)
+        when = m.when.astimezone(zone).strftime("%d %b %Y, %H:%M") if m.when else ""
+        meeting_link = _link(settings, m.conversation_id)
+        text_parts.append(f"{title}\n{when}\n" + (f"{meeting_link}\n" if meeting_link else ""))
+        head = html.escape(title)
+        if meeting_link:
+            head = f'<a href="{html.escape(meeting_link)}">{head}</a>'
+        html_parts.append(f'<h2>{head}</h2><p style="color:#555">{html.escape(when)}</p>')
+        section = None
+        for kind, _, _ in m.items:
+            claim = next(claims)
+            if kind != section:
+                if section is not None:
+                    html_parts.append("</ul>")
+                section = kind
+                text_parts.append(f"\n{kind}:")
+                html_parts.append(f"<h3>{html.escape(kind)}</h3><ul>")
+            link = _link(settings, m.conversation_id, claim["citations"][0])
+            text_parts.append(f"- {claim['text']}" + (f" [{link}]" if link else ""))
+            source = f' <a href="{html.escape(link)}">(where it was said)</a>' if link else ""
+            html_parts.append(f"<li>{html.escape(claim['text'])}{source}</li>")
+        if section is not None:
+            html_parts.append("</ul>")
+        if not m.items:
+            text_parts.append("No summary or action points yet.")
+            html_parts.append("<p>No summary or action points yet.</p>")
+        if m.uncited_actions:
+            note = f"{m.uncited_actions} action point(s) added by hand are in Smriti."
+            text_parts.append(note)
+            html_parts.append(f"<p>{html.escape(note)}</p>")
+        text_parts.append("")
+    footer = (
+        "Sent by Smriti because the meeting's owner chose to share it. Owners and "
+        'deadlines say "unknown" or "set by Smriti" when the meeting did not state them.'
+    )
+    subject = (
+        f"Smriti: {next(iter(message['titles']), 'meeting')}"
+        if len(meetings) == 1
+        else f"Smriti: {len(meetings)} meetings"
+    )
+    return OutgoingEmail(
+        to=to,
+        subject=subject,
+        text="\n".join(text_parts) + "\n--\n" + footer + "\n",
+        html=(
+            '<div style="font-family:sans-serif;max-width:680px">'
+            + "".join(html_parts)
+            + f'<hr><p style="color:#777;font-size:12px">{html.escape(footer)}</p></div>'
+        ),
+    )
+
+
+# --- sending ------------------------------------------------------------------------
+
+
+@dataclass
+class SendResult:
+    emails: int = 0
+    meetings: int = 0
+    failed: int = 0
+    waiting_for: str | None = None  # grouping | mail_server | None
+
+
+def send_for_user(db: Session, user: User, mailer: Mailer | None, settings: Settings) -> SendResult:
+    """Send this owner's approved meetings now, as they grouped them (the caller
+    commits; each group's result is flushed as it goes)."""
+    result = SendResult()
+    rows = waiting(db, user.id)
+    if not rows:
+        return result
+    if needs_grouping(rows):
+        result.waiting_for = "grouping"
+        if not db.scalars(
+            select(Notification.id).where(
+                Notification.user_id == user.id,
+                Notification.kind == GROUPING_KIND,
+                Notification.read_at.is_(None),
+            )
+        ).first():
+            _notify(db, user.id, GROUPING_KIND, {"meetings": len(rows), "held": True})
+        return result
+    if mailer is None:
+        result.waiting_for = "mail_server"
+        _notify(db, user.id, PROBLEM_KIND, {"reason": "mail_server_not_set", "meetings": len(rows)})
+        return result
+    addresses = {str(r.id): r.address for r in recipients_of(db, user.id) if r.active}
+    groups: dict[int, list[MeetingEmail]] = defaultdict(list)
+    for r in rows:
+        groups[r.group_no or 1].append(r)
+    for _, members in sorted(groups.items()):
+        contents = {r.conversation_id: load_content(db, user, r.conversation_id) for r in members}
+        per_recipient: dict[str, list[MeetingContent]] = defaultdict(list)
+        for r in members:
+            content = contents[r.conversation_id]
+            if content is None:
+                continue  # no longer openable by the owner: never sent
+            for rid in r.recipient_ids:
+                if rid in addresses:
+                    per_recipient[rid].append(content)
+        sent, failed, error = 0, 0, None
+        for rid, meetings in per_recipient.items():
+            try:
+                mailer.send(compose(meetings, addresses[rid], settings))
+                sent += 1
+            except MailError as exc:
+                failed += 1
+                error = exc.error_type
+                logger.warning("MEETING EMAIL failed: %s", exc.error_type)
+        send = EmailSend(
+            user_id=user.id,
+            meetings=len(members),
+            recipients=sent,
+            status="sent" if sent else "failed",
+            error_type=error or (None if per_recipient else "no_recipients"),
+        )
+        db.add(send)
+        db.flush()
+        if sent:
+            now = datetime.now(UTC)
+            for r in members:
+                r.state = MeetingEmailState.SENT
+                r.sent_at = now
+                r.send_id = send.id
+            result.emails += sent
+            result.meetings += len(members)
+            _notify(
+                db,
+                user.id,
+                SENT_KIND,
+                {"meetings": len(members), "recipients": sent, "failed": failed},
+                members[0].conversation_id if len(members) == 1 else None,
+            )
+        else:
+            result.failed += 1
+            _notify(
+                db,
+                user.id,
+                PROBLEM_KIND,
+                {"reason": send.error_type or "failed", "meetings": len(members)},
+            )
+        record(
+            db,
+            actor_id=None,
+            action=AuditAction.EXPORT,
+            resource_type="meeting_email",
+            resource_id=send.id,
+            outcome=AuditOutcome.SUCCESS if sent else AuditOutcome.FAILED,
+            details={
+                "owner_id": str(user.id),
+                "conversation_ids": [str(r.conversation_id) for r in members],
+                "recipient_ids": sorted(per_recipient),
+                "sent": sent,
+                "failed": failed,
+                "error_type": send.error_type,
+            },
+        )
+        db.flush()
+    return result
+
+
+def owners_waiting(db: Session) -> list[uuid.UUID]:
+    return list(
+        db.scalars(
+            select(MeetingEmail.user_id)
+            .where(MeetingEmail.state == MeetingEmailState.APPROVED)
+            .distinct()
+        )
+    )
+
+
+def run_evening(
+    sessions: sessionmaker[Session],
+    mailer: Mailer | None,
+    settings: Settings,
+    only_user: uuid.UUID | None = None,
+) -> dict[str, int]:
+    """The evening e-mails of every owner (or one), each owner in its own transaction."""
+    with sessions() as db:
+        users = [only_user] if only_user else owners_waiting(db)
+    totals = {"owners": 0, "emails": 0, "meetings": 0, "failed": 0, "held": 0}
+    for user_id in users:
+        with sessions.begin() as db:
+            user = db.get(User, user_id)
+            if user is None or not user.is_active:
+                continue
+            res = send_for_user(db, user, mailer, settings)
+            totals["owners"] += 1
+            totals["emails"] += res.emails
+            totals["meetings"] += res.meetings
+            totals["failed"] += res.failed
+            totals["held"] += res.waiting_for is not None
+    logger.info("MEETING EMAIL %s", totals)
+    return totals

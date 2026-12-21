@@ -42,6 +42,7 @@ from smriti_backend.jobs.models import Job
 from smriti_backend.killswitch.models import AppSetting
 from smriti_backend.llm.models import LLMSnapshot
 from smriti_backend.llm.relay_models import LLMRelayRequest
+from smriti_backend.meeting_email.models import EmailRecipient, EmailSend, MeetingEmail
 from smriti_backend.metrics.models import EvalRun, TranscriptionRun
 from smriti_backend.notifications.models import Notification
 from smriti_backend.orgs.models import Organization
@@ -83,6 +84,9 @@ __all__ = [
     "TranscriptionWorkerOutage",
     "PipelineRun",
     "AssistantMessage",
+    "EmailRecipient",
+    "EmailSend",
+    "MeetingEmail",
     "VoiceEnrollmentEvent",
     "EnrollInvite",
     "MeetingAttendee",

@@ -37,7 +37,7 @@ p0 = [
   "5.8",                                            # development-only cloud providers
   "12.8", "12.9",                                   # web recorder, upload page
   "13.2.5", "21.6",                                 # meeting deletion
-  "14.4", "18.4",                                   # accepting Smriti-set deadlines (action points)
+  "14.4", "18.4", "18.6",                                   # accepting Smriti-set deadlines (action points)
   "14.7",                                           # light/dark mode
   "14.18", "14.19", "14.20", "14.21",               # quality checklist, polish, sign-in page, page checks
   "14.8",                                           # My Smriti personal home page
@@ -381,7 +381,7 @@ p0 = [
 "18.3" = { name = "Ask Smriti questions from Teams" }
 "18.4" = { name = "Accept deadlines and get reminders in Teams" }
 "18.5" = { name = "Desktop app notices a meeting and offers to record, with a cancel countdown" }
-"18.6" = { name = "Daily and weekly summary messages" }
+"18.6" = { name = "Daily and weekly summary messages (daily e-mail of approved meetings first)", notes = "reports/2026-12-21-meeting-email.md", outcome = "Meeting summaries and action points arrive by e-mail every evening, only for meetings the owner approved" }
 "18.7" = { name = "Keyboard shortcut to ask Smriti from anywhere" }
 
 # Phase 19
