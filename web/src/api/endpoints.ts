@@ -1,5 +1,7 @@
 import { API_BASE, rawRequest, request, tokens, upload } from "./client";
 import type {
+  VoiceCommand,
+  VoiceStatus,
   AssistantMessage,
   TranscriptScripts,
   TranscriptView,
@@ -447,7 +449,7 @@ export const saveMyPreferences = (
   prefs: Partial<
     Pick<
       MyPreferences,
-      "summary_language" | "notification_channel" | "digest_time" | "home_page" | "action_board_view" | "time_zone" | "muted_notifications"
+      "summary_language" | "notification_channel" | "digest_time" | "home_page" | "action_board_view" | "time_zone" | "muted_notifications" | "voice_enabled"
     >
   >,
 ) => request<MyPreferences>("/me/preferences", { method: "PUT", json: prefs });
@@ -730,3 +732,30 @@ export const getAssistantMessage = (id: string) => request<AssistantMessage>(`/a
 
 export const listAssistantMessages = (threadId: string) =>
   request<AssistantMessage[]>(`/assistant/messages?thread_id=${encodeURIComponent(threadId)}`);
+
+// --- Voice commands (plans 18.9-18.13): audio to Smriti's on-prem recognizer only ---------
+
+export const getVoiceStatus = () => request<VoiceStatus>("/voice/status");
+
+export async function sendVoiceCommand(
+  wav: Blob,
+  expect: string,
+  recording = false,
+  signal?: AbortSignal,
+): Promise<VoiceCommand> {
+  const r = await rawRequest("/voice/commands", {
+    method: "POST",
+    body: wav,
+    headers: { "Content-Type": "audio/wav" },
+    query: { expect, recording: recording ? "true" : "false" },
+    signal,
+  });
+  return (await r.json()) as VoiceCommand;
+}
+
+/** The voice dialogue's own changes (start or stop a recording): a confirmation card. */
+export const proposeVoiceAction = (tool: "start_recording" | "stop_recording", args: Record<string, unknown>) =>
+  request<import("./types").AssistantAction>("/voice/actions", {
+    method: "POST",
+    json: { tool, arguments: args },
+  });
