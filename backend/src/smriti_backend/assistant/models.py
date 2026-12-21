@@ -44,6 +44,12 @@ class AssistantMessage(OrgScoped, Base):
     dropped: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     # The guide sections it was shown.
     shown: Mapped[list[str] | None] = mapped_column(JSONB)
+    # 11.8: help / act / ask / refuse; a short line for the person (ask, refuse, act);
+    # [{"tool", "risk", "status", "approval_id", "error", "result"}]: what it did or
+    # proposed. Results hold ids only: titles and names are looked up when read.
+    mode: Mapped[str | None] = mapped_column(String(10))
+    say: Mapped[str | None] = mapped_column(Text)
+    actions: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     job_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"))
     run_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("agent_runs.id", ondelete="SET NULL")

@@ -11,10 +11,12 @@ from sqlalchemy import select
 
 from smriti_backend.access import break_glass  # noqa: F401  (registers the "break_glass" kind)
 from smriti_backend.api.deps import DbSession, SessionFactory
+from smriti_backend.assistant import admin_changes  # registers the assistant_* kinds
 from smriti_backend.audit.logger import record, record_now
 from smriti_backend.audit.models import AuditAction, AuditOutcome
 from smriti_backend.auth import admin_grant  # noqa: F401  (registers "admin_grant")
 from smriti_backend.auth.dependencies import AdminUser
+from smriti_backend.auth.models import User
 from smriti_backend.conversations import deletion  # noqa: F401  (registers "meeting_deletion")
 from smriti_backend.governance.models import ApprovalRequest, RequestStatus
 from smriti_backend.governance.workflow import DecisionError, SelfApprovalError, decide
@@ -35,6 +37,19 @@ class RequestOut(BaseModel):
     decided_at: datetime | None
     comment: str | None
     result: dict[str, Any] | None
+    # What it would do, in plain words, and who asked (for the Inbox card).
+    summary: str = ""
+    requested_by_name: str | None = None
+    can_decide: bool = False
+
+
+def _out(db: DbSession, row: ApprovalRequest, admin: User) -> RequestOut:
+    out = RequestOut.model_validate(row)
+    out.summary = admin_changes.describe(db, row)
+    maker = db.get(User, row.requested_by)
+    out.requested_by_name = maker.display_name if maker else None
+    out.can_decide = row.status == RequestStatus.PENDING and row.requested_by != admin.id
+    return out
 
 
 class DecisionIn(BaseModel):
@@ -48,7 +63,7 @@ def list_requests(
     db: DbSession,
     request: Request,
     request_status: Annotated[RequestStatus | None, Query(alias="status")] = None,
-) -> list[ApprovalRequest]:
+) -> list[RequestOut]:
     stmt = (
         select(ApprovalRequest)
         .where(ApprovalRequest.organization_id == admin.organization_id)
@@ -66,8 +81,9 @@ def list_requests(
         details={"count": len(rows), "status": request_status.value if request_status else None},
         request=request,
     )
+    outs = [_out(db, row, admin) for row in rows]
     db.commit()
-    return rows
+    return outs
 
 
 @router.post("/{request_id}/decision", response_model=RequestOut)
@@ -78,7 +94,7 @@ def decide_request(
     db: DbSession,
     factory: SessionFactory,
     request: Request,
-) -> ApprovalRequest:
+) -> RequestOut:
     """Approve (the change is applied now) or reject another admin's request.
     403: it is your own; 404: no such request (or another organization's); 409:
     already decided or can no longer be applied."""
@@ -125,5 +141,6 @@ def decide_request(
         },
         request=request,
     )
+    out = _out(db, row, admin)
     db.commit()
-    return row
+    return out

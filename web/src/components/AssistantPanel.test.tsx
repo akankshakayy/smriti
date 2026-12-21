@@ -56,11 +56,11 @@ describe("the Smriti Assistant (11.7)", () => {
     const user = userEvent.setup();
     renderPanel();
     await user.click(screen.getByRole("button", { name: /Smriti Assistant/ }));
-    const box = screen.getByRole("textbox", { name: "Your question" });
+    const box = screen.getByRole("textbox", { name: "Your message to the assistant" });
     expect(box).toHaveFocus();
     await user.type(box, "How do I record a meeting?{Enter}");
     expect(api.sendAssistantMessage).toHaveBeenCalledWith({ text: "How do I record a meeting?", page: "/actions", thread_id: null });
-    expect(screen.getByText("Looking it up…")).toBeInTheDocument();
+    expect(screen.getByText("Working on it…")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText("Open Meetings and choose New meeting.")).toBeInTheDocument(), { timeout: 4000 });
     const link = screen.getByRole("link", { name: "Record a meeting in the room" });
     expect(link).toHaveAttribute("href", "/conversations");
@@ -95,7 +95,7 @@ describe("the Smriti Assistant (11.7)", () => {
     const user = userEvent.setup();
     renderPanel();
     await user.click(screen.getByRole("button", { name: /Smriti Assistant/ }));
-    await user.type(screen.getByRole("textbox", { name: "Your question" }), "help{Enter}");
+    await user.type(screen.getByRole("textbox", { name: "Your message to the assistant" }), "help{Enter}");
     expect(await screen.findByRole("alert")).toHaveTextContent(/too many|try again/i);
   });
 });
