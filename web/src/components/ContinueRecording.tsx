@@ -1,12 +1,13 @@
 import { Loader2, PlusCircle, X } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 
 import * as api from "../api/endpoints";
 import type { Conversation, Track } from "../api/types";
-import { MeetingRecorder } from "./MeetingRecorder";
 import { UploadPanel } from "./UploadPanel";
-import { ErrorAlert } from "./ui";
+import { ErrorAlert, Loading } from "./ui";
 import { toastError } from "../lib/toast";
+
+const MeetingRecorder = lazy(() => import("./MeetingRecorder").then((m) => ({ default: m.MeetingRecorder })));
 
 interface Props {
   conversation: Conversation;
@@ -81,7 +82,11 @@ export function ContinueRecording({ conversation, tracks, isOwner, canEdit, onCh
         )}
       </div>
       <ErrorAlert error={error} />
-      {partTracks.length === 0 && <MeetingRecorder conversation={conversation} onDone={onChange} />}
+      {partTracks.length === 0 && (
+        <Suspense fallback={<Loading label="Loading the recorder" />}>
+          <MeetingRecorder conversation={conversation} onDone={onChange} />
+        </Suspense>
+      )}
       <UploadPanel conversation={conversation} tracks={partTracks} onChange={onChange} adding />
     </div>
   );

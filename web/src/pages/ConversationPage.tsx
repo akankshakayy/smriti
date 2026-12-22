@@ -40,7 +40,6 @@ import { Freshness } from "../components/Freshness";
 import { MeetingActionPoints } from "../components/MeetingActionPoints";
 import { ContinueRecording } from "../components/ContinueRecording";
 import { RunAgainButton, TranscriptVersions } from "../components/RunAgain";
-import { MeetingRecorder } from "../components/MeetingRecorder";
 import { UploadPanel } from "../components/UploadPanel";
 import { Empty, ErrorAlert, Loading, StatusPill } from "../components/ui";
 import { formatDateTime } from "../lib/format";
@@ -53,6 +52,8 @@ import { ProcessingTimeline } from "../components/ProcessingTimeline";
 import { takeConversation } from "../lib/prefetch";
 
 // Only on the Metrics and Summary tabs: kept out of the first load (14.21 budget).
+// Only a meeting still waiting for audio needs the recorder (and its voice parts).
+const MeetingRecorder = lazy(() => import("../components/MeetingRecorder").then((m) => ({ default: m.MeetingRecorder })));
 const MeetingMetricsView = lazy(() => import("../components/MeetingMetrics").then((m) => ({ default: m.MeetingMetricsView })));
 const SummarizeAgainButton = lazy(() => import("../components/SummarizeAgain").then((m) => ({ default: m.SummarizeAgainButton })));
 const MeetingDownloads = lazy(() => import("../components/MeetingDownloads").then((m) => ({ default: m.MeetingDownloads })));
@@ -363,7 +364,11 @@ export function ConversationPage() {
               {status === "awaiting_audio" &&
                 (canEdit ? (
                   <>
-                    {trackList.length === 0 && <MeetingRecorder conversation={c} onDone={reloadAll} />}
+                    {trackList.length === 0 && (
+                      <Suspense fallback={<Loading label="Loading the recorder" />}>
+                        <MeetingRecorder conversation={c} onDone={reloadAll} />
+                      </Suspense>
+                    )}
                     <UploadPanel conversation={c} tracks={trackList} onChange={reloadAll} />
                   </>
                 ) : (
