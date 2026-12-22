@@ -7,6 +7,7 @@ import {
   FileText,
   Gauge,
   Handshake,
+  Download,
   Info,
   ListChecks,
   Loader2,
@@ -15,7 +16,7 @@ import {
   Sparkles,
   Users,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import * as api from "../api/endpoints";
@@ -37,7 +38,6 @@ import { Transcript } from "../components/Transcript";
 import { ScriptViewToggle } from "../components/ScriptViewToggle";
 import { Freshness } from "../components/Freshness";
 import { MeetingActionPoints } from "../components/MeetingActionPoints";
-import { MeetingMetricsView } from "../components/MeetingMetrics";
 import { ContinueRecording } from "../components/ContinueRecording";
 import { RunAgainButton, TranscriptVersions } from "../components/RunAgain";
 import { MeetingRecorder } from "../components/MeetingRecorder";
@@ -51,6 +51,13 @@ import { toast, toastError } from "../lib/toast";
 import { ActionsArt, QuietArt } from "../components/Art";
 import { ProcessingTimeline } from "../components/ProcessingTimeline";
 import { takeConversation } from "../lib/prefetch";
+
+// Only on the Metrics and Summary tabs: kept out of the first load (14.21 budget).
+const MeetingMetricsView = lazy(() => import("../components/MeetingMetrics").then((m) => ({ default: m.MeetingMetricsView })));
+const SummarizeAgainButton = lazy(() => import("../components/SummarizeAgain").then((m) => ({ default: m.SummarizeAgainButton })));
+const MeetingDownloads = lazy(() => import("../components/MeetingDownloads").then((m) => ({ default: m.MeetingDownloads })));
+// 18.6: only the owner sees it, on the Summary tab: kept out of the first load.
+const MeetingEmailCard = lazy(() => import("../components/MeetingEmails").then((m) => ({ default: m.MeetingEmailCard })));
 
 /** `?speakers=new` opens the new speaker version (the link sent when it is ready). */
 function searchParamsView(): "current" | "new" {
@@ -82,6 +89,7 @@ export function ConversationPage() {
   const c = conversation.data;
   const status = c ? pipelineStatus(c) : undefined;
 
+  const [downloadsOpen, setDownloadsOpen] = useState(false);
   // Run again (10.62): bumped when a run is asked for, so the versions list reloads.
   const [runsKey, setRunsKey] = useState(0);
   const reloadAll = useCallback(async () => {
@@ -282,12 +290,21 @@ export function ConversationPage() {
           {canEdit && textReady && c.recording_completed_at && (
             <RunAgainButton conversationId={c.id} onQueued={() => setRunsKey((k) => k + 1)} />
           )}
+          {/* 14.22: download and share, for anyone who can open the meeting. */}
+          <button type="button" className="btn btn-sm" onClick={() => setDownloadsOpen(true)}>
+            <Download size={15} /> Download & share
+          </button>
           {textReady && (
             <Link className="btn btn-sm" to={`/ask?conversation=${c.id}`}>
               <MessageCircleQuestion size={15} /> Ask about this meeting
             </Link>
           )}
         </div>
+        {downloadsOpen && (
+          <Suspense fallback={null}>
+            <MeetingDownloads conversationId={c.id} onClose={() => setDownloadsOpen(false)} />
+          </Suspense>
+        )}
         {/* Secondary information, one tap away (14.9). */}
         <details className="meeting-details">
           <summary>
@@ -421,6 +438,19 @@ export function ConversationPage() {
               <ErrorAlert error={summary.error} />
               <SummaryPanel kind={tab} {...summaryProps} />
             </section>
+          )}
+          {tab === "point" && canEdit && summary.data && (
+            <Suspense fallback={null}>
+              <SummarizeAgainButton conversationId={c.id} outdated={!!summary.data.outdated}
+                                    onQueued={() => void jobs.reload()} />
+            </Suspense>
+          )}
+          {tab === "point" && isOwner && summary.data && (
+            <div style={{ marginTop: 16 }}>
+              <Suspense fallback={null}>
+                <MeetingEmailCard conversationId={c.id} />
+              </Suspense>
+            </div>
           )}
 
           {tab === "actions" && (
@@ -581,7 +611,12 @@ function MeetingTabs({
 function OwnerMetrics({ conversationId }: { conversationId: string }) {
   const m = useAsync(() => getMeetingMetrics(conversationId), [conversationId]);
   if (m.error) return <ErrorAlert error={m.error} />;
-  return m.data ? <MeetingMetricsView m={m.data} /> : <Loading label="Adding up" />;
+  if (!m.data) return <Loading label="Adding up" />;
+  return (
+    <Suspense fallback={<Loading label="Adding up" />}>
+      <MeetingMetricsView m={m.data} />
+    </Suspense>
+  );
 }
 
 function BackLink() {

@@ -90,6 +90,25 @@ class Settings(BaseSettings):
     # listed on the Status page.
     password_login_enabled: bool | None = None
     break_glass_admin_email: str | None = None
+    # Daily meeting e-mail (plan 18.6): the owner approves each meeting and picks
+    # recipients; approved meetings go out once a day at MEETING_EMAIL_TIME (local
+    # time, HH:MM) through SMTP. Off until MEETING_EMAIL_ENABLED=true; with it on but
+    # no SMTP server set, e-mails wait (the app says so).
+    meeting_email_enabled: bool = False
+    meeting_email_time: str = Field(default="21:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    # Recipient addresses must be in one of these domains (comma-separated). Empty =
+    # the organization's sign-in domain; none at all = no recipient can be added.
+    meeting_email_domains: Annotated[frozenset[str], NoDecode] = frozenset()
+    # The mail server (e.g. smtp.gmail.com, 587, STARTTLS, a Google app password).
+    # SMTP_PASSWORD is a secret: .env or eko-deploy secret, never in code.
+    smtp_host: str | None = None
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_username: str | None = None
+    smtp_password: SecretStr | None = None
+    # The From address; empty = SMTP_USERNAME.
+    smtp_from: str | None = None
+    smtp_starttls: bool = True
+    smtp_timeout_seconds: float = Field(default=30.0, gt=0)
     # Maker-checker for making someone an admin: a different admin approves the
     # request. Off until a second approver is named.
     admin_grant_requires_approval: bool = False
@@ -686,7 +705,7 @@ class Settings(BaseSettings):
             raise ValueError("CLOUD_ALLOWED_FROM needs a UTC offset, e.g. 2026-12-02T00:00+05:30")
         return value
 
-    @field_validator("initial_admin_emails", mode="before")
+    @field_validator("initial_admin_emails", "meeting_email_domains", mode="before")
     @classmethod
     def _comma_separated_emails(cls, value: object) -> object:
         if isinstance(value, str):
@@ -697,6 +716,10 @@ class Settings(BaseSettings):
     @classmethod
     def _no_trailing_slash(cls, value: str | None) -> str | None:
         return value.rstrip("/") if value else value
+
+    @property
+    def smtp_configured(self) -> bool:
+        return bool(self.smtp_host and (self.smtp_from or self.smtp_username))
 
     @property
     def google_configured(self) -> bool:
@@ -777,6 +800,10 @@ class Settings(BaseSettings):
         "public_base_url",
         "password_login_enabled",
         "break_glass_admin_email",
+        "smtp_host",
+        "smtp_username",
+        "smtp_password",
+        "smtp_from",
         mode="before",
     )
     @classmethod

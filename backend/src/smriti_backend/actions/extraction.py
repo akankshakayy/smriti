@@ -59,12 +59,14 @@ from smriti_backend.jobs import JobQueue
 from smriti_backend.llm import ContextItem, LLMGateway, get_prompt
 from smriti_backend.qa.claims import QAOutputError, parse_object, parse_verdicts
 from smriti_backend.settings import Settings
+from smriti_backend.summaries.speakers import neutral
 
 logger = logging.getLogger(__name__)
 
 # v2: neutral placeholders; v1's realistic example was copied by the model (Fix A).
-EXTRACT_PROMPT = ("actions.extract", 3)
-VERIFY_PROMPT = ("actions.verify", 2)
+# v4/v3 (10.67): titles never name "Speaker N"; owners only when certain.
+EXTRACT_PROMPT = ("actions.extract", 4)
+VERIFY_PROMPT = ("actions.verify", 3)
 PROMPT_VERSION = ";".join(f"{n}@{v}" for n, v in (EXTRACT_PROMPT, VERIFY_PROMPT))
 MAX_TITLE = 500
 
@@ -432,8 +434,8 @@ def extract_actions(
             seg = [by_ref[r].line.segment_id for r in c.refs]
             title, _ = scrub_text(c.title)  # no PII in what is stored (6.4)
             point = ActionPoint(
-                title=title,
-                description=scrub_text(c.description)[0] if c.description else None,
+                title=neutral(title),  # 10.67: never "Speaker N" in a title
+                description=neutral(scrub_text(c.description)[0]) if c.description else None,
                 origin_conversation_id=conversation_id,
                 transcript_id=meeting.transcript_id,
                 evidence_segment_ids=seg,

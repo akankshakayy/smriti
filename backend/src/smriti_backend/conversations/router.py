@@ -169,6 +169,7 @@ def _has_summary() -> Label[bool]:
         .where(
             Summary.conversation_id == Conversation.id,
             Summary.transcript_id.in_(current_transcript_ids()),
+            Summary.replaced_at.is_(None),
         )
         .label("has_summary")
     )

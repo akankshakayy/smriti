@@ -430,6 +430,7 @@ def _summaries(db: DbSession, user: User, ids: list[uuid.UUID]) -> dict[uuid.UUI
                 .where(
                     Summary.conversation_id.in_(ids),
                     Summary.transcript_id.in_(current_transcript_ids()),
+                    Summary.replaced_at.is_(None),
                     shown_to_employees(),
                 )
                 .order_by(SummaryItem.position),

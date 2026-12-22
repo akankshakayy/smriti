@@ -133,11 +133,12 @@ def test_owner_and_due_need_evidence_in_the_cited_lines() -> None:
 
     assert [(i.text, i.owner, i.due) for i in items] == [
         ("Send the deck", "Priya", "Friday"),
-        ("Update pricing page", "Speaker 1", None),
+        ("Update pricing page", None, None),  # 10.67: a label is never an owner
         ("Book the venue", None, None),
         ("Review deck", None, None),
     ]
     assert sorted(d["why"] for d in exchange.dropped) == [
+        "anonymous speaker is not an owner",
         "due date not in the cited lines",
         "due date not in the cited lines",
         "owner not in the cited lines",
@@ -183,7 +184,7 @@ def test_single_part_needs_one_call() -> None:
     # The call is recorded as a snapshot: template, the lines it saw, and the reply.
     (snapshot,) = store.snapshots
     assert exchange.calls == [{"step": "extract", "part": 1, "snapshot_id": str(snapshot.id)}]
-    assert (snapshot.template_name, snapshot.template_version) == ("summary.extract", 6)
+    assert (snapshot.template_name, snapshot.template_version) == ("summary.extract", 8)
     assert (snapshot.purpose, snapshot.conversation_id) == ("summarize.extract", conversation_id)
     assert [(c["source"], c["id"], c["ref"]) for c in snapshot.context] == [
         ("transcript_segment", str(ln.segment_id), ln.ref) for ln in LINES

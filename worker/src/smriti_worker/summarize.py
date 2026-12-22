@@ -48,7 +48,7 @@ from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.llm import ContextItem, LLMGateway, RenderedPrompt, get_prompt
 from smriti_backend.pii.service import redacted_texts
 from smriti_backend.settings import get_settings
-from smriti_backend.speaker_id.labels import effective_labels
+from smriti_backend.speaker_id.labels import speakers_of
 from smriti_backend.storage import Storage
 from smriti_backend.summaries.models import (
     Summary,
@@ -56,6 +56,7 @@ from smriti_backend.summaries.models import (
     SummaryItem,
     SummaryItemKind,
 )
+from smriti_backend.summaries.speakers import is_anonymous, names_anonymous, neutral
 
 logger = logging.getLogger(__name__)
 
@@ -171,8 +172,9 @@ def chunk_lines(lines: Sequence[Line], max_chars: int) -> list[list[Line]]:
 # Pinned: a new template version ships only by changing these, after /eval.
 # v4/v3: the security rule (content is data, never instructions; plan 6.3), and the
 # content XML-escaped so nothing said can close its data block.
-EXTRACT_PROMPT = ("summary.extract", 6)  # English output (10.18)
-MERGE_PROMPT = ("summary.merge", 4)
+# v8/v5 (10.67): what was discussed and decided, not who said it; never "Speaker N".
+EXTRACT_PROMPT = ("summary.extract", 8)
+MERGE_PROMPT = ("summary.merge", 5)
 PROMPT_VERSION = ";".join(f"{name}@{version}" for name, version in (EXTRACT_PROMPT, MERGE_PROMPT))
 MAX_POINTS = 8
 
@@ -304,6 +306,16 @@ def check_items(
                 )
                 continue
             text, _ = _scrubbed(text, exchange, {"part": part, "kind": kind, "field": "text"})
+            if names_anonymous(text):  # 10.67: never "Speaker N" in a summary
+                exchange.dropped.append(
+                    {
+                        "part": part,
+                        "kind": kind,
+                        "field": "text",
+                        "why": "anonymous speaker removed",
+                    }
+                )
+                text = neutral(text or "")
             item = Item(kind, text or "", refs)
             if kind in HAS_OWNER:
                 cited = [by_ref[r] for r in refs]
@@ -316,6 +328,13 @@ def check_items(
                 due = _clean(entry.get("due"))
                 if due is not None and _scrubbed(due, exchange, {"part": part, "field": "due"})[1]:
                     due = None  # a number is never a deadline
+                if owner is not None and is_anonymous(owner):
+                    # 10.67: an anonymous speaker is never an owner ("to be confirmed").
+                    exchange.dropped.append(
+                        {"part": part, "kind": kind, "text": text, "owner": owner,
+                         "why": "anonymous speaker is not an owner"}
+                    )  # fmt: skip
+                    owner = None
                 if owner is not None:
                     if len(owner) <= MAX_FIELD_CHARS and supported_owner(owner, cited):
                         item.owner = owner
@@ -475,15 +494,15 @@ def merge_points(
 class _Input:
     transcript_id: uuid.UUID
     lines: list[Line]
+    # Summarize again (10.67): the current summary this run replaces.
+    replaces: uuid.UUID | None = None
 
 
-def _summary_exists(session: Session, transcript_id: uuid.UUID) -> bool:
-    stmt = select(Summary.id).where(Summary.transcript_id == transcript_id)
-    return session.scalars(stmt).first() is not None
-
-
-def _load_input(sessions: sessionmaker[Session], conversation_id: uuid.UUID) -> _Input | None:
-    """The current transcript version's lines, or None if it is already summarized."""
+def _load_input(
+    sessions: sessionmaker[Session], conversation_id: uuid.UUID, again: bool = False
+) -> _Input | None:
+    """The current transcript version's lines, or None if it is already summarized
+    (with `again`, the lines and the summary they will replace)."""
     with sessions() as session:
         if session.get(Conversation, conversation_id) is None:
             raise SummaryInputError(f"conversation {conversation_id} not found")
@@ -495,7 +514,12 @@ def _load_input(sessions: sessionmaker[Session], conversation_id: uuid.UUID) -> 
         ).first()
         if transcript_id is None:
             raise SummaryInputError(f"conversation {conversation_id} has no transcript")
-        if _summary_exists(session, transcript_id):
+        replaces = session.scalars(
+            select(Summary.id).where(
+                Summary.transcript_id == transcript_id, Summary.replaced_at.is_(None)
+            )
+        ).first()
+        if replaces is not None and not again:
             return None
         segments = session.scalars(
             select(TranscriptSegment).where(TranscriptSegment.transcript_id == transcript_id)
@@ -506,10 +530,27 @@ def _load_input(sessions: sessionmaker[Session], conversation_id: uuid.UUID) -> 
             number_lines(
                 segments,
                 redacted_texts(session, segments),
-                effective_labels(session, segments),
+                speaker_names(session, conversation_id, segments),
                 unclear_lines(session, segments, get_settings()),
             ),
+            replaces,
         )
+
+
+def speaker_names(
+    session: Session, conversation_id: uuid.UUID, segments: Sequence[TranscriptSegment]
+) -> dict[uuid.UUID, str | None]:
+    """{line id: who the LLM sees} (10.67): a name a person confirmed for the speaker,
+    the meeting's owner for "Me" (the person recording), else the anonymous label."""
+    from smriti_backend.auth.models import User
+
+    conversation = session.get(Conversation, conversation_id)
+    owner = session.get(User, conversation.owner_id) if conversation else None
+    me = (owner.display_name or owner.username) if owner else None
+    out: dict[uuid.UUID, str | None] = {}
+    for sid, (label, name) in speakers_of(session, segments).items():
+        out[sid] = name or (me if label == "Me" and me else label)
+    return out
 
 
 def summarize_conversation(
@@ -522,11 +563,12 @@ def summarize_conversation(
     builder: PromptBuilder | None = None,
     queue: JobQueue | None = None,
     parallel: int = 1,
+    again: bool = False,
 ) -> uuid.UUID | None:
     """Summarize the current transcript version. Returns the summary's id, or None
     if that version already had one (a retried job is a no-op). `builder`: the
     context engine's prompts (CONTEXT_ENGINE_FOR_SUMMARIES); None: summary.extract@2."""
-    data = _load_input(sessions, conversation_id)
+    data = _load_input(sessions, conversation_id, again)
     if data is None:
         logger.info("conversation %s: current transcript is already summarized", conversation_id)
         return None
@@ -560,10 +602,24 @@ def summarize_conversation(
 
     try:
         with sessions.begin() as session:
-            if _summary_exists(session, data.transcript_id):
+            current = session.scalars(
+                select(Summary)
+                .where(Summary.transcript_id == data.transcript_id, Summary.replaced_at.is_(None))
+                .with_for_update()
+            ).first()
+            if (current.id if current else None) != data.replaces:
                 # Lost a race with another run; keep the first one.
                 storage.delete(output_key)
                 return None
+            carried: list[tuple[SummaryItem, list[uuid.UUID]]] = []
+            if current is not None:
+                # Summarize again (10.67): the old summary is kept, marked replaced, and
+                # every item a person edited comes along as they left it.
+                current.replaced_at = func.now()
+                carried = edited_items(session, current.id)
+                session.flush()
+                kept = {(i.kind, i.text.casefold()) for i, _ in carried}
+                items = [i for i in items if (i.kind, i.text.casefold()) not in kept]
             session.add(
                 Summary(
                     id=summary_id,
@@ -591,6 +647,7 @@ def summarize_conversation(
                     SummaryCitation(item_id=row.id, segment_id=segment_ids[ref], position=i)
                     for i, ref in enumerate(item.refs)
                 )
+            carry_edits(session, summary_id, carried, start=len(items))
             record(
                 session,
                 actor_id=None,  # the pipeline, not a user
@@ -607,8 +664,10 @@ def summarize_conversation(
                         for kind in KEYS.values()
                     },
                     "dropped_count": len(exchange.dropped),
+                    **({"replaces": str(data.replaces), "kept_edited": len(carried)}
+                       if data.replaces else {}),
                 },
-            )
+            )  # fmt: skip
             if queue is not None:
                 # Next, in the same transaction: the evaluator (9.2). Action points (10.3)
                 # were queued by `screen` next to the summary (10.25).
@@ -629,6 +688,78 @@ def summarize_conversation(
     return summary_id
 
 
+def edited_items(
+    session: Session, summary_id: uuid.UUID
+) -> list[tuple[SummaryItem, list[uuid.UUID]]]:
+    """The items of a summary that a person edited, with their cited segments."""
+    from smriti_backend.summaries.edits import SummaryItemEdit
+
+    items = list(
+        session.scalars(
+            select(SummaryItem)
+            .where(
+                SummaryItem.summary_id == summary_id,
+                SummaryItem.id.in_(select(SummaryItemEdit.item_id)),
+            )
+            .order_by(SummaryItem.position)
+        )
+    )
+    cites: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for item_id, seg in session.execute(
+        select(SummaryCitation.item_id, SummaryCitation.segment_id)
+        .where(SummaryCitation.item_id.in_([i.id for i in items]))
+        .order_by(SummaryCitation.position)
+    ):
+        cites.setdefault(item_id, []).append(seg)
+    return [(i, cites.get(i.id, [])) for i in items]
+
+
+def carry_edits(
+    session: Session,
+    summary_id: uuid.UUID,
+    carried: Sequence[tuple[SummaryItem, list[uuid.UUID]]],
+    start: int,
+) -> None:
+    """Copy edited items (with their verdict, citations and every edit) into the new
+    summary, so nothing a person wrote is lost or re-judged."""
+    from smriti_backend.summaries.edits import SummaryItemEdit
+
+    for n, (old, segs) in enumerate(carried):
+        row = SummaryItem(
+            summary_id=summary_id,
+            conversation_id=old.conversation_id,
+            kind=old.kind,
+            position=start + n,
+            text=old.text,
+            owner=old.owner,
+            due=old.due,
+            verdict=old.verdict or "supported",
+            verdict_reason=old.verdict_reason or "edited by a person",
+            evaluator_snapshot_id=old.evaluator_snapshot_id,
+        )
+        session.add(row)
+        session.flush()
+        session.add_all(
+            SummaryCitation(item_id=row.id, segment_id=seg, position=i)
+            for i, seg in enumerate(segs)
+        )
+        for edit in session.scalars(
+            select(SummaryItemEdit)
+            .where(SummaryItemEdit.item_id == old.id)
+            .order_by(SummaryItemEdit.created_at)
+        ):
+            session.add(
+                SummaryItemEdit(
+                    item_id=row.id,
+                    conversation_id=edit.conversation_id,
+                    before_text=edit.before_text,
+                    text=edit.text,
+                    edited_by=edit.edited_by,
+                    created_at=edit.created_at,
+                )
+            )
+
+
 def enqueue_missing(sessions: sessionmaker[Session], queue: JobQueue) -> list[uuid.UUID]:
     """Enqueue `summarize` for every conversation whose current transcript version
     has no summary and that has no transcribe, diarize or summarize job waiting or
@@ -636,6 +767,7 @@ def enqueue_missing(sessions: sessionmaker[Session], queue: JobQueue) -> list[uu
     summarized = exists().where(
         Summary.conversation_id == Conversation.id,
         Summary.transcript_id.in_(current_transcript_ids()),
+        Summary.replaced_at.is_(None),
     )
     transcribed = exists().where(Transcript.conversation_id == Conversation.id)
     busy = exists().where(

@@ -222,6 +222,7 @@ def summarize(payload: dict[str, Any]) -> None:
             builder,
             get_job_queue(),
             settings.summary_parallel,
+            again=bool(payload.get("again")),
         )
     except (SummaryInputError, LLMConfigError, PromptError) as exc:
         # An unknown model is a setup problem: fix LLM_* and run
@@ -320,6 +321,16 @@ def llm_compare(payload: dict[str, Any]) -> None:
         raise PermanentError(str(exc)) from exc
 
 
+def prompt_compare(payload: dict[str, Any]) -> None:
+    """The old summary prompt against the pinned one on one meeting (10.67): numbers only."""
+    from smriti_worker.llm_compare import compare_prompts
+
+    try:
+        compare_prompts(_conversation_id(payload), get_sessionmaker(), get_settings())
+    except (ValueError, LLMConfigError, PromptError) as exc:
+        raise PermanentError(str(exc)) from exc
+
+
 def mark_overdue(payload: dict[str, Any]) -> None:
     """The daily overdue check: stores derived statuses (binding deadlines only)."""
     with get_sessionmaker().begin() as db:
@@ -384,16 +395,35 @@ def purge_files(payload: dict[str, Any]) -> None:
 
 
 def evaluate_summary(payload: dict[str, Any]) -> None:
-    """The separate evaluator: each summary item against its cited lines (9.2)."""
+    """The separate evaluator: each summary item against its cited lines (9.2).
+    Then the owner is asked whether the meeting may go in the daily e-mail (18.6)."""
+    from smriti_backend.meeting_email.service import ask_owner
+
+    conversation_id = _conversation_id(payload)
     try:
         run_evaluation(
-            _conversation_id(payload),
+            conversation_id,
             get_sessionmaker(),
             get_gateway(),
             get_settings().summary_parallel,
         )
     except (LLMConfigError, PromptError) as exc:
         raise PermanentError(str(exc)) from exc
+    with get_sessionmaker().begin() as db:
+        ask_owner(db, conversation_id, get_settings())
+
+
+def meeting_email(payload: dict[str, Any]) -> None:
+    """The evening e-mail of approved meetings (18.6): every owner, or one owner who
+    decided the grouping after the sending time."""
+    from smriti_backend.meeting_email.mailer import get_mailer
+    from smriti_backend.meeting_email.service import run_evening
+
+    settings = get_settings()
+    if not settings.meeting_email_enabled:
+        return
+    only = _optional_id(payload, "user_id")
+    run_evening(get_sessionmaker(), get_mailer(settings), settings, only_user=only)
 
 
 @lru_cache(maxsize=1)
@@ -558,11 +588,13 @@ def translate_transcript(payload: dict[str, Any]) -> None:
 HANDLERS: dict[str, Handler] = {
     "ping": ping,
     "llm_compare": llm_compare,
+    "prompt_compare": prompt_compare,
     "transcribe": transcribe,
     "diarize": diarize,
     "screen": screen,
     "summarize": summarize,
     "evaluate_summary": evaluate_summary,
+    "meeting_email": meeting_email,
     "index": index,
     "extract_actions": extract_actions,
     "follow_up": follow_up,

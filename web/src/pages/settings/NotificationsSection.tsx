@@ -1,6 +1,7 @@
 import type * as api from "../../api/endpoints";
 import type { MyPreferences } from "../../api/types";
 import { useUser } from "../../auth/AuthContext";
+import { EmailRecipientsSection } from "../../components/MeetingEmails";
 
 export function NotificationsSection({ prefs, onSave }: {
   prefs: MyPreferences;
@@ -62,6 +63,8 @@ export function NotificationsSection({ prefs, onSave }: {
           </label>
         </div>
       </section>
+
+      <EmailRecipientsSection />
     </div>
   );
 }

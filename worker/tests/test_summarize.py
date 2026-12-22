@@ -202,7 +202,7 @@ def test_stores_cited_items_and_drops_the_unsupported(
     # The snapshot in the database holds the exact prompt, its sources and the reply.
     assert snapshot.messages == llm.calls[0]
     assert (snapshot.conversation_id, snapshot.status) == (conversation_id, SnapshotStatus.OK)
-    assert (snapshot.template_name, snapshot.template_version) == ("summary.extract", 6)
+    assert (snapshot.template_name, snapshot.template_version) == ("summary.extract", 8)
     assert [c["id"] for c in snapshot.context] == [str(s) for s in segment_ids]
     assert snapshot.output == llm.replies[0]
     assert stored["refs"]["S2"] == str(segment_ids[1])
@@ -341,3 +341,98 @@ def test_snapshots_are_immutable_and_go_with_their_conversation(
         session.execute(delete(Conversation).where(Conversation.id == conversation_id))
     with sessions() as session:
         assert session.scalars(select(LLMSnapshot)).all() == []
+
+
+# --- 10.67: no anonymous speakers; Summarize again ------------------------------------
+
+
+def test_anonymous_speakers_never_reach_a_summary_and_confirmed_names_are_shown(
+    sessions: sessionmaker[Session], storage: LocalFileStorage
+) -> None:
+    from smriti_backend.conversations.models import SpeakerName
+
+    cid = make_conversation(sessions)
+    add_version(sessions, cid, TranscriptKind.RAW_ASR)
+    add_version(sessions, cid, TranscriptKind.DIARIZED)
+    with sessions.begin() as db:
+        db.add(SpeakerName(conversation_id=cid, speaker_label="Speaker 1", display_name="Asha"))
+    reply = {
+        "summary": [{"text": "Speaker 2 explained the plan.", "citations": ["S2"]}],
+        "decisions": [],
+        "commitments": [
+            {"text": "Send the deck.", "owner": "Speaker 2", "due": "Friday", "citations": ["S2"]},
+            {"text": "Confirm March.", "owner": "Asha", "due": None, "citations": ["S3"]},
+        ],
+        "action_items": [],
+    }
+    llm = FakeLLM(reply)
+    run(sessions, storage, cid, llm)
+    prompt = llm.calls[0][-1]["content"]
+    assert "Asha, mic: Okay, we go with the March launch" in prompt  # confirmed name shown
+    assert "Speaker 2, mic: Priya will send" in prompt  # anonymous: a label, never a name
+    with sessions() as db:
+        items = {i.text: i for i in db.scalars(select(SummaryItem))}
+    assert "A participant explained the plan." in items
+    assert items["Send the deck."].owner is None  # an anonymous speaker is never an owner
+    assert items["Confirm March."].owner == "Asha"  # the cited line's confirmed speaker
+
+
+def test_summarize_again_keeps_the_old_summary_and_every_edit(
+    sessions: sessionmaker[Session], storage: LocalFileStorage
+) -> None:
+    from smriti_backend.summaries.edits import SummaryItemEdit, edited_texts
+
+    cid = make_conversation(sessions)
+    add_version(sessions, cid, TranscriptKind.RAW_ASR)
+    add_version(sessions, cid, TranscriptKind.DIARIZED)
+    first = run(sessions, storage, cid)
+    with sessions.begin() as db:
+        item = db.scalars(
+            select(SummaryItem).where(
+                SummaryItem.summary_id == first, SummaryItem.text == "Launch in March."
+            )
+        ).one()
+        db.add(SummaryItemEdit(item_id=item.id, conversation_id=cid, before_text=item.text,
+                               text="Launch on 3 March.", edited_by=None))  # fmt: skip
+    assert run(sessions, storage, cid) is None  # without "again": a no-op
+    second = summarize_conversation(
+        cid, sessions, storage, LLMGateway(FakeLLM(), PostgresSnapshotStore(sessions)),
+        10_000, "English", again=True,
+    )  # fmt: skip
+    assert second is not None and second != first
+    with sessions() as db:
+        old, new = db.get(Summary, first), db.get(Summary, second)
+        assert old.replaced_at is not None and new.replaced_at is None  # type: ignore[union-attr]
+        items = list(db.scalars(select(SummaryItem).where(SummaryItem.summary_id == second)))
+        texts = edited_texts(db, [i.id for i in items])
+        assert "Launch on 3 March." in texts.values()  # the person's edit is kept
+        decisions = [i for i in items if i.text == "Launch in March."]
+        assert len(decisions) == 1  # not duplicated by the new run
+        assert decisions[0].verdict == "supported"  # carried over, not judged again
+
+
+def test_prompt_compare_counts_anonymous_speakers_and_stores_numbers_only(
+    sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import smriti_worker.llm_compare as compare
+    from smriti_backend.metrics.models import EvalRun
+    from smriti_backend.settings import get_settings
+
+    cid = make_conversation(sessions)
+    add_version(sessions, cid, TranscriptKind.RAW_ASR)
+    add_version(sessions, cid, TranscriptKind.DIARIZED)
+    reply = {
+        "summary": [{"text": "Speaker 2 explained the plan.", "citations": ["S2"]}],
+        "commitments": [{"text": "Send the deck.", "owner": "Speaker 2", "citations": ["S2"]}],
+        "verdicts": [{"item": "I1", "verdict": "supported", "reason": "said"}],
+    }
+    gateway = LLMGateway(FakeLLM(reply), PostgresSnapshotStore(sessions))
+    monkeypatch.setattr(compare, "get_gateway", lambda: gateway)
+    rows = compare.compare_prompts(cid, sessions, get_settings())
+    assert [r["prompt"] for r in rows] == ["summary.extract@6", "summary.extract@8"]
+    assert all(r["anonymous_in_text"] == 1 and r["anonymous_owner"] == 1 for r in rows)
+    assert compare.EVALUATE_PROMPT == ("summary.evaluate", 3)  # restored after judging
+    with sessions() as db:
+        runs = db.scalars(select(EvalRun).where(EvalRun.suite == compare.PROMPT_SUITE)).all()
+        assert len(runs) == 2
+        assert "explained" not in json.dumps([r.totals for r in runs])  # numbers only

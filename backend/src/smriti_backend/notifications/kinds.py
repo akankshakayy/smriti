@@ -29,6 +29,7 @@ MUTABLE: dict[str, tuple[str, str]] = {
         "admins",
     ),
     "feedback": ("Feedback sent from Settings", "admins"),
+    "meeting_email_sent": ("My approved meetings were e-mailed", "everyone"),
 }
 
 

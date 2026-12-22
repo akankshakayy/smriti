@@ -300,7 +300,9 @@ def meeting_metrics(
 
     summaries = {
         s.transcript_id: s
-        for s in db.scalars(select(Summary).where(Summary.transcript_id.in_(cur_ids)))
+        for s in db.scalars(
+            select(Summary).where(Summary.transcript_id.in_(cur_ids), Summary.replaced_at.is_(None))
+        )
     }
     verdicts: dict[uuid.UUID, Counter[str]] = defaultdict(Counter)
     for sid, verdict, n in db.execute(

@@ -139,7 +139,7 @@ function ItemRow({
         {assignable && (
           <>
             <span className={`pill ${item.owner ? "pill-violet" : ""}`} title="Who is responsible, as said in the meeting">
-              <UserRound size={12} /> {item.owner ?? "unknown"}
+              <UserRound size={12} /> {item.owner ?? "Owner: to be confirmed"}
             </span>
             <span className={`pill ${item.due ? "pill-sun" : ""}`} title="Deadline, as said in the meeting">
               <CalendarClock size={12} /> {item.due ?? "unknown"}

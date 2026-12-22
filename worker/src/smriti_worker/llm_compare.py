@@ -190,3 +190,104 @@ def compare_meeting(
                 },
             )
     return rows
+
+
+# --- 10.67: the old summary prompt against the new one -----------------------------
+
+PROMPT_SUITE = "summary-prompt-compare"
+OLD_EXTRACT = ("summary.extract", 6)
+QUALITY_JUDGE = ("summary.evaluate", 2)  # judges quality only, not the new speaker rule
+
+
+class _Pinned:
+    """Extraction prompts from a given template version (no context engine)."""
+
+    def __init__(self, pin: tuple[str, int], language: str, max_chars: int) -> None:
+        self.pin, self.language, self.max_chars = pin, language, max_chars
+        self.prompt_version = f"{pin[0]}@{pin[1]}"
+
+    def chunks(self, lines: list[Line]) -> list[list[Line]]:
+        from smriti_worker.summarize import chunk_lines
+
+        return chunk_lines(lines, self.max_chars)
+
+    def build(self, chunk: list[Line]) -> tuple[RenderedPrompt, list[ContextItem]]:
+        from smriti_worker.summarize import MAX_POINTS
+
+        prompt = get_prompt(*self.pin).render(
+            max_points=str(MAX_POINTS),
+            language=self.language,
+            transcript="\n".join(escape(line.render()) for line in chunk),
+        )
+        return prompt, [
+            ContextItem("transcript_segment", str(line.segment_id), line.ref) for line in chunk
+        ]
+
+
+def compare_prompts(
+    cid: uuid.UUID, sessions: sessionmaker[Session], settings: Settings
+) -> list[dict[str, Any]]:
+    """summary.extract@6 against the pinned prompt on one meeting, nothing stored but
+    numbers: items, the quality judge's pass rate, and how many items named an
+    anonymous speaker (removed by code, counted here) or had one as owner."""
+    from smriti_worker import summarize as s
+
+    lines = _lines(sessions, cid)
+    if not lines:
+        raise ValueError(f"conversation {cid} has no transcript")
+    with sessions() as db:
+        language = summary_language_for(db, cid, settings.summary_language)
+    gateway = Prefixed(get_gateway())
+    rows = []
+    for pin in (OLD_EXTRACT, s.EXTRACT_PROMPT):
+        builder = _Pinned(pin, language, settings.summary_chunk_chars)
+        started = time.monotonic()
+        items, exchange = summarize_lines(
+            lines, gateway, settings.summary_chunk_chars, language, cid, builder
+        )
+        seconds = time.monotonic() - started
+        verdicts = _judge_with(items, lines, gateway, cid, QUALITY_JUDGE)
+        whys = [d.get("why") for d in exchange.dropped]
+        row = {
+            "id": str(cid),
+            "conversation_id": str(cid),
+            "prompt": builder.prompt_version,
+            "summary_seconds": round(seconds, 1),
+            "summary_items": len(items),
+            "pass_rate": round(verdicts["supported"] / len(items), 4) if items else None,
+            **{f"verdict_{k}": v for k, v in verdicts.items()},
+            "anonymous_in_text": whys.count("anonymous speaker removed"),
+            "anonymous_owner": whys.count("anonymous speaker is not an owner"),
+        }
+        rows.append(row)
+        numbers = {k: v for k, v in row.items() if k not in ("id", "conversation_id")}
+        logger.info("SUMMARY PROMPT COMPARE %s", numbers)
+        with sessions.begin() as db:
+            import_result(
+                db,
+                {
+                    "suite": PROMPT_SUITE,
+                    "run_at": datetime.now(UTC).isoformat(),
+                    "config": {"prompt": builder.prompt_version, "judge": "summary.evaluate@2"},
+                    "totals": {k: v for k, v in numbers.items() if isinstance(v, int | float)},
+                    "samples": [row],
+                },
+            )
+    return rows
+
+
+def _judge_with(
+    items: list[Item],
+    lines: list[Line],
+    gateway: Any,  # noqa: ANN401
+    cid: uuid.UUID,
+    pin: tuple[str, int],
+) -> dict[str, int]:
+    import smriti_worker.llm_compare as me
+
+    saved = me.EVALUATE_PROMPT
+    me.EVALUATE_PROMPT = pin  # judge() reads the module's pin
+    try:
+        return judge(items, lines, gateway, cid)
+    finally:
+        me.EVALUATE_PROMPT = saved

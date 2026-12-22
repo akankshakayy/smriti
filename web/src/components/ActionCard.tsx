@@ -83,8 +83,8 @@ export function ActionCard({
         {p.assignees.length === 0 && <li className="faint">No assignee was named.</li>}
         {p.assignees.map((a) => (
           <li key={a.id}>
-            <strong>{a.display_name}</strong>
-            {!a.confirmed && <span className="pill pill-sun">name not confirmed</span>}
+            {/* 10.67: an unconfirmed owner is never shown as "Speaker N". */}
+            <strong>{a.confirmed ? a.display_name : "Owner: to be confirmed"}</strong>
             {mine.includes(a) ? (
               <select className="select select-sm" aria-label={`My status for ${p.title}`} value={a.status}
                       onChange={(e) => act(() => api.setAssigneeStatus(p.id, a.id, e.target.value as AssigneeStatus))}>

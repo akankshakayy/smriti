@@ -32,10 +32,13 @@ class Summary(OrgScoped, Base):
     conversation_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("conversations.id", ondelete="CASCADE"), index=True
     )
-    # The transcript version summarized; one summary per version.
+    # The transcript version summarized; one current summary per version (10.67:
+    # "Summarize again" adds a newer one and marks this one replaced; partial unique
+    # index `uq_summaries_current`).
     transcript_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("transcripts.id", ondelete="CASCADE"), unique=True
+        ForeignKey("transcripts.id", ondelete="CASCADE"), index=True
     )
+    replaced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # The LLM that wrote it, as configured (LLM_MODEL).
     model: Mapped[str] = mapped_column(String(200))
     # Which prompt produced it (smriti_worker.summarize.PROMPT_VERSION).

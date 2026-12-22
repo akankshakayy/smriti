@@ -227,6 +227,8 @@ export interface Summary {
   evaluated_at?: string | null;
   /** Items hidden because the evaluator found no support for them in their lines. */
   hidden_count?: number;
+  /** Made with an older prompt that may name anonymous speakers (10.67). */
+  outdated?: boolean;
 }
 
 export type StageName = "transcribe" | "diarize" | "screen" | "summarize" | "evaluate_summary" | "extract_actions" | "follow_up" | "index";
@@ -924,4 +926,48 @@ export interface VoiceCommand {
   wait_ms: number | null;
   recognize_ms: number | null;
   total_ms: number;
+
+/** Daily meeting e-mail (plan 18.6): one address on my own recipient list. */
+export interface EmailRecipient {
+  id: string;
+  address: string;
+  name: string | null;
+  active: boolean;
+}
+
+export type MeetingEmailState = "asked" | "approved" | "declined" | "sent";
+
+export interface MeetingEmailItem {
+  conversation_id: string;
+  title: string;
+  state: MeetingEmailState;
+  recipient_ids: string[];
+  /** Which e-mail of the evening it goes in; null = not decided yet. */
+  group_no: number | null;
+  asked_at: string;
+  decided_at: string | null;
+  sent_at: string | null;
+}
+
+/** GET /me/meeting-emails */
+export interface MeetingEmailOverview {
+  enabled: boolean;
+  mail_ready: boolean;
+  send_time: string;
+  next_send_at: string;
+  asked: MeetingEmailItem[];
+  tonight: MeetingEmailItem[];
+  needs_grouping: boolean;
+  recipients: EmailRecipient[];
+}
+
+/** GET /conversations/{id}/email */
+export interface ConversationEmail {
+  enabled: boolean;
+  can_decide: boolean;
+  state: MeetingEmailState | null;
+  recipient_ids: string[];
+  sent_at: string | null;
+  next_send_at: string;
+  recipients: EmailRecipient[];
 }

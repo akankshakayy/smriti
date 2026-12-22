@@ -1,5 +1,5 @@
 import { Home, Inbox, LayoutGrid, ListChecks, LogOut, Menu, MessageCircleQuestion, RefreshCw, Search, Settings, TriangleAlert, X } from "lucide-react";
-import { Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 
 import * as api from "../api/endpoints";
@@ -11,13 +11,16 @@ import { useAuth, useUser } from "../auth/AuthContext";
 import { formatDateTime, initials, setDisplayTimeZone } from "../lib/format";
 import { useShortcuts } from "../lib/useShortcuts";
 import { CloudBadge } from "./CloudBadge";
-import { AssistantPanel } from "./AssistantPanel";
-import { VoicePanel } from "./VoicePanel";
-import { GlobalSearch } from "./GlobalSearch";
 import { Toaster } from "./Toaster";
-import { tourKey, WelcomeTour } from "./WelcomeTour";
+import { tourKey } from "../lib/tour";
 import { ThemeToggle } from "./ThemeToggle";
 import { Loading, Logo } from "./ui";
+
+// Opened on demand: kept out of every page's first load (14.21 budget).
+const AssistantPanel = lazy(() => import("./AssistantPanel").then((m) => ({ default: m.AssistantPanel })));
+const GlobalSearch = lazy(() => import("./GlobalSearch").then((m) => ({ default: m.GlobalSearch })));
+const VoicePanel = lazy(() => import("./VoicePanel").then((m) => ({ default: m.VoicePanel })));
+const WelcomeTour = lazy(() => import("./WelcomeTour").then((m) => ({ default: m.WelcomeTour })));
 
 export function Layout() {
   const user = useUser();
@@ -80,6 +83,11 @@ export function Layout() {
   useShortcuts();
   // Global search (14.14): the sidebar box, "/" and Ctrl/⌘+K.
   const [searchOpen, setSearchOpen] = useState(false);
+  // The palette's code loads the first time it is opened.
+  const [searchUsed, setSearchUsed] = useState(false);
+  useEffect(() => {
+    if (searchOpen) setSearchUsed(true);
+  }, [searchOpen]);
   useEffect(() => {
     const open = () => setSearchOpen(true);
     const onKey = (e: KeyboardEvent) => {
@@ -246,11 +254,13 @@ export function Layout() {
         </div>
       </main>
 
-      <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
+      <Suspense fallback={null}>
+        {searchUsed && <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />}
+        <AssistantPanel />
+        <VoicePanel />
+        {tour && <WelcomeTour onClose={closeTour} />}
+      </Suspense>
       <Toaster />
-      <AssistantPanel />
-      <VoicePanel />
-      {tour && <WelcomeTour onClose={closeTour} />}
 
       {/* Phones (14.10): the main pages one thumb away; everything else in the menu. */}
       <nav className="bottombar" aria-label="Quick">

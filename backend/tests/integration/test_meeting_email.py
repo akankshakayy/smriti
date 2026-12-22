@@ -1,0 +1,320 @@
+"""Plan 18.6: the daily meeting e-mail. Nothing is sent without the owner's yes for
+that meeting; several meetings wait until the owner says how to group them; each
+recipient gets only the meetings chosen for them; text is cited and PII-scrubbed.
+Synthetic data only."""
+
+import uuid
+from datetime import UTC, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
+
+from smriti_backend.access.models import AccessLevel, ConversationAccess
+from smriti_backend.actions.models import ActionPoint, ActionPointAssignee
+from smriti_backend.audit.models import AuditAction, AuditLog
+from smriti_backend.auth.models import User
+from smriti_backend.conversations.models import Transcript, TranscriptSegment
+from smriti_backend.meeting_email import router as email_router
+from smriti_backend.meeting_email import service
+from smriti_backend.meeting_email.models import EmailSend, MeetingEmail, MeetingEmailState
+from smriti_backend.meeting_email.testing import FakeMailer
+from smriti_backend.notifications.models import Notification
+from smriti_backend.settings import Settings, get_settings
+from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem, SummaryItemKind
+
+from .conftest import Actor, MakeActor
+from .test_search import meeting
+
+pytestmark = pytest.mark.integration
+
+
+def _settings(**extra: object) -> Settings:
+    base = get_settings().model_dump()
+    base.update(
+        meeting_email_enabled=True,
+        meeting_email_domains=frozenset({"example.org"}),
+        public_base_url="https://smriti.example.org",
+        smtp_host="smtp.example.org",
+        smtp_username="sender@example.org",
+    )
+    base.update(extra)
+    return Settings(**base)
+
+
+@pytest.fixture
+def settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
+    s = _settings()
+    monkeypatch.setattr(email_router, "get_settings", lambda: s)
+    return s
+
+
+def summarized(sessions: sessionmaker[Session], owner: Actor, title: str) -> uuid.UUID:
+    """A meeting with one shown point, one unsupported point and one action point."""
+    cid = meeting(
+        sessions,
+        owner,
+        title,
+        20,
+        [("Speaker 1", "We agreed to launch on Monday"), ("Speaker 2", "Ravi will send the deck")],
+    )
+    with sessions.begin() as db:
+        segs = list(
+            db.scalars(
+                select(TranscriptSegment)
+                .where(TranscriptSegment.conversation_id == cid)
+                .order_by(TranscriptSegment.start_ms)
+            )
+        )
+        transcript = db.get(Transcript, segs[0].transcript_id)
+        s = Summary(
+            conversation_id=cid,
+            transcript_id=transcript.id,
+            model="test",
+            prompt_version="test",
+            raw_output_key="x",
+            evaluated_at=datetime.now(UTC),
+        )
+        db.add(s)
+        db.flush()
+        for n, (kind, text, verdict) in enumerate(
+            [
+                (
+                    SummaryItemKind.DECISION,
+                    f"{title}: launch on Monday, call 9876543210",
+                    "supported",
+                ),
+                (SummaryItemKind.POINT, f"{title}: an invented claim", "unsupported"),
+            ]
+        ):
+            item = SummaryItem(
+                summary_id=s.id,
+                conversation_id=cid,
+                kind=kind,
+                position=n,
+                text=text,
+                verdict=verdict,
+            )
+            db.add(item)
+            db.flush()
+            db.add(SummaryCitation(item_id=item.id, segment_id=segs[0].id, position=0))
+        point = ActionPoint(
+            title=f"{title}: send the deck",
+            origin_conversation_id=cid,
+            evidence_segment_ids=[str(segs[1].id)],
+        )
+        db.add(point)
+        db.flush()
+        db.add(
+            ActionPointAssignee(
+                action_point_id=point.id,
+                display_name="Ravi",
+                confirmed=True,
+                evidence_segment_ids=[str(segs[1].id)],
+            )
+        )
+    return cid
+
+
+def add_recipient(client: TestClient, who: Actor, address: str) -> str:
+    r = client.post("/me/email-recipients", json={"address": address}, headers=who.headers)
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def send(
+    sessions: sessionmaker[Session], who: Actor, mailer: FakeMailer | None, s: Settings
+) -> service.SendResult:
+    with sessions.begin() as db:
+        return service.send_for_user(db, db.get(User, who.id), mailer, s)
+
+
+def test_recipient_list_rules(
+    client: TestClient, make_actor: MakeActor, settings: Settings
+) -> None:
+    alice, bob = make_actor("alice"), make_actor("bob")
+    rid = add_recipient(client, alice, "team@example.org")
+    other = client.post(
+        "/me/email-recipients", json={"address": "x@elsewhere.com"}, headers=alice.headers
+    )
+    assert other.status_code == 422 and "example.org" in other.json()["detail"]
+    dup = client.post(
+        "/me/email-recipients", json={"address": "TEAM@example.org"}, headers=alice.headers
+    )
+    assert dup.status_code == 409
+    assert (
+        client.patch(
+            f"/me/email-recipients/{rid}", json={"active": False}, headers=bob.headers
+        ).status_code
+        == 404
+    )
+    assert client.get("/me/email-recipients", headers=bob.headers).json() == []
+    off = client.patch(f"/me/email-recipients/{rid}", json={"active": False}, headers=alice.headers)
+    assert off.json()["active"] is False
+    assert client.delete(f"/me/email-recipients/{rid}", headers=alice.headers).status_code == 204
+    assert client.get("/me/email-recipients", headers=alice.headers).json() == []
+
+
+def test_owner_is_asked_once_and_only_when_enabled(
+    sessions: sessionmaker[Session], make_actor: MakeActor
+) -> None:
+    alice = make_actor("alice")
+    cid = summarized(sessions, alice, "Sync")
+    with sessions.begin() as db:
+        assert not service.ask_owner(db, cid, _settings(meeting_email_enabled=False))
+    with sessions.begin() as db:
+        assert service.ask_owner(db, cid, _settings())
+        assert not service.ask_owner(db, cid, _settings())
+    with sessions() as db:
+        row = db.scalars(select(MeetingEmail)).one()
+        assert row.state == MeetingEmailState.ASKED and row.user_id == alice.id
+        asks = db.scalars(select(Notification).where(Notification.kind == service.ASK_KIND)).all()
+        assert [(n.user_id, n.conversation_id) for n in asks] == [(alice.id, cid)]
+
+
+def test_only_the_owner_decides_and_one_meeting_is_sent_cited_and_scrubbed(
+    client: TestClient,
+    sessions: sessionmaker[Session],
+    make_actor: MakeActor,
+    settings: Settings,
+) -> None:
+    alice, bob = make_actor("alice"), make_actor("bob")
+    cid = summarized(sessions, alice, "Sync")
+    with sessions.begin() as db:
+        db.add(ConversationAccess(conversation_id=cid, user_id=bob.id, level=AccessLevel.EDITOR))
+    add_recipient(client, alice, "team@example.org")
+    add_recipient(client, alice, "lead@example.org")
+
+    denied = client.put(f"/conversations/{cid}/email", json={"send": True}, headers=bob.headers)
+    assert denied.status_code == 403
+    assert (
+        client.get(f"/conversations/{cid}/email", headers=bob.headers).json()["can_decide"] is False
+    )
+
+    # Nothing approved yet: nothing is sent.
+    mailer = FakeMailer()
+    assert send(sessions, alice, mailer, settings).emails == 0 and mailer.sent == []
+
+    ok = client.put(f"/conversations/{cid}/email", json={"send": True}, headers=alice.headers)
+    assert ok.status_code == 200 and ok.json()["state"] == "approved"
+    assert len(ok.json()["recipient_ids"]) == 2
+    overview = client.get("/me/meeting-emails", headers=alice.headers).json()
+    assert [m["conversation_id"] for m in overview["tonight"]] == [str(cid)]
+    assert overview["needs_grouping"] is False
+
+    result = send(sessions, alice, mailer, settings)
+    assert result.emails == 2 and result.meetings == 1
+    assert sorted(m.to for m in mailer.sent) == ["lead@example.org", "team@example.org"]
+    mail = mailer.sent[0]
+    assert "launch on Monday" in mail.text and "send the deck" in mail.text
+    assert "invented claim" not in mail.text  # unsupported items are never shown
+    assert "9876543210" not in mail.text and "9876543210" not in mail.html  # PII scrubbed
+    assert f"https://smriti.example.org/conversations/{cid}?seg=" in mail.text
+    assert "Ravi" in mail.text
+
+    with sessions() as db:
+        row = db.scalars(select(MeetingEmail)).one()
+        assert row.state == MeetingEmailState.SENT and row.send_id is not None
+        audit = db.scalars(
+            select(AuditLog).where(
+                AuditLog.resource_type == "meeting_email", AuditLog.action == AuditAction.EXPORT
+            )
+        ).one()
+        assert "example.org" not in str(audit.details)  # ids and counts, never addresses
+    # Sent once: never again, and it cannot be re-approved.
+    assert send(sessions, alice, FakeMailer(), settings).emails == 0
+    again = client.put(f"/conversations/{cid}/email", json={"send": True}, headers=alice.headers)
+    assert again.status_code == 409
+
+
+def test_several_meetings_wait_for_grouping_and_each_recipient_gets_only_theirs(
+    client: TestClient,
+    sessions: sessionmaker[Session],
+    make_actor: MakeActor,
+    settings: Settings,
+) -> None:
+    alice = make_actor("alice")
+    a, b, c = (summarized(sessions, alice, t) for t in ("Alpha", "Beta", "Gamma"))
+    team = add_recipient(client, alice, "team@example.org")
+    lead = add_recipient(client, alice, "lead@example.org")
+    h = alice.headers
+    client.put(f"/conversations/{a}/email", json={"send": True, "recipient_ids": [team]}, headers=h)
+    client.put(f"/conversations/{b}/email", json={"send": True}, headers=h)
+
+    assert client.get("/me/meeting-emails", headers=h).json()["needs_grouping"] is True
+    mailer = FakeMailer()
+    held = send(sessions, alice, mailer, settings)
+    assert held.waiting_for == "grouping" and mailer.sent == []
+
+    bad = client.put("/me/meeting-emails/grouping", json={"groups": [[str(a)]]}, headers=h)
+    assert bad.status_code == 422
+    one = client.put("/me/meeting-emails/grouping", json={"groups": [[str(a), str(b)]]}, headers=h)
+    assert one.status_code == 200 and one.json()["needs_grouping"] is False
+
+    # Approving another meeting asks again ("always ask").
+    client.put(f"/conversations/{c}/email", json={"send": True, "recipient_ids": [lead]}, headers=h)
+    assert client.get("/me/meeting-emails", headers=h).json()["needs_grouping"] is True
+    client.put(
+        "/me/meeting-emails/grouping",
+        json={"groups": [[str(a), str(b)], [str(c)]]},
+        headers=h,
+    )
+    result = send(sessions, alice, mailer, settings)
+    assert result.meetings == 3
+    by_to: dict[str, list[str]] = {}
+    for m in mailer.sent:
+        by_to.setdefault(m.to, []).append(m.text)
+    # team: one e-mail with Alpha and Beta; lead: Beta in the first e-mail, Gamma alone.
+    assert len(by_to["team@example.org"]) == 1
+    assert "Alpha" in by_to["team@example.org"][0] and "Beta" in by_to["team@example.org"][0]
+    assert len(by_to["lead@example.org"]) == 2
+    assert not any("Alpha" in t for t in by_to["lead@example.org"])
+    assert any("Gamma" in t and "Beta" not in t for t in by_to["lead@example.org"])
+
+
+def test_declined_meetings_and_mail_failures_send_nothing(
+    client: TestClient,
+    sessions: sessionmaker[Session],
+    make_actor: MakeActor,
+    settings: Settings,
+) -> None:
+    alice = make_actor("alice")
+    a = summarized(sessions, alice, "Alpha")
+    add_recipient(client, alice, "team@example.org")
+    client.put(f"/conversations/{a}/email", json={"send": False}, headers=alice.headers)
+    assert send(sessions, alice, FakeMailer(), settings).emails == 0
+
+    client.put(f"/conversations/{a}/email", json={"send": True}, headers=alice.headers)
+    failed = send(sessions, alice, FakeMailer(fail_with="smtp_auth_failed"), settings)
+    assert failed.failed == 1 and failed.emails == 0
+    with sessions() as db:
+        assert db.scalars(select(MeetingEmail)).one().state == MeetingEmailState.APPROVED
+        assert db.scalars(select(EmailSend)).one().error_type == "smtp_auth_failed"
+        problem = db.scalars(
+            select(Notification).where(Notification.kind == service.PROBLEM_KIND)
+        ).one()
+        assert problem.payload["reason"] == "smtp_auth_failed"
+    # No mail server set: it waits.
+    assert send(sessions, alice, None, settings).waiting_for == "mail_server"
+
+
+def test_evening_job_is_queued_once_after_the_sending_time(
+    sessions: sessionmaker[Session],
+) -> None:
+    from smriti_backend.jobs import get_job_queue
+    from smriti_backend.jobs.models import Job
+
+    s = _settings(meeting_email_time="21:00", local_timezone="Asia/Kolkata")
+    before = datetime(2026, 12, 21, 15, 0, tzinfo=UTC)  # 20:30 IST
+    after = datetime(2026, 12, 21, 15, 35, tzinfo=UTC)  # 21:05 IST
+    with sessions.begin() as db:
+        assert not service.ensure_evening_job(db, get_job_queue(), s, before)
+    with sessions.begin() as db:
+        assert service.ensure_evening_job(db, get_job_queue(), s, after)
+    with sessions.begin() as db:
+        assert not service.ensure_evening_job(db, get_job_queue(), s, after)
+    with sessions() as db:
+        jobs = db.scalars(select(Job).where(Job.stage == service.STAGE)).all()
+        assert [j.payload for j in jobs] == [{"day": "2026-12-21"}]
+    assert service.next_send_at(s, before) == datetime(2026, 12, 21, 15, 30, tzinfo=UTC)

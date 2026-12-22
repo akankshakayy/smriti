@@ -15,7 +15,7 @@ const STEPS: { title: string; text: string; art: ReactNode }[] = [
     text: "Ask a question and get an answer with sources, only from meetings you can open. Press / to search anything." },
 ];  // prettier-ignore
 
-export const tourKey = (userId: string) => `smriti.tour.${userId}`;
+export { tourKey } from "../lib/tour";
 
 /** A short first-run tour (14.14): shown once per person on this browser; Settings > Help shows it again. */
 export function WelcomeTour({ onClose }: { onClose: () => void }) {

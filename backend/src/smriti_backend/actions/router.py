@@ -34,6 +34,7 @@ from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import Conversation
 from smriti_backend.guardrails.output import scrub_optional, scrub_text
+from smriti_backend.summaries.speakers import neutral
 from smriti_backend.telemetry import Event, EventType
 from smriti_backend.telemetry.router import Telemetry
 
@@ -167,7 +168,7 @@ def to_out(x: Loaded) -> ActionPointOut:
     return ActionPointOut(
         id=p.id,
         # Generated text leaves the app without PII (plan 6.4).
-        title=scrub_text(p.title)[0],
+        title=neutral(scrub_text(p.title)[0]),  # 10.67: never "Speaker N"
         description=scrub_optional(p.description),
         workspace_id=p.workspace_id,
         origin_conversation_id=p.origin_conversation_id,

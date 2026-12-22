@@ -90,7 +90,9 @@ describe("ActionBoardPage", () => {
       "href", "/conversations/c1?seg=s1",
     );
     const unconfirmed = screen.getByRole("article", { name: "Book the room" });
-    expect(within(unconfirmed).getByText("name not confirmed")).toBeInTheDocument();
+    // 10.67: never "Speaker 2": the owner is to be confirmed.
+    expect(within(unconfirmed).getByText("Owner: to be confirmed")).toBeInTheDocument();
+    expect(within(unconfirmed).queryByText(/Speaker \d/)).toBeNull();
     expect(within(unconfirmed).getByText(/^Changed by Anil/)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Overdue" }));
