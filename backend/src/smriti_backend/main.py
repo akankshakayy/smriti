@@ -25,6 +25,7 @@ from smriti_backend.conversations.router import router as conversations_router
 from smriti_backend.conversations.sources import router as sources_router
 from smriti_backend.conversations.speakers import router as speakers_router
 from smriti_backend.conversations.transcription_api import router as transcription_router
+from smriti_backend.exports.router import router as exports_router
 from smriti_backend.governance.router import router as approval_requests_router
 from smriti_backend.home.router import router as home_router
 from smriti_backend.killswitch.router import router as ai_switch_router
@@ -114,6 +115,7 @@ def create_app() -> FastAPI:
     app.include_router(speaker_versions_router)
     app.include_router(assistant_router)
     app.include_router(meeting_email_router)
+    app.include_router(exports_router)
     app.add_middleware(SecurityHeaders, hsts_seconds=get_settings().security_hsts_seconds)
     return app
 

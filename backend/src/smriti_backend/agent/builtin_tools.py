@@ -27,6 +27,7 @@ from smriti_backend.summaries.models import (
     SummaryItem,
     shown_to_employees,
 )
+from smriti_backend.summaries.speakers import is_anonymous, neutral
 
 
 class ToolPermissionError(Exception):
@@ -140,6 +141,7 @@ def get_summary(ctx: ToolContext, args: ConversationArgs) -> dict[str, object]:
     stmt = select(Summary).where(
         Summary.conversation_id == args.conversation_id,
         Summary.transcript_id.in_(current_transcript_ids()),
+        Summary.replaced_at.is_(None),
     )
     scope = llm_cloud_scope(get_settings(), ctx.db)
     if scope is not None:  # a cloud LLM sees only allowed meetings (rule 1)
@@ -180,8 +182,8 @@ def get_summary(ctx: ToolContext, args: ConversationArgs) -> dict[str, object]:
         "items": [
             {
                 "kind": i.kind.value,
-                "text": corrected.get(i.id, i.text),
-                "owner": i.owner or "unknown",
+                "text": neutral(corrected.get(i.id, i.text)),  # 10.67
+                "owner": "to be confirmed" if not i.owner or is_anonymous(i.owner) else i.owner,
                 "due": i.due or "unknown",
                 "citations": citations.get(i.id, []),
             }

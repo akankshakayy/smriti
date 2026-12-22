@@ -227,6 +227,8 @@ export interface Summary {
   evaluated_at?: string | null;
   /** Items hidden because the evaluator found no support for them in their lines. */
   hidden_count?: number;
+  /** Made with an older prompt that may name anonymous speakers (10.67). */
+  outdated?: boolean;
 }
 
 export type StageName = "transcribe" | "diarize" | "screen" | "summarize" | "evaluate_summary" | "extract_actions" | "follow_up" | "index";

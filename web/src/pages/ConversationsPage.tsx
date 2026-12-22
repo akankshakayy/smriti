@@ -13,6 +13,7 @@ import { displayStatus, hasText, MEETING_LABEL, pipelineStatus, type PipelineSta
 import { useAsync, useInterval } from "../lib/useAsync";
 import { usePageTitle } from "../lib/title";
 import { MeetingsArt } from "../components/Art";
+import { SummarizeRecentButton } from "../components/SummarizeAgain";
 
 // "transcribed": has text to read; "transcribing": the worker is still on it (its jobs say running).
 type Filter = "all" | MeetingType | "transcribed" | "transcribing";
@@ -66,6 +67,7 @@ export function ConversationsPage() {
           <p className="page-sub">Here's what your meetings remember.</p>
         </div>
         <div className="spacer" />
+        <SummarizeRecentButton />
         <button className="btn btn-primary" onClick={() => setCreating(true)}>
           <Plus size={18} /> New meeting
         </button>

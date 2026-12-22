@@ -106,6 +106,7 @@ def enqueue_missing_evaluations(
             session.scalars(
                 select(Summary.conversation_id).where(
                     Summary.transcript_id.in_(current_transcript_ids()),
+                    Summary.replaced_at.is_(None),
                     Summary.evaluated_at.is_(None),
                     ~queued,
                 )

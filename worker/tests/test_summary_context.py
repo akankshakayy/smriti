@@ -53,12 +53,12 @@ LINES = [
 ]
 
 
-def test_with_the_engine_off_the_prompt_is_exactly_summary_extract_v6() -> None:
+def test_with_the_engine_off_the_prompt_is_exactly_summary_extract_v8() -> None:
     gateway, client, _ = fake_gateway([REPLY])
 
     summarize_lines(LINES, gateway, 12_000, "English")  # no builder: the default
 
-    expected = get_prompt("summary.extract", 6).render(
+    expected = get_prompt("summary.extract", 8).render(
         max_points="8",
         language="English",
         transcript="\n".join(escape(line.render()) for line in LINES),
@@ -148,7 +148,7 @@ def test_with_the_engine_on_prompts_carry_relevant_context(
     with sessions() as db:
         summary = db.get(Summary, summary_id)
         snapshot = db.scalars(select(LLMSnapshot)).one()
-    assert summary is not None and summary.prompt_version == "summary.extract@7;summary.merge@4"
+    assert summary is not None and summary.prompt_version == "summary.extract@7;summary.merge@5"
     assert snapshot.template_name == "summary.extract" and snapshot.template_version == 7
     assert {c["layer"] for c in snapshot.context} == {"global", "session"}
     assert all(c["tokens"] for c in snapshot.context)

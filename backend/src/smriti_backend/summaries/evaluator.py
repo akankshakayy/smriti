@@ -38,12 +38,18 @@ from smriti_backend.guardrails.output import OutputSchemaError, check_schema
 from smriti_backend.llm import ContextItem, LLMGateway, get_prompt
 from smriti_backend.pii.service import redacted_texts
 from smriti_backend.qa.claims import QAOutputError, parse_object
-from smriti_backend.speaker_id.labels import effective_labels
+from smriti_backend.speaker_id.labels import speakers_of
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
+from smriti_backend.summaries.speakers import (
+    is_anonymous,
+    mentions_name,
+    names_anonymous,
+    suggested_only_names,
+)
 
 logger = logging.getLogger(__name__)
 
-EVALUATE_PROMPT = ("summary.evaluate", 2)
+EVALUATE_PROMPT = ("summary.evaluate", 3)  # + the speaker rule (10.67)
 PROMPT_VERSION = f"{EVALUATE_PROMPT[0]}@{EVALUATE_PROMPT[1]}"
 VERDICTS = ("supported", "partial", "unsupported")
 BATCH = 15
@@ -88,6 +94,7 @@ def evaluate_summary(
             select(Summary).where(
                 Summary.conversation_id == conversation_id,
                 Summary.transcript_id.in_(current_transcript_ids()),
+                Summary.replaced_at.is_(None),
             )
         ).first()
         if summary is None or summary.evaluated_at is not None:
@@ -115,11 +122,36 @@ def evaluate_summary(
             )
         }
         texts = redacted_texts(db, segments.values())
-        labels = effective_labels(db, segments.values())  # speakers as corrected (10.14)
+        # Speakers as corrected (10.14), with the names people confirmed (10.67).
+        labels = {
+            sid: name or label for sid, (label, name) in speakers_of(db, segments.values()).items()
+        }
+        suggested = suggested_only_names(db, conversation_id)
         summary_id = summary.id
-        work = [(i.id, i.kind.value, i.text, i.owner, i.due, cites.get(i.id, [])) for i in items]
+        # Items carried over with a person's edit (Summarize again) keep their verdict.
+        work = [
+            (i.id, i.kind.value, i.text, i.owner, i.due, cites.get(i.id, []))
+            for i in items
+            if i.verdict is None
+        ]
     if not work:
         return None
+
+    # 10.67, decided by code before any LLM call: an item naming an anonymous speaker,
+    # or a person Smriti only suggested (not said in its lines), is unsupported.
+    preset: dict[uuid.UUID, tuple[str, str, uuid.UUID | None]] = {}
+    for item_id, _kind, text, owner, _due, segs in work:
+        said = " ".join(texts.get(s, "") for s in segs)
+        if (
+            names_anonymous(text)
+            or is_anonymous(owner)
+            or any(
+                mentions_name(f"{text} {owner or ''}", n) and not mentions_name(said, n)
+                for n in suggested
+            )
+        ):
+            preset[item_id] = ("unsupported", "names a speaker who is not confirmed", None)
+    work = [w for w in work if w[0] not in preset]
 
     def check(batch: list[Any]) -> list[tuple[uuid.UUID, tuple[str, str, uuid.UUID | None]]]:
         ids = [f"I{n}" for n in range(1, len(batch) + 1)]
@@ -166,16 +198,20 @@ def evaluate_summary(
         ]  # fmt: skip
 
     batches = [work[i : i + BATCH] for i in range(0, len(work), BATCH)]
-    with ThreadPoolExecutor(max_workers=max(1, min(parallel, len(batches)))) as pool:
-        results: dict[uuid.UUID, tuple[str, str, uuid.UUID | None]] = {
-            item_id: result for done in pool.map(check, batches) for item_id, result in done
-        }
+    results: dict[uuid.UUID, tuple[str, str, uuid.UUID | None]] = dict(preset)
+    if batches:
+        with ThreadPoolExecutor(max_workers=max(1, min(parallel, len(batches)))) as pool:
+            results.update(
+                (item_id, result) for done in pool.map(check, batches) for item_id, result in done
+            )
 
     with sessions.begin() as db:
         summary = db.get(Summary, summary_id, with_for_update=True)
         if summary is None or summary.evaluated_at is not None:
             return None
         for item in db.scalars(select(SummaryItem).where(SummaryItem.summary_id == summary_id)):
+            if item.id not in results:
+                continue  # carried over with its verdict
             verdict, reason, snapshot_id = results[item.id]
             item.verdict, item.verdict_reason, item.evaluator_snapshot_id = (
                 verdict,

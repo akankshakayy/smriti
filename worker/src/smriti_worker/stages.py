@@ -222,6 +222,7 @@ def summarize(payload: dict[str, Any]) -> None:
             builder,
             get_job_queue(),
             settings.summary_parallel,
+            again=bool(payload.get("again")),
         )
     except (SummaryInputError, LLMConfigError, PromptError) as exc:
         # An unknown model is a setup problem: fix LLM_* and run
@@ -316,6 +317,16 @@ def llm_compare(payload: dict[str, Any]) -> None:
 
     try:
         compare_meeting(_conversation_id(payload), get_sessionmaker(), get_settings())
+    except (ValueError, LLMConfigError, PromptError) as exc:
+        raise PermanentError(str(exc)) from exc
+
+
+def prompt_compare(payload: dict[str, Any]) -> None:
+    """The old summary prompt against the pinned one on one meeting (10.67): numbers only."""
+    from smriti_worker.llm_compare import compare_prompts
+
+    try:
+        compare_prompts(_conversation_id(payload), get_sessionmaker(), get_settings())
     except (ValueError, LLMConfigError, PromptError) as exc:
         raise PermanentError(str(exc)) from exc
 
@@ -577,6 +588,7 @@ def translate_transcript(payload: dict[str, Any]) -> None:
 HANDLERS: dict[str, Handler] = {
     "ping": ping,
     "llm_compare": llm_compare,
+    "prompt_compare": prompt_compare,
     "transcribe": transcribe,
     "diarize": diarize,
     "screen": screen,
