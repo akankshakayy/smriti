@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { matchingName, talkTime, type SpeakerVersionView } from "./SpeakerVersionPanel";
+import { matchingName, type SpeakerVersionView } from "../api/speakerVersions";
+import { talkTime } from "./SpeakerVersionPanel";
 
 const version = (summary: SpeakerVersionView["summary"]): SpeakerVersionView => ({
   id: "v",
