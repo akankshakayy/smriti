@@ -1388,6 +1388,7 @@
     width: auto;
     bottom: calc(76px + env(safe-area-inset-bottom));
   }
+}
 /* The assistant's actions (11.8): a change is a card; nothing runs until Confirm. */
 .assistant-confirm {
   display: grid;
