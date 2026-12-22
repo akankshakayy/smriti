@@ -926,6 +926,7 @@ export interface VoiceCommand {
   wait_ms: number | null;
   recognize_ms: number | null;
   total_ms: number;
+}
 
 /** Daily meeting e-mail (plan 18.6): one address on my own recipient list. */
 export interface EmailRecipient {
