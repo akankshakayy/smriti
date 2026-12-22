@@ -80,6 +80,10 @@ NAME_LEAD = re.compile(
     re.IGNORECASE,
 )
 SIMILAR = 82  # rapidfuzz ratio: a spelling variant of the same word
+SPELLED_OUT = 85  # the same for joined words, a little stricter
+# A plain English "No" is often written as the Hindi number "नौ" (nine). It counts only
+# as the whole answer to a yes/no question; no changes nothing, so it is safe to read so.
+NO_ALONE = _keys("नौ")
 
 
 def _has(words: list[str], vocab: set[str]) -> bool:
@@ -89,6 +93,17 @@ def _has(words: list[str], vocab: set[str]) -> bool:
         if len(w) >= 4 and any(len(v) >= 4 and fuzz.ratio(w, v) >= SIMILAR for v in vocab):
             return True
     return False
+
+
+def _woken(words: list[str]) -> bool:
+    """The word Smriti, also when the recognizer spelled its letters out
+    ("एस एम रीति" = "S M riti"): neighbouring words are joined and compared."""
+    return _has(words, WAKE) or any(
+        fuzz.ratio("".join(words[i : i + n]), wake) >= SPELLED_OUT
+        for wake in WAKE
+        for n in (2, 3)
+        for i in range(len(words) - n + 1)
+    )
 
 
 def _place(words: list[str]) -> str | None:
@@ -107,12 +122,14 @@ def clean_name(text: str) -> str:
 def understand(text: str, expect: Expect = Expect.NOTHING, *, recording: bool = False) -> Heard:
     words = _words(text)
     if recording:
-        if _has(words, WAKE) and _has(words, STOP) and _has(words, RECORD):
+        if _woken(words) and _has(words, STOP) and _has(words, RECORD):
             return Heard(Intent.STOP_RECORDING, text=text)
         return Heard(Intent.IGNORED)
     if not words:
         return Heard(Intent.UNCLEAR, text=text)
     short = len(words) <= 4
+    if expect == Expect.YES_NO and len(words) == 1 and words[0] in NO_ALONE:
+        return Heard(Intent.NO, text=text)
     if _has(words, STOP) and _has(words, RECORD) and not _has(words, START):
         return Heard(Intent.STOP_RECORDING, text=text)
     if _has(words, START) and _has(words, RECORD):

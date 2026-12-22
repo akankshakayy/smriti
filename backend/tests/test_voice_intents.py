@@ -52,6 +52,17 @@ def test_during_a_recording_only_smriti_stop_recording_counts() -> None:
         assert heard.intent == Intent.IGNORED and heard.text == ""
 
 
+def test_what_the_recognizer_really_writes_for_smriti_and_no() -> None:
+    """Measured on the R730 (18.8): "Smriti" spelled as letters, "No" as nine."""
+    assert understand("एस एम रीति स्टॉप रिकॉर्डिंग", recording=True).intent == Intent.STOP_RECORDING
+    assert understand("हम रीति से रिकॉर्डिंग बंद करो", recording=True).intent == Intent.IGNORED
+    assert understand("नौ", Expect.YES_NO).intent == Intent.NO
+    assert understand("नौ", Expect.MEETING_NAME).intent == Intent.MEETING_NAME
+    assert understand("नौ लोग", Expect.YES_NO).intent == Intent.UNCLEAR
+    # "Yes" once heard as "cash": never guessed as a yes, Smriti asks again.
+    assert understand("कैश", Expect.YES_NO).intent == Intent.UNCLEAR
+
+
 def test_a_name_is_kept_as_said() -> None:
     assert clean_name("naam hai Sprint planning.") == "Sprint planning"
     assert clean_name("Weekly sync") == "Weekly sync"
