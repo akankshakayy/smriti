@@ -38,7 +38,6 @@ import { Transcript } from "../components/Transcript";
 import { ScriptViewToggle } from "../components/ScriptViewToggle";
 import { Freshness } from "../components/Freshness";
 import { MeetingActionPoints } from "../components/MeetingActionPoints";
-import { MeetingMetricsView } from "../components/MeetingMetrics";
 import { ContinueRecording } from "../components/ContinueRecording";
 import { RunAgainButton, TranscriptVersions } from "../components/RunAgain";
 import { MeetingRecorder } from "../components/MeetingRecorder";
@@ -52,8 +51,10 @@ import { toast, toastError } from "../lib/toast";
 import { ActionsArt, QuietArt } from "../components/Art";
 import { ProcessingTimeline } from "../components/ProcessingTimeline";
 import { takeConversation } from "../lib/prefetch";
-import { SummarizeAgainButton } from "../components/SummarizeAgain";
 
+// Only on the Metrics and Summary tabs: kept out of the first load (14.21 budget).
+const MeetingMetricsView = lazy(() => import("../components/MeetingMetrics").then((m) => ({ default: m.MeetingMetricsView })));
+const SummarizeAgainButton = lazy(() => import("../components/SummarizeAgain").then((m) => ({ default: m.SummarizeAgainButton })));
 const MeetingDownloads = lazy(() => import("../components/MeetingDownloads").then((m) => ({ default: m.MeetingDownloads })));
 // 18.6: only the owner sees it, on the Summary tab: kept out of the first load.
 const MeetingEmailCard = lazy(() => import("../components/MeetingEmails").then((m) => ({ default: m.MeetingEmailCard })));
@@ -439,8 +440,10 @@ export function ConversationPage() {
             </section>
           )}
           {tab === "point" && canEdit && summary.data && (
-            <SummarizeAgainButton conversationId={c.id} outdated={!!summary.data.outdated}
-                                  onQueued={() => void jobs.reload()} />
+            <Suspense fallback={null}>
+              <SummarizeAgainButton conversationId={c.id} outdated={!!summary.data.outdated}
+                                    onQueued={() => void jobs.reload()} />
+            </Suspense>
           )}
           {tab === "point" && isOwner && summary.data && (
             <div style={{ marginTop: 16 }}>
@@ -608,7 +611,12 @@ function MeetingTabs({
 function OwnerMetrics({ conversationId }: { conversationId: string }) {
   const m = useAsync(() => getMeetingMetrics(conversationId), [conversationId]);
   if (m.error) return <ErrorAlert error={m.error} />;
-  return m.data ? <MeetingMetricsView m={m.data} /> : <Loading label="Adding up" />;
+  if (!m.data) return <Loading label="Adding up" />;
+  return (
+    <Suspense fallback={<Loading label="Adding up" />}>
+      <MeetingMetricsView m={m.data} />
+    </Suspense>
+  );
 }
 
 function BackLink() {

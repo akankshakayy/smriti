@@ -121,3 +121,13 @@ Friday Win, blocker "None", reviewer N/A, and `make tracker-check` passes.
   enabled, but **nothing is sent until the SMTP app password is set** (blocker on
   18.6).
 - The lighter first load of the meeting page.
+
+## Deploy gate (22-Dec)
+
+The first `make deploy` stopped at the page checks: the meeting page's first load on a
+throttled phone was 2552 ms (runs 2548 / 2552 / 2668) against the 2500 ms budget, and
+nothing was deployed. Fix (`fix/meeting-page-budget`): the Metrics view and the
+Summarize again button are now loaded only on their tabs. After the fix the first load is
+2432 ms (2396 / 2432 / 2520). That is under budget, but only just: the Devanagari font
+finishing late is what sets the time, so the next addition to the meeting page's first
+load will likely trip the gate again.
