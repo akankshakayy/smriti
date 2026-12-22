@@ -11,6 +11,7 @@ vi.mock("../api/endpoints", () => ({
   sendAssistantMessage: vi.fn(),
   getAssistantMessage: vi.fn(),
   listAssistantMessages: vi.fn(),
+  getVoiceCommandStatus: vi.fn().mockResolvedValue({ enabled: false, available: false, max_seconds: 10, reason: null }),
 }));
 
 const base: AssistantMessage = {

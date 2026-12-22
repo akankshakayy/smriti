@@ -172,6 +172,10 @@ def main() -> None:
     )
     voice.add_argument("--once", action="store_true", help="at most one job, then exit")
     voice.add_argument("--progress", help="also append progress lines (numbers only) here")
+    commands.add_parser(
+        "voice-commands",
+        help="the voice-command recognizer on the host: short spoken commands (18.9)",
+    )
     relay = commands.add_parser(
         "llm-relay", help="the on-prem LLM relay on the host: the app's LLM calls on Ollama (10.24)"
     )
@@ -229,6 +233,10 @@ def main() -> None:
         from smriti_worker.voice_host import main as voice_main
 
         return voice_main(once=args.once, progress_path=args.progress)
+    if args.command == "voice-commands":
+        from smriti_worker.voice_commands import main as voice_commands_main
+
+        return voice_commands_main()
     if args.command == "indic-worker":
         from smriti_worker.indic_worker import main as indic_main
 

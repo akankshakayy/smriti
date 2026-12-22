@@ -9,7 +9,52 @@ import { formatDate } from "../../lib/format";
 import { useAsync } from "../../lib/useAsync";
 import { toast } from "../../lib/toast";
 
+/** Talk to Smriti (plan 18.10): on by default; off = no voice panel and no mic. */
+function VoiceCommandsCard() {
+  const prefs = useAsync(() => api.getMyPreferences(), []);
+  const [busy, setBusy] = useState(false);
+  const on = prefs.data?.voice_enabled !== false;
+  return (
+    <section className="card" aria-labelledby="voice-commands-title">
+      <h2 className="card-title" id="voice-commands-title">Talk to Smriti</h2>
+      <ErrorAlert error={prefs.error} />
+      <p style={{ marginTop: 0 }}>
+        When the app opens, Smriti can offer to start a recording by voice, and the assistant has a mic. Smriti listens
+        only after it asks you something or you tap the mic. Your voice is recognized on Eko&apos;s own servers (never
+        by the browser or a cloud service) and is not stored.
+      </p>
+      <label className="row" style={{ gap: 8, fontWeight: 750 }}>
+        <input
+          type="checkbox"
+          checked={on}
+          disabled={!prefs.data || busy}
+          onChange={async (e) => {
+            setBusy(true);
+            try {
+              await api.saveMyPreferences({ voice_enabled: e.target.checked });
+              await prefs.reload();
+              toast(e.target.checked ? "Voice is on." : "Voice is off.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+        Use voice (Talk to Smriti and the mic)
+      </label>
+    </section>
+  );
+}
+
 export function VoiceSection() {
+  return (
+    <>
+      <VoiceCommandsCard />
+      <VoiceProfileCard />
+    </>
+  );
+}
+
+function VoiceProfileCard() {
   const voice = useAsync(() => api.getMyVoice(), []);
   const [confirm, setConfirm] = useState(false);
   const v = voice.data;

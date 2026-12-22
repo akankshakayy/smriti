@@ -637,6 +637,8 @@ export interface MyPreferences {
   time_zone?: string | null;
   default_time_zone?: string;
   muted_notifications?: string[];
+  /** Plan 18.10: Talk to Smriti and the mic; false = no voice for this person. */
+  voice_enabled?: boolean;
   notification_kinds?: NotificationKind[];
   delivery_available: NotificationChannel[];
   digest_available: boolean;
@@ -893,6 +895,37 @@ export interface AdminApprovalRequest {
   requested_by_name: string | null;
   can_decide: boolean;
   result: Record<string, unknown> | null;
+}
+
+// --- Voice commands (plans 18.9-18.13) ----------------------------------------------------
+
+export interface VoiceCommandStatus {
+  enabled: boolean;
+  available: boolean;
+  max_seconds: number;
+  reason: string | null;
+}
+
+export type VoiceIntent =
+  | "yes"
+  | "no"
+  | "cancel"
+  | "repeat"
+  | "start_recording"
+  | "stop_recording"
+  | "meeting_type"
+  | "meeting_name"
+  | "assistant"
+  | "unclear"
+  | "ignored";
+
+export interface VoiceCommand {
+  text: string;
+  heard: { intent: VoiceIntent; slots: Record<string, string> };
+  model: string | null;
+  wait_ms: number | null;
+  recognize_ms: number | null;
+  total_ms: number;
 }
 
 /** Daily meeting e-mail (plan 18.6): one address on my own recipient list. */

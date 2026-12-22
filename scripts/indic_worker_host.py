@@ -9,6 +9,8 @@ as `eko_deploy.py`.
     python scripts/indic_worker_host.py configure # the host's .env (secrets through stdin)
     python scripts/indic_worker_host.py install   # the user service, enabled and started
     python scripts/indic_worker_host.py status | logs | restart | stop
+    python scripts/indic_worker_host.py voice-commands [model]  # the command recognizer (18.9)
+    python scripts/indic_worker_host.py voice-status | voice-logs | voice-stop
 
 The models already on the host are reused: Indic-Transcribe core at the pinned
 revision in the 4.13 model cache, and the diarization / embedding ONNX files. Audio
@@ -152,6 +154,50 @@ WantedBy=default.target
 """
 
 
+VOICE_SERVICE = "smriti-voice-commands"
+VOICE_THREADS = 8
+
+
+def voice_unit(model: str) -> str:
+    """The voice-command recognizer (18.9): one model kept loaded, a person is waiting,
+    so it comes first on the CPU; small and capped."""
+    return f"""[Unit]
+Description=Smriti voice-command recognizer (short spoken commands for the app, 18.9)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/{REMOTE}
+Environment=OMP_NUM_THREADS={VOICE_THREADS} MKL_NUM_THREADS={VOICE_THREADS} PYTHONUNBUFFERED=1
+Environment=VOICE_COMMAND_MODEL={model} VOICE_COMMAND_THREADS={VOICE_THREADS}
+ExecStart=%h/{REMOTE}/.venv/bin/python -m smriti_worker voice-commands
+Restart=always
+RestartSec=15
+Nice=0
+CPUWeight=1000
+IOWeight=1000
+CPUQuota={VOICE_THREADS * 100}%
+MemoryMax=8G
+MemorySwapMax=1G
+
+[Install]
+WantedBy=default.target
+"""
+
+
+def voice_commands(model: str = "indic_core") -> int:
+    if not model.replace("_", "").replace(":", "").replace("-", "").replace(".", "").isalnum():
+        print("model: indic_core or faster_whisper:<size>", file=sys.stderr)
+        return 2
+    return _run(
+        "set -e; mkdir -p ~/.config/systemd/user; "
+        f"cat > ~/.config/systemd/user/{VOICE_SERVICE}.service; "
+        f"systemctl --user daemon-reload; systemctl --user enable --now {VOICE_SERVICE}; "
+        f"systemctl --user restart {VOICE_SERVICE}; "
+        f"systemctl --user --no-pager status {VOICE_SERVICE} | head -5",
+        stdin=voice_unit(model).encode(),
+    )
+
+
 def install() -> int:
     return _run(
         "set -e; mkdir -p ~/.config/systemd/user; "
@@ -170,9 +216,14 @@ def main(argv: list[str]) -> int:
         "logs": f"journalctl --user -u {SERVICE} --no-pager -n 80",
         "restart": f"systemctl --user restart {SERVICE}",
         "stop": f"systemctl --user stop {SERVICE}",
+        "voice-status": f"systemctl --user --no-pager status {VOICE_SERVICE} | head -12",
+        "voice-logs": f"journalctl --user -u {VOICE_SERVICE} --no-pager -n 80",
+        "voice-stop": f"systemctl --user stop {VOICE_SERVICE}",
     }
     if command in simple:
         return _run(simple[command])
+    if command == "voice-commands":
+        return voice_commands(*argv[1:2])
     actions = {"token": token, "upload": upload, "setup": setup, "xlit": xlit,
                "configure": configure, "install": install}  # fmt: skip
     if command not in actions:

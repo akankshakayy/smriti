@@ -214,6 +214,20 @@ Inbox has your notifications, proposed action point updates you may decide, and 
 """
 
 [[section]]
+id = "talk"
+route = "/"
+title = "Talk to Smriti (voice commands)"
+who = "everyone"
+keywords = ["talk", "voice command", "speak", "mic", "microphone", "bolkar", "bol ke", "बोलकर", "माइक", "voice off", "turn off voice", "listening"]
+body = """
+You can use Smriti by voice in English, Hindi or Hinglish. When the app opens, a Talk to Smriti panel offers a big button (one tap is needed before the microphone). Smriti then asks whether to start recording; say yes, the meeting's name and whether you are in the room or online. It repeats both and starts when you say yes or tap Confirm; say no to close it. In the browser it records meetings in the room; online meetings are recorded with the Smriti desktop app.
+
+Smriti listens only right after it asks you something or when you tap the mic, and shows Listening… with a moving dot while it does. Everything it says is also shown as text. Your voice is recognized on Eko's own servers, never by the browser or a cloud service, and the audio is not stored. Replies are spoken with your device's own voices; if your device has none for the language, they are shown as text only.
+
+Stopping, deleting, sharing or changing anything is confirmed spoken and on screen. Deleting a meeting needs its name. If Smriti did not understand, it asks again. During a recording Smriti never speaks; it reacts only to a tap or to "Smriti, stop recording". Turn voice off in Settings > Voice.
+"""
+
+[[section]]
 id = "voice"
 route = "/voice"
 page = true

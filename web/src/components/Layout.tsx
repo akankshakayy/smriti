@@ -19,6 +19,7 @@ import { Loading, Logo } from "./ui";
 // Opened on demand: kept out of every page's first load (14.21 budget).
 const AssistantPanel = lazy(() => import("./AssistantPanel").then((m) => ({ default: m.AssistantPanel })));
 const GlobalSearch = lazy(() => import("./GlobalSearch").then((m) => ({ default: m.GlobalSearch })));
+const VoicePanel = lazy(() => import("./VoicePanel").then((m) => ({ default: m.VoicePanel })));
 const WelcomeTour = lazy(() => import("./WelcomeTour").then((m) => ({ default: m.WelcomeTour })));
 
 export function Layout() {
@@ -256,6 +257,7 @@ export function Layout() {
       <Suspense fallback={null}>
         {searchUsed && <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />}
         <AssistantPanel />
+        <VoicePanel />
         {tour && <WelcomeTour onClose={closeTour} />}
       </Suspense>
       <Toaster />

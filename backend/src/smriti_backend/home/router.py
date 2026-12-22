@@ -89,6 +89,8 @@ class PreferencesOut(BaseModel):
     time_zone: str | None = None
     default_time_zone: str
     muted_notifications: list[str] = []
+    # Plan 18.10: Talk to Smriti and the mic; False = no voice anywhere for this person.
+    voice_enabled: bool = True
     # Kinds that can be turned off, with their labels and audience (everyone / admins).
     notification_kinds: list[NotificationKindOut] = []
 
@@ -103,6 +105,7 @@ class PreferencesIn(BaseModel):
     action_board_view: ActionBoardView | None = None
     time_zone: str | None = None
     muted_notifications: list[str] | None = None
+    voice_enabled: bool | None = None
 
     @field_validator("time_zone")
     @classmethod

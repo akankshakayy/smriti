@@ -1335,6 +1335,62 @@
   }
 }
 
+/* Talk to Smriti (18.10, 18.11): a panel above the assistant button; the listening
+   state is always visible while the mic is open. */
+.voice-panel {
+  position: fixed;
+  right: 20px;
+  bottom: 96px;
+  z-index: 60;
+  width: min(380px, calc(100vw - 32px));
+  max-height: min(70vh, 560px);
+  overflow-y: auto;
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+}
+.voice-big {
+  min-height: 72px;
+  font-size: 1.15rem;
+  justify-content: center;
+  gap: 10px;
+}
+.voice-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.voice-you {
+  text-align: right;
+}
+.voice-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-weight: 700;
+}
+.voice-dot {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0 4px;
+  border-radius: 50%;
+  background: var(--vermillion);
+  transition: transform var(--dur-1) linear;
+}
+@media (max-width: 900px) {
+  .voice-panel {
+    left: 12px;
+    right: 12px;
+    width: auto;
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+}
 /* The assistant's actions (11.8): a change is a card; nothing runs until Confirm. */
 .assistant-confirm {
   display: grid;
@@ -1361,4 +1417,12 @@
 }
 .assistant-items li {
   margin: 2px 0;
+}
+.assistant-listening {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 750;
+  color: var(--vermillion-text);
 }
