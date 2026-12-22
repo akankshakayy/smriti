@@ -12,6 +12,9 @@
 - **Compliance:** the consumer Gmail account is recorded in the plan's Compliance Matrix as pending IT/Compliance approval
   or a Workspace account.
 
+- **After 21:00:** an approval (a single meeting too) sends that day's e-mail right away. If the mail server was not set at
+  21:00, meetings already approved go out as soon as it is. One send at a time per owner, so nothing goes out twice.
+
 ## Result of the test e-mail
 
 Not sent yet: waits for the app password and the deploy.

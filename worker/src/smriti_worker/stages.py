@@ -415,7 +415,7 @@ def evaluate_summary(payload: dict[str, Any]) -> None:
 
 def meeting_email(payload: dict[str, Any]) -> None:
     """The evening e-mail of approved meetings (18.6): every owner, or one owner who
-    decided the grouping after the sending time."""
+    approved (or grouped) after the sending time."""
     from smriti_backend.meeting_email.mailer import get_mailer
     from smriti_backend.meeting_email.service import run_evening
 

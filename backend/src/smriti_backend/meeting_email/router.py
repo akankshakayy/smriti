@@ -258,10 +258,8 @@ def set_grouping(
         rows = service.set_grouping(db, user, body.groups)
     except service.MeetingEmailError as exc:
         raise _fail(exc) from exc
-    late = settings.meeting_email_enabled and service.past_send_time(settings)
-    if late:
-        # Tonight's sending time has passed: send now instead of tomorrow.
-        get_job_queue().enqueue(service.STAGE, {"user_id": str(user.id), "late": True}, session=db)
+    # Tonight's sending time has passed: send now instead of tomorrow.
+    late = service.send_now_if_late(db, get_job_queue(), user, settings)
     record(
         db,
         actor_id=user.id,
@@ -289,6 +287,8 @@ class ConversationEmailOut(BaseModel):
     sent_at: datetime | None
     next_send_at: datetime
     recipients: list[RecipientOut]
+    # This approval came after today's sending time: it is being sent right away.
+    sending_now: bool = False
 
 
 class ConversationEmailIn(BaseModel):
@@ -359,14 +359,15 @@ def decide_conversation_email(
                 request=request,
             )
         raise _fail(exc) from exc
+    late = body.send and service.send_now_if_late(db, get_job_queue(), user, get_settings())
     record(
         db,
         actor_id=user.id,
         action=AuditAction.EDIT,
         resource_type="meeting_email",
         resource_id=conversation.id,
-        details={"send": body.send, "recipient_ids": row.recipient_ids},
+        details={"send": body.send, "recipient_ids": row.recipient_ids, "send_now": late},
         request=request,
     )
     db.commit()
-    return _conversation_out(db, user, conversation)
+    return _conversation_out(db, user, conversation).model_copy(update={"sending_now": late})
