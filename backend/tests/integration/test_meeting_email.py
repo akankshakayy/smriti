@@ -21,6 +21,7 @@ from smriti_backend.meeting_email import service
 from smriti_backend.meeting_email.models import EmailSend, MeetingEmail, MeetingEmailState
 from smriti_backend.meeting_email.testing import FakeMailer
 from smriti_backend.notifications.models import Notification
+from smriti_backend.ops.mail_test import send_test_email
 from smriti_backend.settings import Settings, get_settings
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem, SummaryItemKind
 
@@ -38,6 +39,7 @@ def _settings(**extra: object) -> Settings:
         public_base_url="https://smriti.example.org",
         smtp_host="smtp.example.org",
         smtp_username="sender@example.org",
+        meeting_email_contact="help@example.org",
     )
     base.update(extra)
     return Settings(**base)
@@ -212,6 +214,8 @@ def test_only_the_owner_decides_and_one_meeting_is_sent_cited_and_scrubbed(
     assert "9876543210" not in mail.text and "9876543210" not in mail.html  # PII scrubbed
     assert f"https://smriti.example.org/conversations/{cid}?seg=" in mail.text
     assert "Ravi" in mail.text
+    for body in (mail.text, mail.html.replace("&#x27;", "'")):  # the footer names a contact
+        assert "Eko's meeting recorder app. Questions? Contact help@example.org." in body
 
     with sessions() as db:
         row = db.scalars(select(MeetingEmail)).one()
@@ -221,7 +225,19 @@ def test_only_the_owner_decides_and_one_meeting_is_sent_cited_and_scrubbed(
                 AuditLog.resource_type == "meeting_email", AuditLog.action == AuditAction.EXPORT
             )
         ).one()
-        assert "example.org" not in str(audit.details)  # ids and counts, never addresses
+        # Every send is logged: whose, which meeting, when, to whom; never the content.
+        assert audit.details["owner_id"] == str(alice.id)
+        assert audit.details["conversation_ids"] == [str(cid)]
+        assert {
+            (d["address"], d["status"], tuple(d["conversation_ids"]))
+            for d in audit.details["deliveries"]
+        } == {
+            ("lead@example.org", "sent", (str(cid),)),
+            ("team@example.org", "sent", (str(cid),)),
+        }
+        assert all(datetime.fromisoformat(d["at"]) for d in audit.details["deliveries"])
+        for text in ("Sync", "launch", "deck", "Ravi"):
+            assert text not in str(audit.details)
     # Sent once: never again, and it cannot be re-approved.
     assert send(sessions, alice, FakeMailer(), settings).emails == 0
     again = client.put(f"/conversations/{cid}/email", json={"send": True}, headers=alice.headers)
@@ -318,3 +334,48 @@ def test_evening_job_is_queued_once_after_the_sending_time(
         jobs = db.scalars(select(Job).where(Job.stage == service.STAGE)).all()
         assert [j.payload for j in jobs] == [{"day": "2026-12-21"}]
     assert service.next_send_at(s, before) == datetime(2026, 12, 21, 15, 30, tzinfo=UTC)
+
+
+def test_failed_sends_are_logged_with_their_recipients(
+    client: TestClient,
+    sessions: sessionmaker[Session],
+    make_actor: MakeActor,
+    settings: Settings,
+) -> None:
+    alice = make_actor("alice")
+    cid = summarized(sessions, alice, "Alpha")
+    add_recipient(client, alice, "team@example.org")
+    client.put(f"/conversations/{cid}/email", json={"send": True}, headers=alice.headers)
+    send(sessions, alice, FakeMailer(fail_with="recipient_refused"), settings)
+    with sessions() as db:
+        audit = db.scalars(
+            select(AuditLog).where(
+                AuditLog.resource_type == "meeting_email", AuditLog.action == AuditAction.EXPORT
+            )
+        ).one()
+        (delivery,) = audit.details["deliveries"]
+        assert delivery["address"] == "team@example.org"
+        assert (delivery["status"], delivery["error_type"]) == ("failed", "recipient_refused")
+
+
+def test_the_test_email_goes_once_to_one_allowed_address(
+    sessions: sessionmaker[Session],
+) -> None:
+    s = _settings(ops_test_email="asha@example.org")
+    broken = FakeMailer(fail_with="smtp_auth_failed")
+    assert send_test_email(sessions, broken, s) == {
+        "status": "failed",
+        "reason": "smtp_auth_failed",
+    }
+    mailer = FakeMailer()
+    assert send_test_email(sessions, mailer, s) == {"status": "sent"}  # retried after a failure
+    assert send_test_email(sessions, mailer, s) == {"status": "already_sent"}
+    assert [m.to for m in mailer.sent] == ["asha@example.org"]
+    assert "meeting recorder app" in mailer.sent[0].text
+    assert send_test_email(sessions, None, s)["reason"] == "mail_server_not_set"
+    for bad in ("asha@elsewhere.org", "asha@example.org, ravi@example.org", "example.org"):
+        assert send_test_email(sessions, mailer, _settings(ops_test_email=bad)) == {
+            "status": "refused",
+            "reason": "address_not_allowed",
+        }
+    assert len(mailer.sent) == 1

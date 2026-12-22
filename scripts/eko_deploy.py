@@ -6,6 +6,8 @@
                                            # SARVAM_API_KEY, CLAUDE_CODE_OAUTH_TOKEN and
                                            # CLOUD_ALLOWED_RECORDINGS from .env
     python scripts/eko_deploy.py admin-password   # you type the first admin's password
+    python scripts/eko_deploy.py mail-password    # you type the mail account's app password
+                                           # (hidden; stored as the secret SMTP_PASSWORD)
     python scripts/eko_deploy.py deploy    # page checks, then build, verify, publish
                                            # (eko-deploy deploy smriti)
     python scripts/eko_deploy.py status | logs [--service postgres] | restart | history
@@ -20,6 +22,7 @@ server outside eko-deploy's own store. Changed secrets take effect on the next
 """
 
 import base64
+import getpass
 import json
 import secrets
 import subprocess
@@ -154,6 +157,22 @@ def set_secret(name: str, value: str) -> int:
     return ssh(f"eko-deploy secret set --stdin {SLUG} {name}", stdin=value.encode()).returncode
 
 
+def mail_password() -> int:
+    """SMTP_PASSWORD (plan 18.6), typed by you on your own terminal: never shown, never
+    in a file, a command line or .env. Google shows app passwords as 4 groups of 4
+    letters; the spaces are dropped. The value is checked for shape only."""
+    if not sys.stdin.isatty():
+        print("run this in a terminal of your own: the password is typed there, unseen")
+        return 2
+    value = "".join(getpass.getpass("Google app password (hidden): ").split())
+    if len(value) != 16 or not (value.isascii() and value.isalpha()):
+        print("that is not a Google app password (16 letters); nothing was stored")
+        return 1
+    code = set_secret("SMTP_PASSWORD", value)
+    print("SMTP_PASSWORD: stored" if code == 0 else "SMTP_PASSWORD: NOT stored")
+    return code
+
+
 def push_secrets() -> int:
     env = env_values()
     listed = ssh(f"eko-deploy secret list {SLUG}", capture=True).stdout.decode()
@@ -196,6 +215,8 @@ def main(argv: list[str]) -> int:
     if cmd == "admin-password":
         # eko-deploy's own hidden prompt, on your terminal.
         return ssh(f"eko-deploy secret set {SLUG} ADMIN_BOOTSTRAP_PASSWORD", tty=True).returncode
+    if cmd == "mail-password":
+        return mail_password()
     if cmd == "deploy":
         return deploy()
     if cmd in ("status", "restart", "history"):
