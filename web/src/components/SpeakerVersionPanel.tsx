@@ -3,38 +3,9 @@
  *  current speakers or any confirmed name. */
 import { useEffect, useRef, useState } from "react";
 import { CircleCheck, CircleHelp, Pause, Play, TriangleAlert } from "lucide-react";
-import { request } from "../api/client";
+import { matchingName, type SpeakerVersionView, type VersionVoice } from "../api/speakerVersions";
 import { clipUrl } from "../api/answerKey";
 import { toastError } from "../lib/toast";
-
-export interface VersionVoice {
-  label: string;
-  seconds: number;
-  clean_seconds: number;
-  sureness: "sure" | "likely" | "could_be_a_or_b" | "unknown";
-  reason: string | null;
-  name: string | null;
-  best_name: string | null;
-  second_name: string | null;
-  best_score: number | null;
-  second_score: number | null;
-  threshold: number | null;
-  clips: { source: string; start_ms: number; end_ms: number }[];
-}
-
-export interface SpeakerVersionView {
-  id: string;
-  model: string;
-  status: "queued" | "separating" | "matching" | "ready" | "failed";
-  target_speakers: number | null;
-  created_at: string;
-  finished_at: string | null;
-  error: string | null;
-  summary: Record<string, unknown> & { matching?: Record<string, number>; voices_found?: number };
-  voices: VersionVoice[];
-}
-
-export const getSpeakerVersions = (id: string) => request<SpeakerVersionView[]>(`/conversations/${id}/speaker-versions`);
 
 const STATUS_TEXT: Record<SpeakerVersionView["status"], string> = {
   queued: "Waiting for the R730 to start",
@@ -87,28 +58,6 @@ export function Sureness({ voice }: { voice: VersionVoice }) {
       <CircleHelp size={14} aria-hidden /> Unknown
     </span>
   );
-}
-
-const PRINTS: Record<string, string> = {
-  current: "learned voiceprints",
-  enrollment: "enrollment voiceprints",
-  "enrollment+room_other": "enrollment + in-room speech from other meetings",
-  room_other: "in-room speech from other meetings",
-};
-const SCORING: Record<string, string> = {
-  raw: "plain scores",
-  centred: "centred scores",
-  asnorm: "normalized scores (AS-norm)",
-};
-
-/** How a version's voices were matched (10.59), in words. */
-export function matchingName(version: SpeakerVersionView): string {
-  const method = version.summary.method as { name?: string } | undefined;
-  if (!method?.name) return "production matching";
-  if (method.name === "joint") return "joint naming: one person per voice, enrolled voices split and merge speakers";
-  const [model, prints, scoring, pre] = method.name.split("|");
-  const short = model.replace(/^wespeaker_en_voxceleb_|^3dspeaker_speech_/, "").replace(/_LM$/, "");
-  return [short, PRINTS[prints] ?? prints, SCORING[scoring] ?? scoring, pre === "wpe" ? "dereverberated" : null].filter(Boolean).join(" · ");
 }
 
 export function SpeakerVersionPanel({ conversationId, version, canPlay }: { conversationId: string; version: SpeakerVersionView; canPlay: boolean }) {
