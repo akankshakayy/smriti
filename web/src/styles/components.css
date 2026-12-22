@@ -1375,8 +1375,10 @@
   font-weight: 700;
 }
 .voice-dot {
+  flex: none;
   width: 14px;
   height: 14px;
+  margin: 0 4px;
   border-radius: 50%;
   background: var(--vermillion);
   transition: transform var(--dur-1) linear;

@@ -241,7 +241,7 @@ export function VoicePanel() {
       <div className="voice-state" aria-live="assertive">
         {listening ? (
           <>
-            <span className="voice-dot" style={{ transform: `scale(${1 + level})` }} aria-hidden />
+            <span className="voice-dot" style={{ transform: `scale(${1 + Math.min(level, 1) * 0.4})` }} aria-hidden />
             Listening…
             <button type="button" className="btn btn-sm btn-ghost" onClick={() => abort.current?.abort()}>
               <Square size={14} /> Stop listening
