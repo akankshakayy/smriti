@@ -12,8 +12,9 @@ e-mail, one per meeting, or their own groups); approving another meeting asks ag
 Each recipient gets their own e-mail with only the meetings chosen for them. The text
 is the summary items shown to employees and the meeting's cited action points, read
 with the owner's own permissions at sending time and passed through `for_channel`
-(every claim cited, PII scrubbed). Rows hold ids and states only; the audit log holds
-counts and ids, never addresses or text.
+(every claim cited, PII scrubbed). Rows hold ids and states only. Every send is in the
+audit log: whose meetings, which ones, when, and each recipient's address and result;
+never a title or any text.
 """
 
 import html
@@ -410,7 +411,18 @@ def _link(settings: Settings, conversation_id: uuid.UUID, seg: str | None = None
     )
 
 
-def compose(meetings: list[MeetingContent], to: str, settings: Settings) -> OutgoingEmail:
+def contact_of(owner: User, settings: Settings) -> str:
+    """Whom to ask about an e-mail: the configured contact, else the meeting's owner."""
+    return settings.meeting_email_contact or owner.email or f"{owner.display_name} in Smriti"
+
+
+def footer_text(contact: str) -> str:
+    return f"Sent by Smriti, Eko's meeting recorder app. Questions? Contact {contact}."
+
+
+def compose(
+    meetings: list[MeetingContent], to: str, settings: Settings, contact: str
+) -> OutgoingEmail:
     """One e-mail with these meetings; every claim cited, PII scrubbed (for_channel)."""
     zone = _zone(settings)
     message = for_channel(
@@ -459,7 +471,8 @@ def compose(meetings: list[MeetingContent], to: str, settings: Settings) -> Outg
             html_parts.append(f"<p>{html.escape(note)}</p>")
         text_parts.append("")
     footer = (
-        "Sent by Smriti because the meeting's owner chose to share it. Owners and "
+        f"{footer_text(contact)} You get this because the meeting's owner chose to share it "
+        "with you. Owners and "
         'deadlines say "unknown" or "set by Smriti" when the meeting did not state them.'
     )
     subject = (
@@ -527,13 +540,23 @@ def send_for_user(db: Session, user: User, mailer: Mailer | None, settings: Sett
                 if rid in addresses:
                     per_recipient[rid].append(content)
         sent, failed, error = 0, 0, None
+        deliveries: list[dict[str, Any]] = []
         for rid, meetings in per_recipient.items():
+            delivery: dict[str, Any] = {
+                "recipient_id": rid,
+                "address": addresses[rid],
+                "conversation_ids": [str(m.conversation_id) for m in meetings],
+                "at": datetime.now(UTC).isoformat(timespec="seconds"),
+            }
+            deliveries.append(delivery)
             try:
-                mailer.send(compose(meetings, addresses[rid], settings))
+                mailer.send(compose(meetings, addresses[rid], settings, contact_of(user, settings)))
                 sent += 1
+                delivery["status"] = "sent"
             except MailError as exc:
                 failed += 1
                 error = exc.error_type
+                delivery.update(status="failed", error_type=exc.error_type)
                 logger.warning("MEETING EMAIL failed: %s", exc.error_type)
         send = EmailSend(
             user_id=user.id,
@@ -577,7 +600,7 @@ def send_for_user(db: Session, user: User, mailer: Mailer | None, settings: Sett
             details={
                 "owner_id": str(user.id),
                 "conversation_ids": [str(r.conversation_id) for r in members],
-                "recipient_ids": sorted(per_recipient),
+                "deliveries": deliveries,
                 "sent": sent,
                 "failed": failed,
                 "error_type": send.error_type,

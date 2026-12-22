@@ -21,26 +21,20 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import * as api from "../api/endpoints";
 import { getMeetingMetrics } from "../api/metrics";
+import { getSpeakerVersions, matchingName } from "../api/speakerVersions";
 import type { Segment, SpeakerEditorView, StageName, SummaryItem, TrackSource, TranscriptView } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { FallbackBanner } from "../components/FallbackBanner";
 import { PipelineProblems } from "../components/PipelineProblems";
 import { PipelineStepper } from "../components/PipelineStepper";
-import { DeleteMeetingPanel } from "../components/DeleteMeetingPanel";
-import { SharePanel } from "../components/SharePanel";
-import { AttendeesPanel } from "../components/AttendeesPanel";
-import { SpeakerEditor } from "../components/SpeakerEditor";
-import { getSpeakerVersions, matchingName, SpeakerVersionPanel } from "../components/SpeakerVersionPanel";
 import { EditSpeakersButton, SPEAKERS_CARD_ID } from "../components/EditSpeakersButton";
 import { countOf, SummaryPanel, type SummaryTab } from "../components/SummaryPanel";
 import { TrackPlayer } from "../components/TrackPlayer";
 import { Transcript } from "../components/Transcript";
 import { ScriptViewToggle } from "../components/ScriptViewToggle";
 import { Freshness } from "../components/Freshness";
-import { MeetingActionPoints } from "../components/MeetingActionPoints";
 import { ContinueRecording } from "../components/ContinueRecording";
 import { RunAgainButton, TranscriptVersions } from "../components/RunAgain";
-import { MeetingRecorder } from "../components/MeetingRecorder";
 import { UploadPanel } from "../components/UploadPanel";
 import { Empty, ErrorAlert, Loading, StatusPill } from "../components/ui";
 import { formatDateTime } from "../lib/format";
@@ -52,10 +46,19 @@ import { ActionsArt, QuietArt } from "../components/Art";
 import { ProcessingTimeline } from "../components/ProcessingTimeline";
 import { takeConversation } from "../lib/prefetch";
 
+// Only a meeting still waiting for audio needs the recorder (and its voice parts).
+const MeetingRecorder = lazy(() => import("../components/MeetingRecorder").then((m) => ({ default: m.MeetingRecorder })));
 // Only on the Metrics and Summary tabs: kept out of the first load (14.21 budget).
 const MeetingMetricsView = lazy(() => import("../components/MeetingMetrics").then((m) => ({ default: m.MeetingMetricsView })));
 const SummarizeAgainButton = lazy(() => import("../components/SummarizeAgain").then((m) => ({ default: m.SummarizeAgainButton })));
 const MeetingDownloads = lazy(() => import("../components/MeetingDownloads").then((m) => ({ default: m.MeetingDownloads })));
+// Other tabs and the cards below the transcript: after the first view (14.21 budget).
+const SpeakerEditor = lazy(() => import("../components/SpeakerEditor").then((m) => ({ default: m.SpeakerEditor })));
+const SpeakerVersionPanel = lazy(() => import("../components/SpeakerVersionPanel").then((m) => ({ default: m.SpeakerVersionPanel })));
+const AttendeesPanel = lazy(() => import("../components/AttendeesPanel").then((m) => ({ default: m.AttendeesPanel })));
+const MeetingActionPoints = lazy(() => import("../components/MeetingActionPoints").then((m) => ({ default: m.MeetingActionPoints })));
+const SharePanel = lazy(() => import("../components/SharePanel").then((m) => ({ default: m.SharePanel })));
+const DeleteMeetingPanel = lazy(() => import("../components/DeleteMeetingPanel").then((m) => ({ default: m.DeleteMeetingPanel })));
 // 18.6: only the owner sees it, on the Summary tab: kept out of the first load.
 const MeetingEmailCard = lazy(() => import("../components/MeetingEmails").then((m) => ({ default: m.MeetingEmailCard })));
 
@@ -363,7 +366,11 @@ export function ConversationPage() {
               {status === "awaiting_audio" &&
                 (canEdit ? (
                   <>
-                    {trackList.length === 0 && <MeetingRecorder conversation={c} onDone={reloadAll} />}
+                    {trackList.length === 0 && (
+                      <Suspense fallback={<Loading label="Loading the recorder" />}>
+                        <MeetingRecorder conversation={c} onDone={reloadAll} />
+                      </Suspense>
+                    )}
                     <UploadPanel conversation={c} tracks={trackList} onChange={reloadAll} />
                   </>
                 ) : (
@@ -457,7 +464,9 @@ export function ConversationPage() {
             <section className="card">
               <ErrorAlert error={actionPoints.error} />
               {points.length > 0 ? (
-                <MeetingActionPoints conversationId={c.id} />
+                <Suspense fallback={<Loading label="Loading action points" />}>
+                  <MeetingActionPoints conversationId={c.id} />
+                </Suspense>
               ) : summaryActionItems > 0 ? (
                 <SummaryPanel kind="action_item" {...summaryProps} />
               ) : actionPoints.data ? (
@@ -471,7 +480,7 @@ export function ConversationPage() {
           )}
 
           {tab === "speakers" && speakers && (
-            <>
+            <Suspense fallback={<Loading label="Loading speakers" />}>
               <section className="card" aria-label="Speakers" id={SPEAKERS_CARD_ID} tabIndex={-1}>
                 <ErrorAlert error={speakerEditor.error} />
                 {canEdit && (
@@ -516,7 +525,7 @@ export function ConversationPage() {
               </section>
               <AttendeesPanel conversationId={c.id} attendees={speakers.attendees} canEdit={canEdit}
                               onChange={(attendees) => setSpeakerEdits({ ...speakers, attendees })} />
-            </>
+            </Suspense>
           )}
 
           {tab === "metrics" && isOwner && <OwnerMetrics conversationId={c.id} />}
@@ -547,12 +556,14 @@ export function ConversationPage() {
               </div>
             </section>
           )}
-          {speakers && tab !== "speakers" && (
-            <AttendeesPanel conversationId={c.id} attendees={speakers.attendees} canEdit={canEdit}
-                            onChange={(attendees) => setSpeakerEdits({ ...speakers, attendees })} />
-          )}
-          {c.owner_id === user.id && <SharePanel conversationId={c.id} ownerId={c.owner_id} />}
-          {c.owner_id === user.id && <DeleteMeetingPanel conversationId={c.id} title={c.title} />}
+          <Suspense fallback={null}>
+            {speakers && tab !== "speakers" && (
+              <AttendeesPanel conversationId={c.id} attendees={speakers.attendees} canEdit={canEdit}
+                              onChange={(attendees) => setSpeakerEdits({ ...speakers, attendees })} />
+            )}
+            {c.owner_id === user.id && <SharePanel conversationId={c.id} ownerId={c.owner_id} />}
+            {c.owner_id === user.id && <DeleteMeetingPanel conversationId={c.id} title={c.title} />}
+          </Suspense>
         </aside>
       </div>
     </>

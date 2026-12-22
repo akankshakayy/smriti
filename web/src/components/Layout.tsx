@@ -6,6 +6,7 @@ import * as api from "../api/endpoints";
 import { useMyPhoto } from "../lib/useMyPhoto";
 import { useNewVersion } from "../lib/useNewVersion";
 import { useAsync, useInterval } from "../lib/useAsync";
+import { useSettled } from "../lib/useSettled";
 
 import { useAuth, useUser } from "../auth/AuthContext";
 import { formatDateTime, initials, setDisplayTimeZone } from "../lib/format";
@@ -25,6 +26,7 @@ const WelcomeTour = lazy(() => import("./WelcomeTour").then((m) => ({ default: m
 export function Layout() {
   const user = useUser();
   const { signOut } = useAuth();
+  const settled = useSettled();
   // Sidebar numbers (14.8, 14.12): refreshed on load, after any change (several
   // changes at once are one refresh), when the window comes back, and every minute.
   const counts = useAsync(() => api.getMyCounts(), []);
@@ -256,8 +258,8 @@ export function Layout() {
 
       <Suspense fallback={null}>
         {searchUsed && <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />}
-        <AssistantPanel />
-        <VoicePanel />
+        {settled && <AssistantPanel />}
+        {settled && <VoicePanel />}
         {tour && <WelcomeTour onClose={closeTour} />}
       </Suspense>
       <Toaster />

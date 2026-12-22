@@ -146,6 +146,22 @@ def run_one_shot(delay: float) -> None:
         logger.exception("roman view backfill failed")
 
 
+def run_test_email() -> None:
+    """OPS_TEST_EMAIL: one test e-mail to one address, once (ops/mail_test.py)."""
+    if not get_settings().ops_test_email:
+        return
+    try:
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.meeting_email.mailer import get_mailer
+        from smriti_backend.ops.mail_test import send_test_email
+
+        settings = get_settings()
+        outcome = send_test_email(get_sessionmaker(), get_mailer(settings), settings)
+        logger.info("TEST EMAIL %s", outcome)
+    except Exception:
+        logger.exception("test e-mail failed")
+
+
 def run_voice_check(delay: float) -> None:
     """Voice enrollment and matching checks (10.40-10.42), after `delay` seconds (the
     previous release's worker is gone by then). Numbers only in the log; may wait
@@ -375,6 +391,7 @@ def main() -> int:
     threading.Thread(target=log_asr_mix, name="asr-mix", daemon=True).start()
     threading.Thread(target=log_asr_fallbacks, name="asr-fallbacks", daemon=True).start()
     threading.Thread(target=log_voice_profiles, name="voice-profiles", daemon=True).start()
+    threading.Thread(target=run_test_email, name="test-email", daemon=True).start()
     record_cloud_llm_default()
     threading.Thread(
         target=run_one_shot, args=(settings.ops_delay_seconds,), name="ops", daemon=True

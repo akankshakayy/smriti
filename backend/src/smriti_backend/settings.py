@@ -109,6 +109,11 @@ class Settings(BaseSettings):
     smtp_from: str | None = None
     smtp_starttls: bool = True
     smtp_timeout_seconds: float = Field(default=30.0, gt=0)
+    # Whom to ask about an e-mail (its footer); empty = the meeting's owner.
+    meeting_email_contact: str | None = None
+    # One-time: send one test e-mail (no meeting content) to this address at start-up
+    # (ops/mail_test.py; once per address, audited).
+    ops_test_email: str | None = None
     # Maker-checker for making someone an admin: a different admin approves the
     # request. Off until a second approver is named.
     admin_grant_requires_approval: bool = False
@@ -816,6 +821,8 @@ class Settings(BaseSettings):
         "smtp_username",
         "smtp_password",
         "smtp_from",
+        "meeting_email_contact",
+        "ops_test_email",
         mode="before",
     )
     @classmethod
