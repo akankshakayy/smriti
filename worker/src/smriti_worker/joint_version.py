@@ -1,4 +1,4 @@
-"""A joint speaker version (plan 10.68): the voices of an existing new speaker version
+"""A joint speaker version (plan 10.66): the voices of an existing new speaker version
 (another diarizer's turns, 10.58) named for the whole meeting at once
 (`speaker_id.joint`): enrolled voices split merged speakers and merge split ones, one
 person goes to at most one voice, "unknown" is always allowed.

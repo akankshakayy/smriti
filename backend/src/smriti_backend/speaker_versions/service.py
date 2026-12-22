@@ -29,7 +29,7 @@ MATCH_STAGE = "match_candidate"  # the app's worker: open-set voice matching
 PYANNOTE = "pyannote/speaker-diarization-community-1"
 ACTIVE = ("queued", "separating", "matching")
 MEASUREMENTS = ("voice_eval", "diar_eval")
-JOINT = "joint"  # 10.68: the joint-naming method (`speaker_id.joint`)
+JOINT = "joint"  # 10.66: the joint-naming method (`speaker_id.joint`)
 
 
 def target_of(db: Session, conversation: Conversation) -> int | None:
@@ -205,7 +205,7 @@ def joint_of(db: Session, base: SpeakerVersion) -> SpeakerVersion | None:
 
 
 def request_joint(db: Session, queue: JobQueue, base: SpeakerVersion) -> SpeakerVersion:
-    """10.68: a joint version made from a ready base version's turns (read, never moved:
+    """10.66: a joint version made from a ready base version's turns (read, never moved:
     the joint version writes its own turns file)."""
     existing = joint_of(db, base)
     if existing is not None:

@@ -682,7 +682,7 @@ def joint_targets(db: Session, org: uuid.UUID, spec: str) -> list[uuid.UUID | No
 
 
 def queue_joint_version(db: Session, queue: JobQueue, cid: uuid.UUID) -> dict:
-    """10.68: a joint speaker version of this meeting, once: from its newest ready
+    """10.66: a joint speaker version of this meeting, once: from its newest ready
     diarizer version; with none, a new pyannote version first (its matching queues the
     joint one by itself). Numbers and states only."""
     from smriti_backend.speaker_versions import service as speaker_versions

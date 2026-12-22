@@ -1,4 +1,4 @@
-"""Joint speaker naming (10.68): split / merge with enrolled voices, one person per voice,
+"""Joint speaker naming (10.66): split / merge with enrolled voices, one person per voice,
 "unknown" allowed, sureness. Synthetic people and scores only."""
 
 import itertools

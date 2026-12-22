@@ -622,7 +622,7 @@ def learn(
 def version_score(
     ref: Sequence[Span], turns: Sequence[dict[str, Any]], speakers: Sequence[dict[str, Any]]
 ) -> dict[str, Any]:
-    """A speaker version's names against the key (10.68), on the key's scored lines only
+    """A speaker version's names against the key (10.66), on the key's scored lines only
     (persons and guests). Named speech is right when the key says the same enrolled
     person, wrong otherwise (another person, a person with no voiceprint, or a guest).
     Per voice: the key person holding most of its labelled speech. Numbers only."""
@@ -730,7 +730,7 @@ def handle_scoring(
     cid = uuid.UUID(payload["conversation_id"])
     number, by = payload.get("key_number"), payload.get("requested_by")
     separation(sessions, cid, number, by)
-    speaker_versions(sessions, storage, cid, number, by)  # 10.68, no model needed
+    speaker_versions(sessions, storage, cid, number, by)  # 10.66, no model needed
     matching(sessions, storage, settings, cid, number, by)
 
 

@@ -460,7 +460,7 @@ def match_candidate(payload: dict[str, Any]) -> None:
             joint_version.notify_owner(get_sessionmaker(), version_id)
         else:
             run(version_id, get_sessionmaker(), get_storage(), get_settings(), _voiceprints())
-            # 10.68: every diarizer's version gets a joint-naming companion.
+            # 10.66: every diarizer's version gets a joint-naming companion.
             if get_settings().speaker_joint_versions:
                 with get_sessionmaker().begin() as db:
                     from smriti_backend.speaker_versions.models import SpeakerVersion

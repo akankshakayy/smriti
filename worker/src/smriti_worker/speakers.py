@@ -256,7 +256,7 @@ def joint_decisions(
     scored: dict[str, tuple[dict, list]],
     rules: Rules,
 ) -> dict[str, tuple[Decision, Speech]]:
-    """10.68, once joint naming is the production default: the speakers that had enough
+    """10.66, once joint naming is the production default: the speakers that had enough
     clean speech are named together (one person per speaker, unknown allowed). The
     current speakers are people's own labels, so nothing is split or merged here."""
     from smriti_backend.speaker_id.joint import PieceScore, Voice, decide_meeting
@@ -374,7 +374,7 @@ def identify_speakers(
             logger.warning("no voice cohort yet (run the voice eval): plain scores")
         del cohort  # never kept
     decisions: dict[str, tuple[Decision, Speech]] = {}
-    scored: dict[str, tuple[dict, list]] = {}  # 10.68: label -> (whole, pieces) scores
+    scored: dict[str, tuple[dict, list]] = {}  # 10.66: label -> (whole, pieces) scores
     for label in wanted:
         heard = speech.get(label) or Speech()
         mine = {u: v for u, v in voices.items() if (label, u) not in rejected}

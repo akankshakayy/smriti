@@ -1,4 +1,4 @@
-"""Joint speaker naming for a whole meeting (plan 10.68). Pure functions, numbers and user
+"""Joint speaker naming for a whole meeting (plan 10.66). Pure functions, numbers and user
 ids only: the worker embeds the audio, this module decides.
 
 Per-voice matching (`decision.decide`) looks at one voice at a time, so two voices can

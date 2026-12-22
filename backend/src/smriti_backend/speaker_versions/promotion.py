@@ -1,4 +1,4 @@
-"""When joint speaker naming (10.68) becomes the production default.
+"""When joint speaker naming (10.66) becomes the production default.
 
 Only when BOTH:
 - `SPEAKER_JOINT_DEFAULT=true` (a person decided to switch), and

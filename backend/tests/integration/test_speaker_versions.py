@@ -275,7 +275,7 @@ def test_a_failed_host_run_fails_the_version_without_transcribing(
 def test_joint_version_splits_merges_and_names_once(
     client: TestClient, sessions: sessionmaker[Session], world: dict[str, Any]
 ) -> None:
-    """10.68: the base diarizer put Asha and Ravi in one voice (0-40 s) and split Asha
+    """10.66: the base diarizer put Asha and Ravi in one voice (0-40 s) and split Asha
     (40-60 s) into another: the joint version splits, merges and names each once."""
     import json
 

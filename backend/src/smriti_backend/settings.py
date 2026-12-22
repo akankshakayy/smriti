@@ -277,14 +277,14 @@ class Settings(BaseSettings):
     # 10.58: titles whose new speaker version (pyannote on the R730 host) is queued at
     # start-up, once (the long voice / separation measurements are stopped meanwhile).
     ops_speaker_version_meetings: str | None = None
-    # 10.68: joint speaker naming. Every diarizer's new speaker version gets a joint
+    # 10.66: joint speaker naming. Every diarizer's new speaker version gets a joint
     # companion (one person per voice, enrolled voices split and merge speakers).
     speaker_joint_versions: bool = True
     # Titles (comma-separated) and/or "latest:N" (the N newest finished meetings of the
     # operator organization) whose joint speaker version is made at start-up, once per
     # meeting: from its newest ready diarizer version, else a new pyannote one first.
     ops_joint_speaker_meetings: str | None = None
-    # 10.68: joint naming becomes the production default only when this is true AND the
+    # 10.66: joint naming becomes the production default only when this is true AND the
     # newest answer-key score of a joint version has at most SPEAKER_JOINT_MAX_WRONG_RATE
     # wrong names (refused and logged otherwise).
     speaker_joint_default: bool = False

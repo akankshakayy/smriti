@@ -28,7 +28,7 @@ class Reason(StrEnum):
     NOT_ENROLLED = "not_enrolled"  # nobody enrolled to compare with, or no voice close enough
     AMBIGUOUS = "ambiguous"  # could be A or B
     MIXED_VOICES = "mixed_voices"  # sub-segments match different people: split
-    ANOTHER_VOICE = "another_voice"  # 10.68 joint naming: that person fits another voice
+    ANOTHER_VOICE = "another_voice"  # 10.66 joint naming: that person fits another voice
 
 
 class Outcome(StrEnum):

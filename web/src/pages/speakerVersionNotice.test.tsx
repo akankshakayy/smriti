@@ -11,7 +11,7 @@ const note: AppNotification = {
   read_at: null,
 };
 
-describe("speaker version ready (10.68)", () => {
+describe("speaker version ready (10.66)", () => {
   it("says the counts and that nothing changed", () => {
     const text = notificationText(note);
     expect(text).toContain("3 named (2 sure, 1 likely)");

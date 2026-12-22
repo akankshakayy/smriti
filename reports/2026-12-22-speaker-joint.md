@@ -1,6 +1,6 @@
-# 10.68 Speaker identification v2, part 1: joint naming of a whole meeting — 2026-12-22
+# 10.66 Speaker identification v2, part 1: joint naming of a whole meeting — 2026-12-22
 
-Branch `feat/speaker-id-v2`. Plan row 10.68 (P0, new requirement of 22-Dec).
+Branch `feat/speaker-id-v2`. Plan rows 10.66 (joint assignment) and 10.51 (enrolled voices during separation); new requirement of 18-Dec, built 22-Dec.
 
 ## What it does
 
