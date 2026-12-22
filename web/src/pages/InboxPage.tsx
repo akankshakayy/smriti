@@ -153,7 +153,7 @@ export function InboxPage() {
                 <div className="inbox-text">{notificationText(n)}</div>
                 <div className="faint inbox-meta">
                   {formatDateTime(n.created_at)}
-                  {n.conversation_id && <> · <Link to={`/conversations/${n.conversation_id}`}>open the meeting</Link></>}
+                  {n.conversation_id && <> · <Link to={notificationPath(n)}>open the meeting</Link></>}
                 </div>
               </div>
               {n.read_at ? (
@@ -275,11 +275,21 @@ function ProposalRow({ proposal: p, run }: { proposal: PendingProposal; run: Run
   );
 }
 
+/** Where a notification's link goes: a new speaker version opens on the Speakers tab. */
+export function notificationPath(n: AppNotification): string {
+  const base = `/conversations/${n.conversation_id}`;
+  return n.kind === "speaker_version_ready" ? `${base}?tab=speakers&speakers=new` : base;
+}
+
 /** A notification in words, from what its payload says (never more). */
 export function notificationText(n: AppNotification): string {
   const p = n.payload;
   if (n.kind === "break_glass_started") {
     return `An administrator (${String(p.admin_username ?? "unknown")}) opened this meeting under break-glass: “${String(p.reason ?? "")}”.`;
+  }
+  if (n.kind === "speaker_version_ready") {
+    const c = (p.counts ?? {}) as Record<string, number>;
+    return `New speaker names are ready to check (joint naming): ${c.named ?? 0} named (${c.sure ?? 0} sure, ${c.likely ?? 0} likely), ${c.could_be_a_or_b ?? 0} could be A or B, ${c.unknown ?? 0} unknown. Nothing changed until you confirm.`;
   }
   if (n.kind === "confirm_speakers") {
     const labels = Array.isArray(p.speaker_labels) ? p.speaker_labels.join(", ") : "some speakers";

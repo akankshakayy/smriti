@@ -655,6 +655,52 @@ def queue_speaker_version(db: Session, queue: JobQueue, org: uuid.UUID, title: s
     }
 
 
+def joint_targets(db: Session, org: uuid.UUID, spec: str) -> list[uuid.UUID | None]:
+    """OPS_JOINT_SPEAKER_MEETINGS: titles (one match each, else None) and "latest:N"
+    (the N newest meetings of the organization whose recording is complete)."""
+    out: list[uuid.UUID | None] = []
+    for item in (t.strip() for t in spec.split(",")):
+        if not item:
+            continue
+        if item.lower().startswith("latest:"):
+            n = int(item.split(":", 1)[1])
+            out += list(
+                db.scalars(
+                    select(Conversation.id)
+                    .where(
+                        Conversation.organization_id == org,
+                        Conversation.recording_completed_at.is_not(None),
+                    )
+                    .order_by(Conversation.recording_completed_at.desc())
+                    .limit(n)
+                )
+            )
+        else:
+            found = find_meeting(db, org, item)
+            out.append(found[0] if len(found) == 1 else None)
+    return out
+
+
+def queue_joint_version(db: Session, queue: JobQueue, cid: uuid.UUID) -> dict:
+    """10.66: a joint speaker version of this meeting, once: from its newest ready
+    diarizer version; with none, a new pyannote version first (its matching queues the
+    joint one by itself). Numbers and states only."""
+    from smriti_backend.speaker_versions import service as speaker_versions
+
+    base = speaker_versions.newest_ready_base(db, cid)
+    if base is None:
+        if speaker_versions.has_active(db, cid):
+            return {"status": "speaker version on its way"}
+        conversation = db.get(Conversation, cid)
+        assert conversation is not None
+        version, state = speaker_versions.request(db, queue, conversation)
+        return {"status": f"diarizer first: {state}", "made": version is not None}
+    if speaker_versions.joint_of(db, base) is not None:
+        return {"status": "already made"}
+    speaker_versions.request_joint(db, queue, base)
+    return {"status": "queued", "base_voices": len(base.speakers or [])}
+
+
 def queue_voice_diag(db: Session, queue: JobQueue, org: uuid.UUID, title: str) -> dict:
     """10.59: the voice matching diagnosis of the meeting with this title, once (not
     while one is waiting or running, nor after it made its speaker version)."""
@@ -740,6 +786,20 @@ def run_voice_check(
         if title:
             with sessions.begin() as db:
                 _log("SPEAKER VERSION QUEUED", queue_speaker_version(db, queue, org, title))
+    from smriti_backend.speaker_versions.promotion import joint_default
+
+    if settings.speaker_joint_default or settings.ops_joint_speaker_meetings:
+        with sessions() as db:
+            allowed, why = joint_default(db, org, settings)
+            _log("SPEAKER JOINT DEFAULT", {"allowed": allowed, **why})
+    if settings.ops_joint_speaker_meetings:
+        with sessions.begin() as db:
+            for i, cid in enumerate(joint_targets(db, org, settings.ops_joint_speaker_meetings)):
+                if cid is None:
+                    _log("SPEAKER VERSION JOINT QUEUED", {"meeting": i, "matches": 0})
+                    continue
+                _log("SPEAKER VERSION JOINT QUEUED",
+                     {"meeting": i, **queue_joint_version(db, queue, cid)})  # fmt: skip
     for title in (t.strip() for t in (settings.ops_voice_diag_meetings or "").split(",")):
         if title:
             with sessions.begin() as db:
