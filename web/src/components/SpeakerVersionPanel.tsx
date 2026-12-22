@@ -50,6 +50,7 @@ const REASONS: Record<string, string> = {
   not_enrolled: "no enrolled voice close enough",
   ambiguous: "two enrolled voices are close",
   mixed_voices: "sounds like more than one person",
+  another_voice: "its closest person fits another voice better",
 };
 
 export function talkTime(seconds: number): string {
@@ -104,6 +105,7 @@ const SCORING: Record<string, string> = {
 export function matchingName(version: SpeakerVersionView): string {
   const method = version.summary.method as { name?: string } | undefined;
   if (!method?.name) return "production matching";
+  if (method.name === "joint") return "joint naming: one person per voice, enrolled voices split and merge speakers";
   const [model, prints, scoring, pre] = method.name.split("|");
   const short = model.replace(/^wespeaker_en_voxceleb_|^3dspeaker_speech_/, "").replace(/_LM$/, "");
   return [short, PRINTS[prints] ?? prints, SCORING[scoring] ?? scoring, pre === "wpe" ? "dereverberated" : null].filter(Boolean).join(" · ");

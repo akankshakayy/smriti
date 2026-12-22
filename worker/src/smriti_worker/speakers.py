@@ -57,6 +57,8 @@ from smriti_backend.speaker_id import crypto, learning
 from smriti_backend.speaker_id.decision import (
     Decision,
     Outcome,
+    Reason,
+    Rules,
     Speech,
     decide,
     overlapping,
@@ -82,6 +84,7 @@ from smriti_backend.speaker_id.models import (
     VoiceProfileUpdate,
     VoiceQuality,
 )
+from smriti_backend.speaker_versions.promotion import joint_default
 from smriti_backend.storage import Storage
 from smriti_worker import score_norm
 from smriti_worker.asr import SAMPLE_RATE
@@ -248,6 +251,44 @@ def _scores(voice: list[float] | None, voices: dict[uuid.UUID, list[float]]) -> 
     return {user: cosine(voice, print_) for user, print_ in voices.items()}
 
 
+def joint_decisions(
+    decisions: dict[str, tuple[Decision, Speech]],
+    scored: dict[str, tuple[dict, list]],
+    rules: Rules,
+) -> dict[str, tuple[Decision, Speech]]:
+    """10.68, once joint naming is the production default: the speakers that had enough
+    clean speech are named together (one person per speaker, unknown allowed). The
+    current speakers are people's own labels, so nothing is split or merged here."""
+    from smriti_backend.speaker_id.joint import PieceScore, Voice, decide_meeting
+
+    voices = []
+    for label, (whole, pieces) in scored.items():
+        parts, at = [], 0
+        for seconds, piece in pieces:
+            parts.append(PieceScore("piece", at, at + int(seconds * 1000), piece))
+            at += int(seconds * 1000)
+        voices.append(Voice(label, [], parts, whole=dict(whole)))
+    _, named, _ = decide_meeting(voices, rules, separate=False)
+    out = dict(decisions)
+    for n in named:
+        heard = decisions[n.label][1]
+        out[n.label] = (
+            Decision(
+                Outcome.SUGGESTED if n.user else Outcome.UNKNOWN,
+                None if n.user else Reason(n.reason or "not_enrolled"),
+                best_user=n.best_user,
+                best_score=n.best_score,
+                second_user=n.second_user,
+                second_score=n.second_score,
+                consistency=n.consistency,
+                threshold=n.threshold,
+                margin=n.margin,
+            ),
+            heard,
+        )
+    return out
+
+
 def identify_speakers(
     conversation_id: uuid.UUID,
     sessions: sessionmaker[Session],
@@ -333,6 +374,7 @@ def identify_speakers(
             logger.warning("no voice cohort yet (run the voice eval): plain scores")
         del cohort  # never kept
     decisions: dict[str, tuple[Decision, Speech]] = {}
+    scored: dict[str, tuple[dict, list]] = {}  # 10.68: label -> (whole, pieces) scores
     for label in wanted:
         heard = speech.get(label) or Speech()
         mine = {u: v for u, v in voices.items() if (label, u) not in rejected}
@@ -348,6 +390,12 @@ def identify_speakers(
             )
         ]
         decisions[label] = (decide(whole, pieces, heard, rules), heard)
+        scored[label] = (whole, pieces)
+    if scored and conversation is not None:
+        with sessions() as db:
+            allowed, _ = joint_default(db, conversation.organization_id, settings)
+        if allowed:
+            decisions = joint_decisions(decisions, scored, rules)
     found = [(lb, d) for lb, (d, _) in decisions.items() if d.outcome == Outcome.SUGGESTED]
     run_id = uuid.uuid4()
     with sessions.begin() as db:

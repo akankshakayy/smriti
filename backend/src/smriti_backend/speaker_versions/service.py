@@ -29,6 +29,7 @@ MATCH_STAGE = "match_candidate"  # the app's worker: open-set voice matching
 PYANNOTE = "pyannote/speaker-diarization-community-1"
 ACTIVE = ("queued", "separating", "matching")
 MEASUREMENTS = ("voice_eval", "diar_eval")
+JOINT = "joint"  # 10.68: the joint-naming method (`speaker_id.joint`)
 
 
 def target_of(db: Session, conversation: Conversation) -> int | None:
@@ -161,3 +162,84 @@ def fail(db: Session, version_id: uuid.UUID, error: str) -> None:
         version.status = "failed"
         version.error = error[:200]
         version.finished_at = datetime.now(UTC)
+
+
+def is_joint(v: SpeakerVersion) -> bool:
+    return ((v.summary or {}).get("method") or {}).get("name") == JOINT
+
+
+def has_active(db: Session, conversation_id: uuid.UUID) -> bool:
+    return (
+        db.scalars(
+            select(SpeakerVersion.id).where(
+                SpeakerVersion.conversation_id == conversation_id,
+                SpeakerVersion.status.in_(ACTIVE),
+            )
+        ).first()
+        is not None
+    )
+
+
+def newest_ready_base(db: Session, conversation_id: uuid.UUID) -> SpeakerVersion | None:
+    """The newest ready version made by a diarizer (not itself a joint version)."""
+    for v in db.scalars(
+        select(SpeakerVersion)
+        .where(SpeakerVersion.conversation_id == conversation_id, SpeakerVersion.status == "ready")
+        .order_by(SpeakerVersion.created_at.desc())
+    ):
+        if not is_joint(v):
+            return v
+    return None
+
+
+def joint_of(db: Session, base: SpeakerVersion) -> SpeakerVersion | None:
+    for v in db.scalars(
+        select(SpeakerVersion).where(
+            SpeakerVersion.conversation_id == base.conversation_id,
+            SpeakerVersion.status != "failed",
+        )
+    ):
+        if is_joint(v) and (v.summary or {}).get("base_version") == str(base.id):
+            return v
+    return None
+
+
+def request_joint(db: Session, queue: JobQueue, base: SpeakerVersion) -> SpeakerVersion:
+    """10.68: a joint version made from a ready base version's turns (read, never moved:
+    the joint version writes its own turns file)."""
+    existing = joint_of(db, base)
+    if existing is not None:
+        return existing
+    version = SpeakerVersion(
+        conversation_id=base.conversation_id,
+        model=base.model,
+        status="matching",
+        target_speakers=base.target_speakers,
+        turns_key=base.turns_key,
+        speakers=[],
+        summary={
+            "method": {"name": JOINT},
+            "base_version": str(base.id),
+            "separation": (base.summary or {}).get("separation", {}),
+        },
+    )
+    db.add(version)
+    db.flush()
+    version.job_id = queue.enqueue(
+        MATCH_STAGE,
+        {
+            "conversation_id": str(base.conversation_id),
+            "version_id": str(version.id),
+            "joint": True,
+        },
+        session=db,
+    )
+    record(
+        db,
+        actor_id=None,
+        action=AuditAction.CREATE,
+        resource_type="speaker_version",
+        resource_id=version.id,
+        details={"conversation_id": str(base.conversation_id), "method": JOINT},
+    )
+    return version

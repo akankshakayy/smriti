@@ -270,3 +270,125 @@ def test_a_failed_host_run_fails_the_version_without_transcribing(
         == 404
     )
     _ = uuid
+
+
+def test_joint_version_splits_merges_and_names_once(
+    client: TestClient, sessions: sessionmaker[Session], world: dict[str, Any]
+) -> None:
+    """10.68: the base diarizer put Asha and Ravi in one voice (0-40 s) and split Asha
+    (40-60 s) into another: the joint version splits, merges and names each once."""
+    import json
+
+    from smriti_backend.notifications.models import Notification
+    from smriti_backend.ops.voice_check import queue_joint_version
+    from smriti_backend.speaker_versions.service import JOINT, joint_of
+    from smriti_worker import joint_version
+
+    cid, store, queue = world["cid"], world["store"], world["queue"]
+    with sessions.begin() as db:
+        track = db.scalars(select(AudioTrack).where(AudioTrack.conversation_id == cid)).one()
+        store.save(track.storage_key, wav([(200, 20.0), (400, 20.0), (200, 20.0)]), overwrite=True)
+        base = SpeakerVersion(
+            conversation_id=cid, model="pyannote/speaker-diarization-community-1",
+            status="ready", speakers=[{"label": "Voice 1"}, {"label": "Voice 2"}], summary={},
+        )  # fmt: skip
+        db.add(base)
+        db.flush()
+        key = f"conversations/{cid}/speaker_versions/{base.id}.json"
+        turns = [
+            {"source": "mic", "start_ms": 0, "end_ms": 40_000, "label": "Voice 1"},
+            {"source": "mic", "start_ms": 40_000, "end_ms": 60_000, "label": "Voice 2"},
+        ]
+        store.save(key, json.dumps({"turns": turns}).encode())
+        base.turns_key = key
+        base_id = base.id
+    with sessions.begin() as db:
+        assert queue_joint_version(db, queue, cid)["status"] == "queued"
+    with sessions.begin() as db:
+        assert queue_joint_version(db, queue, cid)["status"] == "already made"
+        base = db.get(SpeakerVersion, base_id)
+        assert base is not None
+        joint = joint_of(db, base)
+        assert joint is not None and joint.status == "matching"
+        job = db.scalars(select(Job).where(Job.id == joint.job_id)).one()
+        assert job.stage == "match_candidate" and job.payload["joint"] is True
+        joint_id = joint.id
+
+    result = joint_version.run(joint_id, sessions, store, get_settings(), ToneExtractor())
+    joint_version.notify_owner(sessions, joint_id)
+    assert result is not None
+    m = result["matching"]
+    assert m["method"] == JOINT and m["splits"] == 1 and m["merges"] == 1
+    assert m["speakers"] == 2 and m["named"] == 2 and m["voices_before"] == 2
+
+    shown = client.get(f"/conversations/{cid}/speaker-versions", headers=world["owner"].headers)
+    newest = shown.json()[0]
+    assert newest["id"] == str(joint_id) and newest["summary"]["method"]["name"] == JOINT
+    names = sorted(v["name"] for v in newest["voices"])
+    assert names == ["asha", "ravi"]
+    with sessions() as db:
+        joint = db.get(SpeakerVersion, joint_id)
+        base = db.get(SpeakerVersion, base_id)
+        assert joint is not None and base is not None
+        assert joint.turns_key != base.turns_key  # its own file; the base is untouched
+        with store.open(base.turns_key) as f:
+            assert len(json.loads(f.read())["turns"]) == 2
+        with store.open(joint.turns_key) as f:
+            labels = {t["label"] for t in json.loads(f.read())["turns"]}
+        assert len(labels) == 2
+        note = db.scalars(
+            select(Notification).where(Notification.kind == "speaker_version_ready")
+        ).one()
+        assert note.user_id == world["owner"].id and note.payload["counts"]["named"] == 2
+        assert set(note.payload) == {"version_id", "counts"}  # numbers and ids only
+        # Nothing about the current speakers changed.
+        assert db.scalar(select(func.count()).select_from(SpeakerSuggestion)) == 0
+
+
+def test_joint_default_needs_the_switch_and_the_answer_key_gate(
+    sessions: sessionmaker[Session], world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from smriti_backend.answer_key.models import AnswerKeyScore
+    from smriti_backend.speaker_versions.promotion import joint_default
+
+    cid = world["cid"]
+    with sessions() as db:
+        org = db.scalars(select(Organization.id).where(Organization.is_operator.is_(True))).one()
+        assert joint_default(db, org, get_settings())[0] is False  # switch off
+    monkeypatch.setenv("SPEAKER_JOINT_DEFAULT", "true")
+    get_settings.cache_clear()
+    with sessions() as db:
+        ok, why = joint_default(db, org, get_settings())
+        assert ok is False and "no answer-key score" in why["gate"]
+    with sessions.begin() as db:
+        db.add(AnswerKeyScore(conversation_id=cid, key_number=1, kind="speaker_version",
+                              result={"method": "joint", "named_seconds": 600.0,
+                                      "wrong_rate": 0.05}))  # fmt: skip
+    with sessions() as db:
+        ok, why = joint_default(db, org, get_settings())
+        assert ok is False and why["gate"] == "too many wrong names"
+    with sessions.begin() as db:
+        db.add(AnswerKeyScore(conversation_id=cid, key_number=2, kind="speaker_version",
+                              result={"method": "joint", "named_seconds": 600.0,
+                                      "wrong_rate": 0.015}))  # fmt: skip
+    with sessions() as db:
+        ok, why = joint_default(db, org, get_settings())
+        assert ok is True and why["gate"] == "passed"
+
+
+def test_joint_targets_by_title_and_latest(
+    sessions: sessionmaker[Session], world: dict[str, Any]
+) -> None:
+    from smriti_backend.ops.voice_check import joint_targets, queue_joint_version
+
+    with sessions.begin() as db:
+        org = db.scalars(select(Organization.id).where(Organization.is_operator.is_(True))).one()
+        got = joint_targets(db, org, "2/12/26, nobody's title, latest:1")
+        assert got == [world["cid"], None, world["cid"]]
+        # No ready diarizer version yet: a pyannote one is queued first.
+        out = queue_joint_version(db, world["queue"], world["cid"])
+        assert out["status"] == "diarizer first: queued"
+    with sessions.begin() as db:
+        assert queue_joint_version(db, world["queue"], world["cid"])["status"] == (
+            "speaker version on its way"
+        )

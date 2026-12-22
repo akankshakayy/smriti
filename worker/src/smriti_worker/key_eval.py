@@ -619,6 +619,110 @@ def learn(
     return result
 
 
+def version_score(
+    ref: Sequence[Span], turns: Sequence[dict[str, Any]], speakers: Sequence[dict[str, Any]]
+) -> dict[str, Any]:
+    """A speaker version's names against the key (10.68), on the key's scored lines only
+    (persons and guests). Named speech is right when the key says the same enrolled
+    person, wrong otherwise (another person, a person with no voiceprint, or a guest).
+    Per voice: the key person holding most of its labelled speech. Numbers only."""
+    user_of = {s["label"]: s.get("user_id") for s in speakers}
+    sure = {s["label"]: s.get("sureness") for s in speakers}
+    by_source: dict[str, list[Span]] = defaultdict(list)
+    for sp in ref:
+        if sp.kind in SCORED_KINDS and sp.person is not None:
+            by_source[sp.source].append(sp)
+    enrolled_seconds = sum(
+        (sp.end_ms - sp.start_ms) / 1000 for sps in by_source.values() for sp in sps
+        if sp.person and sp.person.startswith("u:")
+    )  # fmt: skip
+    named = wrong = correct = 0.0
+    per_voice: dict[str, Counter[str]] = defaultdict(Counter)
+    for t in turns:
+        for sp in by_source.get(t["source"], []):
+            ov = (min(t["end_ms"], sp.end_ms) - max(t["start_ms"], sp.start_ms)) / 1000
+            if ov <= 0:
+                continue
+            per_voice[t["label"]][sp.person or ""] += ov
+            user = user_of.get(t["label"])
+            if user:
+                named += ov
+                if sp.person == f"u:{user}":
+                    correct += ov
+                else:
+                    wrong += ov
+    voices_named = voices_wrong = sure_wrong = 0
+    for label, people in per_voice.items():
+        user = user_of.get(label)
+        if not user:
+            continue
+        voices_named += 1
+        if people.most_common(1)[0][0] != f"u:{user}":
+            voices_wrong += 1
+            sure_wrong += sure.get(label) == "sure"
+    return {
+        "named_seconds": round(named, 1),
+        "wrong_seconds": round(wrong, 1),
+        "correct_seconds": round(correct, 1),
+        "wrong_rate": round(wrong / named, 4) if named else 0.0,
+        "enrolled_seconds": round(enrolled_seconds, 1),
+        "coverage": round(correct / enrolled_seconds, 4) if enrolled_seconds else 0.0,
+        "voices_named": voices_named,
+        "voices_wrong": voices_wrong,
+        "sure_voices_wrong": sure_wrong,
+        "voice_wrong_rate": round(voices_wrong / voices_named, 4) if voices_named else 0.0,
+    }
+
+
+def speaker_versions(
+    sessions: sessionmaker[Session],
+    storage: Storage,
+    conversation_id: uuid.UUID,
+    number: int | None,
+    requested_by: str | None = None,
+) -> list[dict[str, Any]]:
+    """Each ready speaker version of the meeting (newest 5) scored against the key; one
+    `answer_key_scores` row (kind `speaker_version`) each. The joint version's newest
+    score is what may make joint naming the production default (≤ 2% wrong)."""
+    from smriti_backend.speaker_versions.models import SpeakerVersion
+
+    with sessions() as db:
+        key = _load(db, conversation_id, number)
+        if key is None or not key.labelled:
+            return []
+        spans = key_spans(key.lines, key.labelled, _voiced(db))
+        number = key.number
+        versions = list(
+            db.scalars(
+                select(SpeakerVersion)
+                .where(
+                    SpeakerVersion.conversation_id == conversation_id,
+                    SpeakerVersion.status == "ready",
+                )
+                .order_by(SpeakerVersion.created_at.desc())
+                .limit(5)
+            )
+        )
+    out = []
+    for i, v in enumerate(versions):
+        if v.turns_key is None:
+            continue
+        with storage.open(v.turns_key) as f:
+            turns = json.loads(f.read())["turns"]
+        method = ((v.summary or {}).get("method") or {}).get("name") or "production"
+        result = {
+            "key_number": number,
+            "version_id": str(v.id),
+            "method": method,
+            **version_score(spans, turns, v.speakers or []),
+        }
+        _log("SPEAKER VERSION", {"version": i, **{k: x for k, x in result.items()
+                                                    if k != "version_id"}})  # fmt: skip
+        _store(sessions, conversation_id, number, "speaker_version", result, requested_by)
+        out.append(result)
+    return out
+
+
 def handle_scoring(
     payload: dict[str, Any], sessions: sessionmaker[Session], storage: Storage, settings: Settings
 ) -> None:
@@ -626,6 +730,7 @@ def handle_scoring(
     cid = uuid.UUID(payload["conversation_id"])
     number, by = payload.get("key_number"), payload.get("requested_by")
     separation(sessions, cid, number, by)
+    speaker_versions(sessions, storage, cid, number, by)  # 10.68, no model needed
     matching(sessions, storage, settings, cid, number, by)
 
 

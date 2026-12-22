@@ -19,6 +19,7 @@ MUTABLE: dict[str, tuple[str, str]] = {
     ),
     "dependency_update": ("Something my work waits on is done or overdue", "everyone"),
     "confirm_speakers": ("Speakers to confirm in my meetings", "everyone"),
+    "speaker_version_ready": ("New speaker names ready to check in my meetings", "everyone"),
     "invite_to_enroll": ("An invitation to record my voice", "everyone"),
     "voice_enroll_reminder": ("Reminders to record my voice", "everyone"),
     "asr_fallback": ("Transcription fell back to another recognizer", "admins"),
