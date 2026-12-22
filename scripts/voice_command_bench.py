@@ -222,7 +222,6 @@ def commands(run, clips: list) -> tuple[list[float], int]:  # noqa: ANN001
 
 
 def one_model(name: str, threads: int, real: list, english: list, hindi: list, queue) -> None:  # noqa: ANN001
-    os.environ["OMP_NUM_THREADS"] = os.environ["MKL_NUM_THREADS"] = str(threads)
     try:
         import torch
 
