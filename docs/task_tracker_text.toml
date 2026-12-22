@@ -302,7 +302,7 @@ p0 = [
 "11.8" = { notes = "Report: reports/2026-12-21-assistant-acts.md. 22 tools with the person's own permissions; every change confirmed on screen; admin changes through a second admin.", outcome = "The assistant does things for me with my own rights, and asks before changing anything", name = "Smriti Assistant acts for me, safely" }
 "11.9" = { outcome = "I can talk to the assistant and hear it answer; it asks out loud before acting", name = "Talk to the Smriti Assistant" }
 "11.10" = { notes = "Report: reports/2026-12-21-assistant-acts.md. Setup checklist and admin tools through the assistant; the consent text stays the fixed notice awaiting compliance approval (not an organization setting).", outcome = "A new organization is set up by talking to the assistant", name = "Set up a new organization with the assistant" }
-"11.11" = { notes = "Report: reports/2026-12-21-assistant-acts.md. Golden set ready: 66 help questions + 44 action requests (en/hi/Hinglish); the full real-model run stopped at the Claude usage limit (35/37 passed before it), rerun after the reset.", outcome = "The assistant's answers and actions are checked on 80+ test requests in three languages", name = "Check the assistant on test requests" }
+"11.11" = { notes = "Report: reports/2026-12-21-assistant-acts.md. 66 help questions + 44 action requests (en/hi/Hinglish); full real-model run 22-Dec: 108 of 110 passed (98.2%).", outcome = "The assistant's answers and actions are checked on 80+ test requests in three languages", name = "Check the assistant on test requests" }
 
 # Phase 12
 "12.1" = { name = "Desktop recorder app with login" }
