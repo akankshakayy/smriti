@@ -671,7 +671,7 @@ export interface SpeakerSuggestion {
 /** Why a speaker was or was not suggested (10.36): unknown is better than wrong. */
 export interface SpeakerMatch {
   outcome: "suggested" | "unknown";
-  reason: "not_enough_speech" | "too_faint" | "not_enrolled" | "ambiguous" | "mixed_voices" | null;
+  reason: "not_enough_speech" | "too_faint" | "not_enrolled" | "ambiguous" | "mixed_voices" | "another_voice" | null;
   message: string | null;
   score: number | null;
   second_score: number | null;

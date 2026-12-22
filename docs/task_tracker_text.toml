@@ -274,7 +274,7 @@ p0 = [
 "10.48" = { outcome = "Only changes that cut wrong names are live", name = "Apply the voice matching changes that cut wrong names" }
 "10.49" = { notes = "reports/2026-12-10-speaker-separation.md", outcome = "Speaker separation errors on 2/12/26 measured against the owner's corrections", name = "Measure speaker separation on 2/12/26 against the owner's corrections" }
 "10.50" = { notes = "reports/2026-12-10-labelling-mode.md; reports/2026-12-10-speaker-version-2-12-26.md", outcome = "Open diarization pipelines compared on premises with licence, speed and accuracy", name = "Compare on-prem diarization pipelines on 2/12/26" }
-"10.51" = { outcome = "Enrolled voices help separate speakers, never forcing a name", name = "Use enrolled voices to move, split and merge speakers" }
+"10.51" = { notes = "reports/2026-12-22-speaker-joint.md", outcome = "Enrolled voices help separate speakers, never forcing a name", name = "Use enrolled voices to move, split and merge speakers" }
 "10.52" = { outcome = "Speaker changes fall at pauses and sentence ends", name = "Keep sentences with one speaker unless voices overlap" }
 "10.53" = { notes = "reports/2026-12-10-speaker-separation.md", outcome = "2/12/26 re-separated with the best setup and every confirmed name kept", name = "Apply the best speaker separation and re-run 2/12/26 keeping confirmed names" }
 "10.54" = { notes = "reports/2026-12-10-labelling-mode.md", outcome = "2/12/26 can be labelled line by line on phone and laptop", name = "Label who spoke each line of a meeting, with any number of speakers" }
@@ -289,7 +289,7 @@ p0 = [
 "10.63" = { outcome = "Speakers, summary and action points can be redone without losing any decision a person made", name = "Run again: speakers, summary and action points without losing decisions" }
 "10.64" = { outcome = "Each licence-checked voice model measured on our meetings: accuracy, speed and memory", name = "Compare licence-checked voice models on the R730 server", needs = "Akanksha: label 20-30 minutes of 2/12/26 (enrolled people) in labelling mode" }
 "10.65" = { outcome = "Voiceprints learn from confirmed speech and models are combined, only where wrong names do not rise", name = "Voiceprints from confirmed speech; combine models" }
-"10.66" = { outcome = "Speakers of a meeting are named together, each person at most once, unknown when unsure", name = "Name all speakers of a meeting together" }
+"10.66" = { notes = "reports/2026-12-22-speaker-joint.md", outcome = "Speakers of a meeting are named together, each person at most once, unknown when unsure", name = "Name all speakers of a meeting together" }
 "10.67" = { name = "No \"Speaker 1 / Speaker 2\" in summaries and action points; Summarize again", outcome = "Summaries name people only when certain; owners otherwise to be confirmed; recent meetings can be refreshed", notes = "reports/2026-12-21-downloads-and-speakers.md" }
 
 # Phase 11

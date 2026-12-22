@@ -448,11 +448,28 @@ def identify_speakers(payload: dict[str, Any]) -> None:
 def match_candidate(payload: dict[str, Any]) -> None:
     """Open-set voice matching of a new speaker version's voices (10.58)."""
     from smriti_backend.speaker_versions.service import fail
+    from smriti_worker import joint_version
     from smriti_worker.speaker_version import run
 
     version_id = uuid.UUID(payload["version_id"])
     try:
-        run(version_id, get_sessionmaker(), get_storage(), get_settings(), _voiceprints())
+        if payload.get("joint"):
+            joint_version.run(
+                version_id, get_sessionmaker(), get_storage(), get_settings(), _voiceprints()
+            )
+            joint_version.notify_owner(get_sessionmaker(), version_id)
+        else:
+            run(version_id, get_sessionmaker(), get_storage(), get_settings(), _voiceprints())
+            # 10.66: every diarizer's version gets a joint-naming companion.
+            if get_settings().speaker_joint_versions:
+                with get_sessionmaker().begin() as db:
+                    from smriti_backend.speaker_versions.models import SpeakerVersion
+
+                    base = db.get(SpeakerVersion, version_id)
+                    if base is not None and base.status == "ready":
+                        from smriti_backend.speaker_versions.service import request_joint
+
+                        request_joint(db, get_job_queue(), base)
     except Exception as exc:
         with get_sessionmaker().begin() as db:
             fail(db, version_id, type(exc).__name__)

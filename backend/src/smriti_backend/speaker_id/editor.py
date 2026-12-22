@@ -57,6 +57,7 @@ MESSAGES = {
     "not_enrolled": "Unknown: does not match anyone enrolled",
     "ambiguous": "Unknown: could be {a} or {b}",
     "mixed_voices": "Unknown: mixed voices, please split",
+    "another_voice": "Unknown: the closest enrolled person fits another speaker better",
 }
 
 
