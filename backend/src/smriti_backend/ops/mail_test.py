@@ -1,9 +1,9 @@
 """One test e-mail at start-up (plan 18.6): OPS_TEST_EMAIL=<address>.
 
 The deployment has no shell, so this checks the mail account from the deployed app
-itself. The message holds no meeting content. It goes to that one address only, once per
-sending account (a failed try is repeated at the next start), and only inside the allowed
-domains. Audited as an export; the log line `TEST EMAIL {...}` holds the result and, when
+itself. The message holds no meeting content, so the one address the deployer sets may be
+outside MEETING_EMAIL_DOMAINS (28-Dec; meeting e-mails never are). Once per address and
+sending account (a failed try is repeated at the next start). Audited as an export; the log line `TEST EMAIL {...}` holds the result and, when
 it failed, the mail server's own reply, not the address.
 """
 
@@ -45,10 +45,10 @@ def send_test_email(
     sessions: sessionmaker[Session], mailer: Mailer | None, settings: Settings
 ) -> dict[str, str]:
     address = (settings.ops_test_email or "").strip()
-    domains = settings.meeting_email_domains or {(settings.google_allowed_domain or "").lower()}
     local, _, domain = address.rpartition("@")
-    if not local or any(c in address for c in ", ;\r\n") or domain.lower() not in domains:
-        return {"status": "refused", "reason": "address_not_allowed"}
+    odd = "@" in local or any(c in address for c in ", ;<>\r\n")
+    if not local or "." not in domain or odd:
+        return {"status": "refused", "reason": "not_one_address"}
     if mailer is None:
         return {"status": "not_sent", "reason": "mail_server_not_set"}
     sender = settings.smtp_from or settings.smtp_username or ""

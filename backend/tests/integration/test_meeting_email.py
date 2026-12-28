@@ -387,12 +387,15 @@ def test_the_test_email_goes_once_to_one_allowed_address(
     assert send_test_email(sessions, mailer, moved) == {"status": "already_sent"}
     del mailer.sent[1:]
     assert send_test_email(sessions, None, s)["reason"] == "mail_server_not_set"
-    for bad in ("asha@elsewhere.org", "asha@example.org, ravi@example.org", "example.org"):
+    for bad in ("asha@example.org, ravi@example.org", "asha@b@example.org", "example.org"):
         assert send_test_email(sessions, mailer, _settings(ops_test_email=bad)) == {
             "status": "refused",
-            "reason": "address_not_allowed",
+            "reason": "not_one_address",
         }
     assert len(mailer.sent) == 1
+    # It holds no meeting content, so it may go outside the meeting e-mail domains.
+    outside = _settings(ops_test_email="asha@elsewhere.org")
+    assert send_test_email(sessions, mailer, outside) == {"status": "sent"}
 
 
 def test_an_approval_after_the_sending_time_is_sent_right_away(
