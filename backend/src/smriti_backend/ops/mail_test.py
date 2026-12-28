@@ -3,8 +3,9 @@
 The deployment has no shell, so this checks the mail account from the deployed app
 itself. The message holds no meeting content, so the one address the deployer sets may be
 outside MEETING_EMAIL_DOMAINS (28-Dec; meeting e-mails never are). Once per address and
-sending account (a failed try is repeated at the next start). Audited as an export; the log line `TEST EMAIL {...}` holds the result and, when
-it failed, the mail server's own reply, not the address.
+sending account (a failed try is repeated at the next start). Audited as an export; the
+log line `TEST EMAIL {...}` holds the result and, when it failed, the mail server's own
+reply, not the address.
 """
 
 import html
