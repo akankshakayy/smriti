@@ -158,11 +158,11 @@ transcription queued. Nothing happens unless exactly one meeting matches; it run
 once (audited) and may stay set. The log shows only `ops retranscribe: <n> matching
 meeting(s)` and the meeting's id.
 
-**Meeting e-mail** (18.6): the mail server settings are in `eko-deploy.toml`; the sending
-account's Google app password is the secret `SMTP_PASSWORD`, typed by its owner in a terminal
+**Meeting e-mail** (18.6): the mail server is in `eko-deploy.toml`; the sending account is the
+secret `SMTP_USERNAME` (an eko.co.in Workspace account) and its Google app password is the secret `SMTP_PASSWORD`, typed by its owner in a terminal
 with `python scripts/eko_deploy.py mail-password` (hidden). `MEETING_EMAIL_CONTACT` is the
 footer's contact. `OPS_TEST_EMAIL` sends one test e-mail (no meeting content) to that address
-once; the log line is `TEST EMAIL`. All three are declared, so a deploy stops while one is unset.
+(any domain) once per sending account; the log line is `TEST EMAIL`. All four are declared, so a deploy stops while one is unset.
 
 `OPS_RUN_STAGES` (also a secret) queues failed or cancelled stages of one meeting again,
 e.g. `{"conversation_id": "<id>", "stages": ["summarize"]}` (the later stages follow);

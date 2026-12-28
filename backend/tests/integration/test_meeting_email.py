@@ -326,13 +326,22 @@ def test_evening_job_is_queued_once_after_the_sending_time(
     after = datetime(2026, 12, 21, 15, 35, tzinfo=UTC)  # 21:05 IST
     with sessions.begin() as db:
         assert not service.ensure_evening_job(db, get_job_queue(), s, before)
+    # No mail server at 21:00: that run does not count once there is one.
+    off = _settings(local_timezone="Asia/Kolkata", smtp_host=None)
+    with sessions.begin() as db:
+        assert service.ensure_evening_job(db, get_job_queue(), off, after)
+    with sessions.begin() as db:
+        assert not service.ensure_evening_job(db, get_job_queue(), off, after)
     with sessions.begin() as db:
         assert service.ensure_evening_job(db, get_job_queue(), s, after)
     with sessions.begin() as db:
         assert not service.ensure_evening_job(db, get_job_queue(), s, after)
     with sessions() as db:
         jobs = db.scalars(select(Job).where(Job.stage == service.STAGE)).all()
-        assert [j.payload for j in jobs] == [{"day": "2026-12-21"}]
+        assert [j.payload for j in jobs] == [
+            {"day": "2026-12-21", "mail": False},
+            {"day": "2026-12-21", "mail": True},
+        ]
     assert service.next_send_at(s, before) == datetime(2026, 12, 21, 15, 30, tzinfo=UTC)
 
 
@@ -372,10 +381,64 @@ def test_the_test_email_goes_once_to_one_allowed_address(
     assert send_test_email(sessions, mailer, s) == {"status": "already_sent"}
     assert [m.to for m in mailer.sent] == ["asha@example.org"]
     assert "meeting recorder app" in mailer.sent[0].text
+    # A new sending account is tested afresh.
+    moved = _settings(ops_test_email="asha@example.org", smtp_username="new@example.org")
+    assert send_test_email(sessions, mailer, moved) == {"status": "sent"}
+    assert send_test_email(sessions, mailer, moved) == {"status": "already_sent"}
+    del mailer.sent[1:]
     assert send_test_email(sessions, None, s)["reason"] == "mail_server_not_set"
-    for bad in ("asha@elsewhere.org", "asha@example.org, ravi@example.org", "example.org"):
+    for bad in ("asha@example.org, ravi@example.org", "asha@b@example.org", "example.org"):
         assert send_test_email(sessions, mailer, _settings(ops_test_email=bad)) == {
             "status": "refused",
-            "reason": "address_not_allowed",
+            "reason": "not_one_address",
         }
     assert len(mailer.sent) == 1
+    # It holds no meeting content, so it may go outside the meeting e-mail domains.
+    outside = _settings(ops_test_email="asha@elsewhere.org")
+    assert send_test_email(sessions, mailer, outside) == {"status": "sent"}
+
+
+def test_an_approval_after_the_sending_time_is_sent_right_away(
+    client: TestClient,
+    sessions: sessionmaker[Session],
+    make_actor: MakeActor,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from smriti_backend.jobs.models import Job
+
+    def late_jobs() -> list[dict]:
+        with sessions() as db:
+            jobs = db.scalars(select(Job).where(Job.stage == service.STAGE)).all()
+            return [j.payload for j in jobs]
+
+    alice = make_actor("alice")
+    a, b, c = (summarized(sessions, alice, t) for t in ("Alpha", "Beta", "Gamma"))
+    s = _settings(meeting_email_time="00:00")  # always past it
+    monkeypatch.setattr(email_router, "get_settings", lambda: s)
+    monkeypatch.setattr(service, "past_send_time", lambda *_: False)
+    add_recipient(client, alice, "team@example.org")
+    h = alice.headers
+
+    # Before the sending time: it waits for the evening.
+    r = client.put(f"/conversations/{a}/email", json={"send": True}, headers=h).json()
+    assert r["sending_now"] is False and late_jobs() == []
+
+    # After it: a no sends nothing; one approved meeting goes at once.
+    monkeypatch.setattr(service, "past_send_time", lambda *_: True)
+    r = client.put(f"/conversations/{a}/email", json={"send": False}, headers=h).json()
+    assert r["sending_now"] is False and late_jobs() == []
+    r = client.put(f"/conversations/{b}/email", json={"send": True}, headers=h).json()
+    assert r["sending_now"] is True
+    assert late_jobs() == [{"user_id": str(alice.id), "late": True}]
+
+    # A second one while the first still waits: ask for the grouping, which then sends.
+    r = client.put(f"/conversations/{c}/email", json={"send": True}, headers=h).json()
+    assert r["sending_now"] is False and len(late_jobs()) == 1
+    client.put("/me/meeting-emails/grouping", json={"groups": [[str(b), str(c)]]}, headers=h)
+    assert len(late_jobs()) == 2
+
+    # Two jobs may run for the same evening: each meeting still goes out once.
+    mailer = FakeMailer()
+    assert send(sessions, alice, mailer, s).meetings == 2
+    assert send(sessions, alice, mailer, s).meetings == 0
+    assert len(mailer.sent) == 1 and "Alpha" not in mailer.sent[0].text

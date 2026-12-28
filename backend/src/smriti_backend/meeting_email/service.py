@@ -26,7 +26,7 @@ from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import String, cast, select, update
+from sqlalchemy import String, cast, func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.access.query import restrict_to_accessible
@@ -105,16 +105,32 @@ def ensure_evening_job(
     db: Session, queue: JobQueue, settings: Settings, now: datetime | None = None
 ) -> bool:
     """Queue today's evening job once it is past the sending time (the caller
-    commits; called every minute by the worker). True if one was queued."""
+    commits; called every minute by the worker). True if one was queued. A run that had
+    no mail server does not count once there is one: today's approved meetings still go
+    out today."""
     if not settings.meeting_email_enabled or not past_send_time(settings, now):
         return False
     day = (now or datetime.now(UTC)).astimezone(_zone(settings)).date().isoformat()
-    exists = db.scalars(
-        select(Job.id).where(Job.stage == STAGE, cast(Job.payload["day"].astext, String) == day)
-    ).first()
-    if exists:
+    mail = settings.smtp_configured
+    done = select(Job.id).where(Job.stage == STAGE, cast(Job.payload["day"].astext, String) == day)
+    if mail:
+        done = done.where(Job.payload["mail"].astext == "true")
+    if db.scalars(done).first():
         return False
-    queue.enqueue(STAGE, {"day": day}, session=db)
+    queue.enqueue(STAGE, {"day": day, "mail": mail}, session=db)
+    return True
+
+
+def send_now_if_late(db: Session, queue: JobQueue, user: User, settings: Settings) -> bool:
+    """After an owner's yes (or grouping): once today's sending time has passed, their
+    approved meetings go out right away instead of tomorrow (the caller commits). Not
+    while two or more still wait for their grouping: choosing it sends them."""
+    if not settings.meeting_email_enabled or not past_send_time(settings):
+        return False
+    rows = waiting(db, user.id)
+    if not rows or needs_grouping(rows):
+        return False
+    queue.enqueue(STAGE, {"user_id": str(user.id), "late": True}, session=db)
     return True
 
 
@@ -507,6 +523,9 @@ def send_for_user(db: Session, user: User, mailer: Mailer | None, settings: Sett
     """Send this owner's approved meetings now, as they grouped them (the caller
     commits; each group's result is flushed as it goes)."""
     result = SendResult()
+    # One send at a time per owner: a late approval's job and the evening job may meet,
+    # and the second must see what the first already sent.
+    db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"meeting_email:{user.id}"))))
     rows = waiting(db, user.id)
     if not rows:
         return result

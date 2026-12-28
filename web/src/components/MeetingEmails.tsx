@@ -63,8 +63,8 @@ function AskedRow({ item, recipients, onDecided }: {
   async function decide(send: boolean) {
     setBusy(true);
     try {
-      await api.decideConversationEmail(item.conversation_id, send, send ? [...chosen] : undefined);
-      toast(send ? "It goes in tonight's e-mail." : "It won't be e-mailed.");
+      const saved = await api.decideConversationEmail(item.conversation_id, send, send ? [...chosen] : undefined);
+      toast(!send ? "It won't be e-mailed." : saved.sending_now ? "Approved: it is being sent now." : "Approved for the daily e-mail.");
       onDecided();
     } catch (err) {
       toastError(err, "Couldn't save the decision");
@@ -193,7 +193,7 @@ export function MeetingEmailInbox() {
       </h2>
       <p className="faint">
         Approved meetings are e-mailed at {data.send_time} each day (next: {time}). Each recipient gets only the meetings you
-        chose for them.
+        chose for them. A meeting you approve after {data.send_time} is sent right away.
       </p>
       {!data.mail_ready && (
         <p className="sun-text" role="status">No mail server is set up yet: approved meetings wait until one is.</p>
@@ -229,9 +229,10 @@ export function MeetingEmailCard({ conversationId }: { conversationId: string })
   async function save(send: boolean) {
     setBusy(true);
     try {
-      setFresh(await api.decideConversationEmail(conversationId, send, send ? [...picked] : undefined));
+      const saved = await api.decideConversationEmail(conversationId, send, send ? [...picked] : undefined);
+      setFresh(saved);
       setChosen(undefined);
-      toast(send ? "It goes in the next daily e-mail." : "It won't be e-mailed.");
+      toast(!send ? "It won't be e-mailed." : saved.sending_now ? "Approved: it is being sent now." : "Approved for the daily e-mail.");
     } catch (err) {
       toastError(err, "Couldn't save");
     } finally {
@@ -250,7 +251,9 @@ export function MeetingEmailCard({ conversationId }: { conversationId: string })
         <>
           <p className="muted">
             {on
-              ? `This meeting's summary and action points go out ${formatDateTime(data.next_send_at)}.`
+              ? data.sending_now
+                ? "This meeting's summary and action points are being sent now."
+                : `This meeting's summary and action points go out ${formatDateTime(data.next_send_at)}.`
               : "Send this meeting's summary and action points in the next daily e-mail?"}
           </p>
           <RecipientPicker recipients={data.recipients} chosen={picked} onChange={setChosen} name="this meeting" />

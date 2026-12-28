@@ -964,6 +964,8 @@ export interface MeetingEmailOverview {
 
 /** GET /conversations/{id}/email */
 export interface ConversationEmail {
+  /** Approved after today's sending time: being sent right away. */
+  sending_now?: boolean;
   enabled: boolean;
   can_decide: boolean;
   state: MeetingEmailState | null;

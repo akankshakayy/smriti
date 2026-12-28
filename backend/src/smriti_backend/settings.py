@@ -112,7 +112,7 @@ class Settings(BaseSettings):
     # Whom to ask about an e-mail (its footer); empty = the meeting's owner.
     meeting_email_contact: str | None = None
     # One-time: send one test e-mail (no meeting content) to this address at start-up
-    # (ops/mail_test.py; once per address, audited).
+    # (ops/mail_test.py; once per address and sending account, audited).
     ops_test_email: str | None = None
     # Maker-checker for making someone an admin: a different admin approves the
     # request. Off until a second approver is named.
