@@ -381,6 +381,11 @@ def test_the_test_email_goes_once_to_one_allowed_address(
     assert send_test_email(sessions, mailer, s) == {"status": "already_sent"}
     assert [m.to for m in mailer.sent] == ["asha@example.org"]
     assert "meeting recorder app" in mailer.sent[0].text
+    # A new sending account is tested afresh.
+    moved = _settings(ops_test_email="asha@example.org", smtp_username="new@example.org")
+    assert send_test_email(sessions, mailer, moved) == {"status": "sent"}
+    assert send_test_email(sessions, mailer, moved) == {"status": "already_sent"}
+    del mailer.sent[1:]
     assert send_test_email(sessions, None, s)["reason"] == "mail_server_not_set"
     for bad in ("asha@elsewhere.org", "asha@example.org, ravi@example.org", "example.org"):
         assert send_test_email(sessions, mailer, _settings(ops_test_email=bad)) == {

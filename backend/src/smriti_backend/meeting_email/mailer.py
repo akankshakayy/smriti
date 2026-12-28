@@ -4,6 +4,7 @@
 e-mails then wait). Tests use `meeting_email.testing.FakeMailer`.
 """
 
+import re
 import smtplib
 import ssl
 from dataclasses import dataclass
@@ -23,11 +24,20 @@ class OutgoingEmail:
 
 
 class MailError(Exception):
-    """Sending failed. `error_type` names the kind (never the address or text)."""
+    """Sending failed. `error_type` names the kind (never the address or text);
+    `server_reply` is what the mail server answered, with any address removed."""
 
-    def __init__(self, error_type: str) -> None:
+    def __init__(self, error_type: str, server_reply: str | None = None) -> None:
         super().__init__(error_type)
         self.error_type = error_type
+        self.server_reply = server_reply
+
+
+def server_reply(code: int, text: bytes | str) -> str:
+    """The mail server's own words on one line, e.g. "535 5.7.8 Username and ..."."""
+    said = text.decode("utf-8", "replace") if isinstance(text, bytes) else str(text)
+    said = re.sub(r"[^\s<>]+@[^\s<>]+", "[address]", " ".join(said.split()))
+    return f"{code} {said}"[:500]
 
 
 class Mailer(Protocol):
@@ -60,9 +70,16 @@ class SmtpMailer:
                     smtp.login(s.smtp_username, s.smtp_password.get_secret_value())
                 smtp.send_message(msg)
         except smtplib.SMTPAuthenticationError as exc:
-            raise MailError("smtp_auth_failed") from exc
+            raise MailError(
+                "smtp_auth_failed", server_reply(exc.smtp_code, exc.smtp_error)
+            ) from exc
         except smtplib.SMTPRecipientsRefused as exc:
-            raise MailError("recipient_refused") from exc
+            code, said = next(iter(exc.recipients.values()), (0, b""))
+            raise MailError("recipient_refused", server_reply(code, said)) from exc
+        except smtplib.SMTPResponseException as exc:
+            raise MailError(
+                type(exc).__name__, server_reply(exc.smtp_code, exc.smtp_error)
+            ) from exc
         except (smtplib.SMTPException, OSError) as exc:
             raise MailError(type(exc).__name__) from exc
 

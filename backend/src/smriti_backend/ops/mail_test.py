@@ -1,9 +1,10 @@
 """One test e-mail at start-up (plan 18.6): OPS_TEST_EMAIL=<address>.
 
 The deployment has no shell, so this checks the mail account from the deployed app
-itself. The message holds no meeting content. It goes to that one address only, once
-(a failed try is repeated at the next start), and only inside the allowed domains.
-Audited as an export; the log line `TEST EMAIL {...}` holds the result, not the address.
+itself. The message holds no meeting content. It goes to that one address only, once per
+sending account (a failed try is repeated at the next start), and only inside the allowed
+domains. Audited as an export; the log line `TEST EMAIL {...}` holds the result and, when
+it failed, the mail server's own reply, not the address.
 """
 
 import html
@@ -50,12 +51,14 @@ def send_test_email(
         return {"status": "refused", "reason": "address_not_allowed"}
     if mailer is None:
         return {"status": "not_sent", "reason": "mail_server_not_set"}
+    sender = settings.smtp_from or settings.smtp_username or ""
     with sessions.begin() as db:
         if db.scalars(
             select(AuditLog.id).where(
                 AuditLog.resource_type == RESOURCE,
                 AuditLog.outcome == AuditOutcome.SUCCESS,
                 AuditLog.details["address"].astext == address,
+                AuditLog.details["sender"].astext == sender,
             )
         ).first():
             return {"status": "already_sent"}
@@ -64,12 +67,14 @@ def send_test_email(
             mailer.send(_message(address, settings))
         except MailError as exc:
             result = {"status": "failed", "reason": exc.error_type}
+            if exc.server_reply:
+                result["server_reply"] = exc.server_reply
         record(
             db,
             actor_id=None,
             action=AuditAction.EXPORT,
             resource_type=RESOURCE,
             outcome=AuditOutcome.SUCCESS if result["status"] == "sent" else AuditOutcome.FAILED,
-            details={"address": address, **result},
+            details={"address": address, "sender": sender, **result},
         )
     return result
