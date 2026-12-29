@@ -120,7 +120,9 @@ def load_decided(db: Session, conversation_id: uuid.UUID) -> Decided:
             select(SpeakerName.speaker_label).where(SpeakerName.conversation_id == conversation_id)
         )
     )
-    decided = named | {lb for lb, e in newest.items() if e.kind != SpeakerEditKind.UNKNOWN}
+    # Clustering may change these again: nobody knows them, or they are several people.
+    undecided = (SpeakerEditKind.UNKNOWN, SpeakerEditKind.MIXED)
+    decided = named | {lb for lb, e in newest.items() if e.kind not in undecided}
     decided.discard(MIC_LABEL)
     out.labels = decided
     for s in segments:

@@ -106,9 +106,9 @@ class SpeakerOut(BaseModel):
     source: str | None
     lines: int
     seconds: float
-    # confirmed | not_enrolled | unknown | unconfirmed | me ("Me": the person who
-    # recorded). not_enrolled: a real person with no voiceprint (10.43), maybe named
-    # for this meeting only.
+    # confirmed | not_enrolled | mixed (two people, 10.74) | unknown | unconfirmed |
+    # me ("Me": the person who recorded). not_enrolled: a real person with no voiceprint
+    # (10.43), maybe named for this meeting only.
     state: str
     name: str | None
     user_id: uuid.UUID | None
@@ -220,6 +220,8 @@ def _editor_view(db: Session, conversation: Conversation) -> EditorOut:
             state = "me"
         elif last_edit.get(label) == SpeakerEditKind.NOT_ENROLLED:
             state = "not_enrolled"  # a real person with no voiceprint (10.43)
+        elif last_edit.get(label) == SpeakerEditKind.MIXED:
+            state = "mixed"
         elif named is not None:
             state = "confirmed"
         elif last_edit.get(label) == SpeakerEditKind.UNKNOWN:

@@ -323,6 +323,9 @@ class SpeakerEditKind(StrEnum):
     # A real person who has no voiceprint (10.43; optionally named for this meeting
     # only, 10.47). Never matched again, never given a voiceprint.
     NOT_ENROLLED = "not_enrolled"
+    # More than one person under this label (10.74): never named, matched or learned from
+    # until the meeting is separated again.
+    MIXED = "mixed"
 
 
 class SpeakerEdit(OrgScoped, Base):

@@ -51,6 +51,7 @@ import type {
   MyPreferences,
   Attendee,
   AttendeeInput,
+  SpeakerClips,
   SpeakerEditorView,
   VoiceConsent,
   VoiceEnrollmentOverview,
@@ -503,6 +504,12 @@ export const markSpeakerNotEnrolled = (id: string, label: string, displayName: s
 /** 10.47: tell the organization's admins that a typed name keeps coming back without a voiceprint. */
 export const suggestEnrollInvite = (id: string, label: string) =>
   request<{ meetings: number; notified: number; already: boolean }>(speakerUrl(id, label, "invite-suggestion"), { method: "POST" });
+
+/** Two people (or more) under one label (10.74): not named until separated again. */
+export const markSpeakerMixed = (id: string, label: string) =>
+  request<SpeakerEditorView>(speakerUrl(id, label, "mixed"), { method: "POST" });
+
+export const getSpeakerClips = (id: string) => request<SpeakerClips>(`/conversations/${id}/speaker-clips`);
 
 /** Split speaker (10.20): the chosen lines become one new speaker. */
 export const splitSpeaker = (id: string, label: string, segmentIds: string[]) =>

@@ -54,6 +54,7 @@ from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.recordings.parts import current_audio
 from smriti_backend.settings import Settings
 from smriti_backend.speaker_id import crypto, learning
+from smriti_backend.speaker_id.confirm import ask_owner
 from smriti_backend.speaker_id.decision import (
     Decision,
     Outcome,
@@ -289,6 +290,14 @@ def joint_decisions(
     return out
 
 
+# Marked unknown, a person with no voiceprint (10.43), or two people mixed (10.74).
+NEVER_MATCHED = (
+    SpeakerEditKind.UNKNOWN,
+    SpeakerEditKind.NOT_ENROLLED,
+    SpeakerEditKind.MIXED,
+)
+
+
 def identify_speakers(
     conversation_id: uuid.UUID,
     sessions: sessionmaker[Session],
@@ -341,7 +350,7 @@ def identify_speakers(
                 if lb
                 and lb != MIC_LABEL  # the person recording, never matched
                 and lb not in named
-                and last_edit.get(lb) not in (SpeakerEditKind.UNKNOWN, SpeakerEditKind.NOT_ENROLLED)
+                and last_edit.get(lb) not in NEVER_MATCHED
             }
         )
         audio = SpeakerAudio(db, storage, conversation_id)
@@ -469,6 +478,9 @@ def identify_speakers(
                 "score_norm": norm,
             },
         )
+        db.flush()
+        if (meeting := db.get(Conversation, conversation_id)) is not None:
+            ask_owner(db, meeting, transcript_id)  # 10.74: confirm speakers
     logger.info(
         "conversation %s: %d of %d speakers suggested, unknown %s (compared with %d "
         "enrolled, %s, threshold %.2f, margin %.2f)",

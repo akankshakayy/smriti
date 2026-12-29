@@ -1527,3 +1527,85 @@ def test_score_normalization_uses_a_public_cohort_and_keeps_no_voice(
         assert db.scalar(select(func.count()).select_from(VoiceProfile)) == profiles_before
     # Asha's voice is clearly hers on the normalized scale too.
     assert found == 1
+
+
+# --- Confirm speakers (10.74) -------------------------------------------------------------
+
+
+def test_the_owner_is_asked_once_per_fresh_meeting(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    from datetime import timedelta
+
+    from smriti_backend.conversations.models import Conversation
+    from smriti_backend.notifications.models import Notification
+
+    cid = world["cid"]
+
+    def asked() -> list[Notification]:
+        with sessions() as db:
+            return list(
+                db.scalars(select(Notification).where(Notification.kind == "speakers_to_confirm"))
+            )
+
+    def finished(ago: timedelta) -> None:
+        with sessions.begin() as db:
+            db.get(Conversation, cid).recording_completed_at = datetime.now(UTC) - ago  # type: ignore[union-attr]
+
+    finished(timedelta(days=5))  # matching run again on an old meeting asks nobody
+    identify(sessions, storage, cid)
+    assert asked() == []
+    finished(timedelta(minutes=5))
+    identify(sessions, storage, cid)
+    identify(sessions, storage, cid)
+    [n] = asked()
+    assert n.user_id == world["owner"].id
+    assert (n.payload["speakers"], n.payload["suggested"]) == (3, 1)
+
+
+def test_clips_are_times_only_and_for_editors(client: TestClient, world: dict[str, Any]) -> None:
+    url = f"/conversations/{world['cid']}/speaker-clips"
+    r = client.get(url, headers=world["editor"].headers)
+    assert r.status_code == 200, r.text
+    assert set(r.json()) == {"Speaker 1", "Speaker 2", "Speaker 3"}
+    assert len(r.json()["Speaker 1"]) == 2  # one in each of the two lines
+    for clip in r.json()["Speaker 1"]:
+        assert set(clip) == {"source", "start_ms", "end_ms"}
+        assert 0 < clip["end_ms"] - clip["start_ms"] <= 8000
+    assert client.get(url, headers=world["viewer"].headers).status_code == 403
+    assert client.get(url, headers=world["outsider"].headers).status_code == 404
+
+
+def test_two_people_mixed_is_never_named_learned_or_kept(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    from smriti_worker.keep_decided import load_decided
+
+    cid, headers = world["cid"], world["editor"].headers
+    assert identify(sessions, storage, cid) == 1
+    r = client.post(f"/conversations/{cid}/speakers/Speaker 1/mixed", headers=headers)
+    assert r.status_code == 200, r.text
+    one = speaker(r.json(), "Speaker 1")
+    assert (one["state"], one["name"], one["suggestion"]) == ("mixed", None, None)
+    client.post(
+        f"/conversations/{cid}/speakers/Speaker 2/not-enrolled",
+        json={"display_name": None},
+        headers=headers,
+    )
+    assert identify(sessions, storage, cid) == 0  # not matched again
+    with sessions() as db:
+        s = db.scalars(select(SpeakerSuggestion)).one()
+        assert (s.status, s.outcome) == (SuggestionStatus.SUPERSEDED, None)
+        assert db.scalars(select(SpeakerNegativeExample)).all() == []
+        # Separating again may change the mixed speaker, not the decided one.
+        assert load_decided(db, cid).labels == {"Speaker 2"}
+    viewer = client.post(
+        f"/conversations/{cid}/speakers/Speaker 3/mixed", headers=world["viewer"].headers
+    )
+    assert viewer.status_code == 403

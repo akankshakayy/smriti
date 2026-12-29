@@ -689,7 +689,7 @@ export interface EditorSpeaker {
   lines: number;
   seconds: number;
   /** not_enrolled: a real person with no voiceprint (10.43), maybe named for this meeting only. */
-  state: "confirmed" | "not_enrolled" | "unknown" | "unconfirmed" | "me";
+  state: "confirmed" | "not_enrolled" | "mixed" | "unknown" | "unconfirmed" | "me";
   name: string | null;
   user_id: string | null;
   /** A confirmed Smriti user who has a voiceprint; null when no user is named. */
@@ -702,6 +702,9 @@ export interface EditorSpeaker {
   merge_with: string[];
   match?: SpeakerMatch | null;
 }
+
+/** Where to listen for each speaker (10.74): times only. */
+export type SpeakerClips = Record<string, { source: TrackSource; start_ms: number; end_ms: number }[]>;
 
 export interface SpeakerEditorView {
   conversation_id: string;

@@ -54,6 +54,7 @@ const MeetingMetricsView = lazy(() => import("../components/MeetingMetrics").the
 const SummarizeAgainButton = lazy(() => import("../components/SummarizeAgain").then((m) => ({ default: m.SummarizeAgainButton })));
 const MeetingDownloads = lazy(() => import("../components/MeetingDownloads").then((m) => ({ default: m.MeetingDownloads })));
 // Other tabs and the cards below the transcript: after the first view (14.21 budget).
+const ConfirmSpeakers = lazy(() => import("../components/ConfirmSpeakers").then((m) => ({ default: m.ConfirmSpeakers })));
 const SpeakerEditor = lazy(() => import("../components/SpeakerEditor").then((m) => ({ default: m.SpeakerEditor })));
 const SpeakerVersionPanel = lazy(() => import("../components/SpeakerVersionPanel").then((m) => ({ default: m.SpeakerVersionPanel })));
 const AttendeesPanel = lazy(() => import("../components/AttendeesPanel").then((m) => ({ default: m.AttendeesPanel })));
@@ -525,8 +526,11 @@ export function ConversationPage() {
                 {shownVersion && speakerView === "new" ? (
                   <SpeakerVersionPanel conversationId={c.id} version={shownVersion} canPlay={canEdit} />
                 ) : (
+                  <>
+                  {canEdit && <ConfirmSpeakers conversationId={c.id} view={speakers} onChange={onSpeakers} onReidentify={() => void reloadAll()} />}
                   <SpeakerEditor conversationId={c.id} view={speakers} canEdit={canEdit} onChange={onSpeakers} ownerName={ownerName}
                                  lines={segments.data ?? []} onReidentify={() => void reloadAll()} />
+                  </>
                 )}
               </section>
               <AttendeesPanel conversationId={c.id} attendees={speakers.attendees} canEdit={canEdit}
