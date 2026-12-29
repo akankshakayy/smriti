@@ -47,7 +47,10 @@ TRANSLIT_STAGE = "transliterate"
 # Another diarizer's speakers on the host (10.58, `speaker_versions`): a new speaker
 # version next to the current one.
 DIARIZE_STAGE = "diarize_candidate"
-REMOTE_STAGES = (REMOTE_STAGE, EVAL_STAGE, TRANSLIT_STAGE, DIARIZE_STAGE)
+# The same, separated as live meetings are today (10.72).
+LIVE_SEPARATION_STAGE = "separate_live"
+DIARIZE_STAGES = (DIARIZE_STAGE, LIVE_SEPARATION_STAGE)
+REMOTE_STAGES = (REMOTE_STAGE, EVAL_STAGE, TRANSLIT_STAGE, *DIARIZE_STAGES)
 INGEST_STAGE = "ingest_transcription"
 TOKEN_NAME = "indic-worker"
 

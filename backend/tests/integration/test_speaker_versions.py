@@ -167,7 +167,12 @@ def test_new_speaker_version_end_to_end(
     with sessions.begin() as db:
         org = db.scalars(select(Organization.id).where(Organization.is_operator.is_(True))).one()
         out = queue_speaker_version(db, queue, org, "2/12/26")
-    assert out == {"status": "queued", "target_speakers": 3, "measurements_stopped": 1}
+    assert out == {
+        "status": "queued",
+        "target_speakers": 3,
+        "model": "pyannote/speaker-diarization-community-1",
+        "measurements_stopped": 1,
+    }
     with sessions.begin() as db:  # once only
         assert queue_speaker_version(db, queue, org, "2/12/26")["status"] == "already on its way"
 
@@ -427,3 +432,24 @@ def test_time_left_comes_from_earlier_versions(sessions: sessionmaker[Session]) 
         assert (expected - began).total_seconds() == 1800
         now.status = "matching"
         assert timing(db, now) == (began, None)
+
+
+def test_a_version_as_live_meetings_are_separated_has_its_own_stage(
+    sessions: sessionmaker[Session],
+) -> None:
+    """10.72: the pyannote runner never claims it, and it can wait beside a pyannote one."""
+    from smriti_backend.auth.service import create_local_user
+    from smriti_backend.remote_asr.service import REMOTE_STAGES
+    from smriti_backend.speaker_versions import service
+
+    queue = PostgresJobQueue(sessions, default_max_attempts=3, retry_backoff_seconds=1)
+    with sessions.begin() as db:
+        user = create_local_user(db, username="live-sep", password="x" * 12)
+        c = Conversation(title="T", owner_id=user.id, meeting_type=MeetingType.IN_ROOM)
+        db.add(c)
+        db.flush()
+        service.request(db, queue, c)
+        version, state = service.request(db, queue, c, model=service.LIVE)
+        assert version is not None and state == "queued"
+        stages = set(db.scalars(select(Job.stage).where(Job.conversation_id == c.id)))
+    assert stages == {"diarize_candidate", "separate_live"} <= set(REMOTE_STAGES)

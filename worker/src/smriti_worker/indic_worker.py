@@ -170,6 +170,14 @@ class Client:
         )
         r.raise_for_status()
 
+    def diarization(self, job: Job, model: str, turns: dict, metrics: dict) -> None:
+        """A new speaker version's turns (10.72): times and speaker numbers only."""
+        r = self._http.post(
+            f"{API}/jobs/{job.id}/diarization",
+            json={"lease_token": job.lease, "model": model, "turns": turns, "metrics": metrics},
+        )
+        r.raise_for_status()
+
     def fail(self, job: Job, error: str, retryable: bool) -> None:
         self._http.post(
             f"{API}/jobs/{job.id}/fail",

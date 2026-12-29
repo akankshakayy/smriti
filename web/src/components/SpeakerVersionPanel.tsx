@@ -23,7 +23,7 @@ export function talkTime(seconds: number): string {
 }
 
 function modelName(model: string): string {
-  return model.includes("community-1") ? "pyannote community-1" : model.split("/").pop() ?? model;
+  return model.includes("community-1") ? "pyannote community-1" : model.includes("live-cam") ? "today's live separation" : model.split("/").pop() ?? model;
 }
 
 export function Sureness({ voice }: { voice: VersionVoice }) {

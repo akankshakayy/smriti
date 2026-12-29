@@ -1,7 +1,7 @@
 /** Labelling mode (plans 10.54-10.57): who spoke each line, line by line, on phone and
  *  laptop. Any number of speakers; guests are numbered for this meeting only. Every
  *  save is a new version of the meeting's answer key (autosaved). */
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -1020,7 +1020,7 @@ function ScoresPanel({ id, runs, runsError, busy, onRetry, onClose }: {
   const scores = useAsync(() => keyApi.getKeyScores(id), [id, finished]);
   const titles: Record<KeyScore["kind"], string> = {
     separation: "Speaker separation", matching: "Voice matching", learning: "Learning",
-    speaker_version: "New speaker version", voiceprints: "Voiceprints before and after learning",
+    speaker_version: "New speaker version", voiceprints: "Voiceprints before and after learning", audio: "How well the speech can be heard",
   };
   return (
     <Modal title="Scores on the fully labelled stretches" onClose={onClose}>
@@ -1043,12 +1043,37 @@ function ScoresPanel({ id, runs, runsError, busy, onRetry, onClose }: {
               <h3 className="picker-head">
                 {titles[s.kind]} · key v{s.key_number} · {new Date(s.created_at).toLocaleString()}
               </h3>
-              {s.kind === "voiceprints" ? <VoiceprintCheck result={s.result as unknown as CheckResult} /> : <ScoreLines score={s} />}
+              {s.kind === "audio" ? <AudioFacts result={s.result as unknown as AudioResult} /> : s.kind === "voiceprints" ? <VoiceprintCheck result={s.result as unknown as CheckResult} /> : <ScoreLines score={s} />}
             </section>
           ))}
         </div>
       )}
     </Modal>
+  );
+}
+
+type AudioResult = {
+  blocks: { from_minute: number; source: string; people: { person: string; seconds: number; above_noise_db: number; missed_seconds: number }[] }[];
+};
+
+/** 10.72: how far each person's speech is above the room's noise, and what was missed. */
+function AudioFacts({ result }: { result: AudioResult }) {
+  return (
+    <div className="stack">
+      {result.blocks.map((b, n) => (
+        <div key={n}>
+          <strong>Minutes {b.from_minute}–{b.from_minute + 5}</strong>
+          <dl className="score-list">
+            {b.people.map((p) => (
+              <Fragment key={p.person}>
+                <dt>Person {p.person.slice(1)}, {Math.round(p.seconds)} s of speech</dt>
+                <dd>{Math.round(p.above_noise_db)} dB above noise, {Math.round(p.missed_seconds)} s missed</dd>
+              </Fragment>
+            ))}
+          </dl>
+        </div>
+      ))}
+    </div>
   );
 }
 

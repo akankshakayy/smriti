@@ -361,3 +361,24 @@ def test_a_trial_is_right_wrong_unsure_or_unknown() -> None:
     assert classify({a: 0.8, b: 0.75}, f"u:{a}", 0.65, 0.1) == "could_be_a_or_b"
     assert classify({a: 0.6, b: 0.2}, f"u:{a}", 0.65, 0.1) == "unknown"
     assert classify({}, f"u:{a}", 0.65, 0.1) == "unknown"
+
+
+def test_audio_facts_name_nobody_and_find_missed_speech(
+    sessions: sessionmaker[Session], tmp_path: Path, setup: Settings
+) -> None:
+    """10.72: how it was recorded, and per person how loud and how much was missed."""
+    from sqlalchemy import delete
+
+    from smriti_worker.key_audio import audio
+
+    storage = LocalFileStorage(tmp_path / "s")
+    cid, a = build(sessions, storage, setup, [200, 400, 200], ["A", "g1", "A"])
+    with sessions.begin() as db:
+        db.execute(delete(TranscriptSegment).where(TranscriptSegment.speaker_label == "Speaker g1"))
+    result = audio(sessions, storage, setup, cid, None, None)
+    assert result is not None and str(a) not in str(result)
+    [track] = result["recording"]
+    assert track["container"] == "wav" and track["sample_rate"] == RATE and track["channels"] == 1
+    people = {p["person"]: p for b in result["blocks"] for p in b["people"]}
+    assert people["P1"]["missed_seconds"] == 0 and people["P2"]["missed_seconds"] == 10.0
+    assert abs(people["P1"]["level_dbfs"] + 15.3) < 0.5
