@@ -35,9 +35,10 @@ import httpx
 
 from smriti_backend.settings import Settings, get_settings
 from smriti_worker.asr import SAMPLE_RATE
-from smriti_worker.diarization import SherpaOnnxDiarizer, SpeakerTurn
+from smriti_worker.diarization import Diarizer, SherpaOnnxDiarizer, SpeakerTurn
 from smriti_worker.loudness import normalize
 from smriti_worker.turn_cuts import Cut, plan_cuts
+from smriti_worker.windowed import build_diarizer
 
 logger = logging.getLogger(__name__)
 
@@ -268,7 +269,8 @@ class Engines:
 
         self.settings = settings
         self.asr = IndicTranscribeTranscriber(settings, "core")
-        self.diarizer = SherpaOnnxDiarizer(settings)
+        self.diarizer = SherpaOnnxDiarizer(settings)  # a live meeting's windows
+        self.whole = build_diarizer(settings)  # a finished recording (10.73)
         self.voices = VoiceprintExtractor(settings)
         # 10.70: tells people apart in live meetings (the voiceprint model cannot).
         self.separation = (
@@ -286,9 +288,7 @@ class Engines:
         self.asr.load()
 
 
-def _turns_of(
-    diarizer: SherpaOnnxDiarizer, path: Path, target: int | None = None
-) -> list[SpeakerTurn]:
+def _turns_of(diarizer: Diarizer, path: Path, target: int | None = None) -> list[SpeakerTurn]:
     with path.open("rb") as f:
         if target:
             return diarizer.diarize(f, num_speakers=target)
@@ -337,7 +337,7 @@ def process(job: Job, client: Client, engines: Engines, beat: Heartbeat, folder:
         started = time.monotonic()
         hint = d.get("num_speakers_hint")
         target = (max(1, hint - 1) if online else hint) if hint else None
-        turns = _turns_of(engines.diarizer, path, target)
+        turns = _turns_of(engines.whole, path, target)
         timings["diarization_seconds"] += time.monotonic() - started
         with path.open("rb") as f:
             pcm = decode_pcm(f)
@@ -397,7 +397,7 @@ def process(job: Job, client: Client, engines: Engines, beat: Heartbeat, folder:
         path.unlink(missing_ok=True)
     return {
         "model": engines.asr.model_name,
-        "diarization_model": engines.diarizer.model_name,
+        "diarization_model": engines.whole.model_name,
         "embedding_model": engines.voices.model_name,
         "tracks": tracks_out,
         "metrics": {

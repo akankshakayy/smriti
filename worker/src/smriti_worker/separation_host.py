@@ -17,82 +17,18 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
 
-from smriti_backend.settings import Settings, get_settings
+from smriti_backend.settings import get_settings
 from smriti_worker.asr import SAMPLE_RATE
-from smriti_worker.live import LiveTrack, assemble
+from smriti_worker.windowed import build_diarizer, engines, separate
 
 logger = logging.getLogger(__name__)
 STAGE = "separate_live"
 BATCH_STAGE = "separate_batch"  # as uploads and Re-identify are separated (10.73)
 MODELS = {STAGE: "smriti/live-cam++", BATCH_STAGE: "smriti/batch"}
-
-
-class NoSpeechRecognition:
-    """Stands in for the recognizer: this job only separates speakers."""
-
-    def _decode_piece(self, *_args: object) -> list[Any]:
-        return []
-
-
-def engines(settings: Settings) -> Any:  # noqa: ANN401
-    from smriti_worker.diarization import SherpaOnnxDiarizer
-    from smriti_worker.voiceprint import VoiceprintExtractor
-
-    if settings.live_cluster_model is None:
-        raise SystemExit("LIVE_CLUSTER_MODEL is not set")
-    return SimpleNamespace(
-        settings=settings.model_copy(update={"indic_worker_loudness_target_dbfs": None}),
-        asr=NoSpeechRecognition(),
-        diarizer=SherpaOnnxDiarizer(settings),
-        voices=VoiceprintExtractor(settings),
-        separation=VoiceprintExtractor(settings, settings.live_cluster_model),
-    )
-
-
-def separate(
-    eng: Any,  # noqa: ANN401
-    pcm: Any,  # noqa: ANN401 - int16 samples of the whole track
-    source: str,
-    data: dict[str, Any],
-    target: int | None,
-    check: Any,  # noqa: ANN401
-) -> list[list[int]]:
-    """[[start_ms, end_ms, speaker]] of a track, in live windows."""
-    s: Settings = eng.settings
-    track = LiveTrack(source)
-    step = int(s.live_window_seconds * SAMPLE_RATE)
-    for end in range(step, len(pcm), step):
-        if end * 1000 // SAMPLE_RATE - track.processed_ms >= s.live_window_seconds * 1000:
-            process(eng, track, pcm[:end], data, False, check)
-    process(eng, track, pcm, data, True, check)
-    out = assemble(
-        track,
-        duration_ms=len(pcm) * 1000 // SAMPLE_RATE,
-        threshold=s.live_cluster_threshold,
-        target=target,
-        diarize=True,
-        language="hi",
-        track_id="",
-    )
-    return [[t["start_ms"], t["end_ms"], t["speaker"]] for t in out["turns"]]
-
-
-def process(
-    eng: Any,  # noqa: ANN401
-    track: LiveTrack,
-    pcm: Any,  # noqa: ANN401
-    data: dict[str, Any],
-    final: bool,
-    check: Any,  # noqa: ANN401
-) -> None:
-    from smriti_worker.indic_live import process_window
-
-    process_window(eng, track, pcm, data, final=final, embed=True, check=check)
 
 
 def run_job(job: Any, client: Any, eng: Any, stage: str = STAGE) -> str:  # noqa: ANN401
@@ -115,7 +51,7 @@ def run_job(job: Any, client: Any, eng: Any, stage: str = STAGE) -> str:  # noqa
                 pcm = decode_pcm(f)
             if stage == BATCH_STAGE:
                 with path.open("rb") as f:
-                    found = eng.diarizer.diarize(f, target)
+                    found = eng.whole.diarize(f, target)
                 turns[t["source"]] = [[x.start_ms, x.end_ms, x.speaker] for x in found]
             path.unlink()
             audio_seconds += len(pcm) / SAMPLE_RATE
@@ -158,6 +94,7 @@ def main(once: bool = False, wait_minutes: float = 0) -> int:
     settings = get_settings()
     client = Client(settings)
     eng = engines(settings)
+    eng.whole = build_diarizer(settings)  # as uploads and Re-identify
     until = time.monotonic() + wait_minutes * 60
     while True:
         for stage in (STAGE, BATCH_STAGE):

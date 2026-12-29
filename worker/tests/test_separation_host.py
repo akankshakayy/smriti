@@ -12,7 +12,7 @@ import pytest
 from smriti_backend.settings import Settings
 from smriti_worker.diarization import SpeakerTurn
 from smriti_worker.key_audio import device_family, frame_levels, high_share
-from smriti_worker.separation_host import NoSpeechRecognition, separate
+from smriti_worker.windowed import NoSpeechRecognition, separate
 
 RATE = 16_000
 DATA = {"pad_ms": 0, "merge_gap_ms": 500, "max_cut_seconds": 29.5}
@@ -111,7 +111,32 @@ def test_uploads_separation_goes_back_under_its_own_name(monkeypatch: pytest.Mon
     job = SimpleNamespace(
         id="1", data={"tracks": [{"track_id": "t", "source": "mic"}], "meeting_type": "in_room"}
     )
-    eng = SimpleNamespace(diarizer=Turns())
+    eng = SimpleNamespace(whole=Turns())
     assert separation_host.run_job(job, Client(), eng, separation_host.BATCH_STAGE) == "done"
     assert sent["model"] == "smriti/batch" and sent["turns"] == {"mic": [[0, 3000, 0]]}
     assert sent["metrics"]["audio_seconds"] == 3.0
+
+
+def test_whole_recordings_can_be_separated_window_by_window(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """10.73: DIARIZATION_METHOD=windowed keeps two people apart in an upload, with the
+    target used only when fewer voices were found."""
+    from smriti_worker import windowed
+    from smriti_worker.diarization import SherpaOnnxDiarizer
+    from smriti_worker.indic_live import wav_bytes
+
+    settings = Settings(
+        diarization_method="windowed", live_cluster_model=tmp_path / "cam.onnx",
+        indic_worker_merge_gap_ms=500,
+    )  # fmt: skip
+    diarizer = windowed.build_diarizer(settings)
+    assert isinstance(diarizer, windowed.WindowedDiarizer)
+    assert diarizer.model_name.endswith("+windowed:cam")
+    assert isinstance(windowed.build_diarizer(Settings()), SherpaOnnxDiarizer)
+    diarizer._engines.diarizer, diarizer._engines.voices = Turns(), Voice(same=False)
+    talk = [np.full(5 * RATE, 3000 if i % 2 else 9000, np.int16) for i in range(24)]
+    pcm = np.concatenate([np.concatenate([t, np.zeros(RATE, np.int16)]) for t in talk])
+    turns = diarizer.diarize(wav_bytes(pcm))
+    assert len(turns) == 24 and [t.speaker for t in turns[:4]] == [0, 1, 0, 1]
+    assert {t.speaker for t in diarizer.diarize(wav_bytes(pcm), 2)} == {0, 1}

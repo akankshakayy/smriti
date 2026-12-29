@@ -17,6 +17,18 @@ With voiceprints made from *room* speech (as they are now), 18 people enrolled a
 - Every confirmation is checked on speech kept aside before it changes a voiceprint.
 - Live separation keeps CAM++, a different model that always had this setting: 5 of 5 people in 4 of 4 simulated rooms, against 3 of 4 rooms for the corrected ResNet34.
 
+## Separating speakers (simulated 8-minute meetings, 5 people, real voices in simulated rooms)
+
+| How | Speakers found | Wrongly separated |
+|---|---|---|
+| Whole recording at once, old model (uploads until now), 6 rooms | 1–2 | 36–56% |
+| Whole recording at once, corrected model, bar 0.5 | 47–74 | 64–78% |
+| Same, bar 0.7 | 19–32 | 36–60% |
+| Window by window, old model inside windows (live until 29-Dec afternoon), 4 rooms | 1 | 56% |
+| Window by window, corrected model inside windows (live from 29-Dec 14:53, then uploads and Re-identify), 4 rooms | 3–4 | 15–32% |
+
+Switching only the clustering model for live meetings (10.70, 29-Dec 13:16) was not enough: the old model still joined different people inside each window.
+
 ## Results on 28/12
 
 Filled in after the run.
