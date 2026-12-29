@@ -2104,6 +2104,8 @@ input[type="checkbox"] { width: 20px; height: 20px; flex: none; accent-color: va
 
 /* Confirm speakers (10.74) */
 .confirm-speakers { border: 1px solid var(--line); border-radius: var(--radius-md); padding: 16px; margin-bottom: 20px; display: flex; flex-direction: column; gap: 12px; }
+.confirm-speakers .row { flex-wrap: wrap; min-width: 0; }
+.confirm-speakers .select { width: auto; max-width: 100%; }
 .confirm-one { display: flex; flex-direction: column; gap: 12px; }
 .confirm-speakers .btn, .confirm-speakers .input, .confirm-speakers .select { min-height: 44px; }
 .confirm-names { gap: 8px; }
