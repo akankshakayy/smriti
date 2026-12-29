@@ -31,4 +31,26 @@ Switching only the clustering model for live meetings (10.70, 29-Dec 13:16) was 
 
 ## Results on 28/12
 
-Filled in after the run.
+Answer key v166, 10 labelled minutes, 5 people (3 enrolled, 2 guests).
+
+**Voiceprints** made from the labels: 3 (of 18 enrolled). Held-out minutes 5-10, 10-second clips cut by the labels:
+
+| Voiceprints | Right | Wrong | No name (of 29) |
+|---|---|---|---|
+| Old | 0 | 0 | 29 |
+| Corrected | 23 | 0 | 6 |
+
+**Separation** (missed / false / confusion):
+
+| | Speakers in the labelled part | Total wrong | Missed | False | Confusion |
+|---|---|---|---|---|---|
+| Current speakers (old model) | 1 of 5 people | 51.2% | 18.6% | 0% | 32.6% |
+| Re-run, window by window, corrected model | 2 of 5 | 51.1% | 26.8% | 0% | 24.4% |
+| - minutes 0-5 | 2 of 5 | 55.0% | 21.6% | 0% | 33.4% |
+| - minutes 5-10 (held out) | 1 of 3 | 47.5% | 31.6% | 0% | 15.9% |
+
+The re-run found 7 voices in the whole meeting (was 1), but in the labelled part three people are still in one voice, so no voice gets a name: 0 right, 0 wrong. The simulated meetings improved clearly (56% to 15-32%); the real one did not. **Separation, not naming, is what fails now.**
+
+**The recording:** one microphone, Edge on a Windows computer, Opus 48 kHz mono. Voices are 15-22 dB above the room noise but muffled: only 0.1-0.6% of their energy is above 3.4 kHz. Most missed speech is the main speaker talking quietly (73 s in minutes 5-10).
+
+**Correction:** the pyannote run with 8 voices reported earlier on 29-Dec was another meeting. The one for 28/12 is running; its score follows here.
