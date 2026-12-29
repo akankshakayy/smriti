@@ -416,7 +416,7 @@ def test_the_rebuild_is_queued_once_per_model_from_names_then_keys(
     from smriti_backend.answer_key.models import AnswerKeyVersion
     from smriti_backend.conversations.models import Conversation
     from smriti_backend.jobs import PostgresJobQueue
-    from smriti_backend.ops.voice_check import queue_rebuild
+    from smriti_backend.ops.voice_check import key_states, queue_rebuild
 
     cid, asha, ravi = world["cid"], world["asha"], world["ravi"]
     name(client, world["editor"], cid, "Speaker 1", asha)
@@ -447,6 +447,9 @@ def test_the_rebuild_is_queued_once_per_model_from_names_then_keys(
             )
         )
         db.flush()
+        assert key_states(db, org) == [
+            {"meeting": str(cid), "with_stretch": [1, 40], "newest": 1, "labelled_seconds": 40}
+        ]
         other = get_settings().model_copy(
             update={"diarization_embedding_model": get_settings().storage_dir / "next.onnx"}
         )

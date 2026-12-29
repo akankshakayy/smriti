@@ -278,6 +278,7 @@ function ProposalRow({ proposal: p, run }: { proposal: PendingProposal; run: Run
 /** Where a notification's link goes: a new speaker version opens on the Speakers tab. */
 export function notificationPath(n: AppNotification): string {
   const base = `/conversations/${n.conversation_id}`;
+  if (n.kind === "speakers_to_confirm") return `${base}?tab=speakers`;
   return n.kind === "speaker_version_ready" ? `${base}?tab=speakers&speakers=new` : base;
 }
 
@@ -290,6 +291,10 @@ export function notificationText(n: AppNotification): string {
   if (n.kind === "speaker_version_ready") {
     const c = (p.counts ?? {}) as Record<string, number>;
     return `New speaker names are ready to check (joint naming): ${c.named ?? 0} named (${c.sure ?? 0} sure, ${c.likely ?? 0} likely), ${c.could_be_a_or_b ?? 0} could be A or B, ${c.unknown ?? 0} unknown. Nothing changed until you confirm.`;
+  }
+  if (n.kind === "speakers_to_confirm") {
+    const count = Number(p.speakers ?? 0);
+    return `Who spoke in this meeting? ${count} speaker${count === 1 ? "" : "s"} to confirm, one short clip each.`;
   }
   if (n.kind === "confirm_speakers") {
     const labels = Array.isArray(p.speaker_labels) ? p.speaker_labels.join(", ") : "some speakers";

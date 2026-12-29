@@ -487,6 +487,25 @@ def mark_unknown(
     return _finish(db, queue, meeting, result, actor)
 
 
+def mark_mixed(
+    db: Session, queue: JobQueue, conversation: Conversation, label: str, actor: User
+) -> EditResult:
+    """More than one person under this label (10.74): no name. Its suggestion says nothing
+    about the suggested person's voice, so it counts neither right nor wrong."""
+    meeting = load_meeting(db, conversation)
+    _check_label(meeting, label)
+    _check_not_me(meeting, label)
+    named = db.get(SpeakerName, (conversation.id, label))
+    before = named.display_name if named else None
+    if named is not None:
+        db.delete(named)
+    edit = _edit(db, meeting, SpeakerEditKind.MIXED, label, actor, before=before)
+    suggestion = _pending(db, conversation.id, label)
+    if suggestion is not None:
+        suggestion.status = SuggestionStatus.SUPERSEDED
+    return _finish(db, queue, meeting, EditResult(edit), actor)
+
+
 def mark_not_enrolled(
     db: Session,
     queue: JobQueue,
