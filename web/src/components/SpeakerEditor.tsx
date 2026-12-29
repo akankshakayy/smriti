@@ -10,6 +10,7 @@ const STATE: Record<EditorSpeaker["state"], { label: string; tone: string }> = {
   confirmed: { label: "Confirmed", tone: "pill pill-mint" },
   unknown: { label: "Unknown", tone: "pill" },
   not_enrolled: { label: "Not enrolled", tone: "pill pill-sky" },
+  mixed: { label: "Two people mixed", tone: "pill pill-sun" },
   unconfirmed: { label: "Not named yet", tone: "pill pill-sun" },
   me: { label: "Recorded by", tone: "pill pill-violet" },
 };

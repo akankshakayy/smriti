@@ -78,6 +78,7 @@ NAMING_KINDS = (
     SpeakerEditKind.ACCEPT,
     SpeakerEditKind.UNKNOWN,
     SpeakerEditKind.NOT_ENROLLED,
+    SpeakerEditKind.MIXED,
 )
 
 

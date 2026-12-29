@@ -749,6 +749,26 @@ def queue_rebuild(db: Session, queue: JobQueue, org: uuid.UUID, settings: Settin
     return {**out, **coverage(db, org, model)}
 
 
+def key_states(db: Session, org: uuid.UUID) -> list[dict]:
+    """Each answer key's newest version and its newest one with a fully labelled stretch
+    (only that is scored and taught): numbers and labelled seconds."""
+    from smriti_backend.answer_key.models import AnswerKeyVersion
+
+    out: dict[uuid.UUID, dict] = {}
+    for cid, number, labelled in db.execute(
+        select(AnswerKeyVersion.conversation_id, AnswerKeyVersion.number, AnswerKeyVersion.labelled)
+        .join(Conversation, Conversation.id == AnswerKeyVersion.conversation_id)
+        .where(Conversation.organization_id == org)
+        .order_by(AnswerKeyVersion.number)
+    ):
+        seconds = round(sum(e - s for s, e in labelled) / 1000)
+        row = out.setdefault(cid, {"meeting": str(cid), "with_stretch": None})
+        row |= {"newest": number, "labelled_seconds": seconds}
+        if seconds:
+            row["with_stretch"] = [number, seconds]
+    return list(out.values())
+
+
 def coverage(db: Session, org: uuid.UUID, model: str) -> dict:
     """How many enrolled people have a voiceprint of the voice model in use."""
     rows = db.execute(
@@ -878,6 +898,8 @@ def _log_coverage(sessions: sessionmaker[Session], org: uuid.UUID, settings: Set
     with sessions() as db:
         _log("VOICEPRINT COVERAGE", {"voice_model": model, **coverage(db, org, model)})
         _log("LABEL NEXT", label_next(db, org, model))
+        for state in key_states(db, org):
+            _log("ANSWER KEY STATE", state)
 
 
 def run_voice_check(

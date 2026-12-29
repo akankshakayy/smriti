@@ -16,8 +16,10 @@ from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.conversations.models import Conversation
+from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id import service
 from smriti_backend.speaker_id.attendees import AttendeeError, AttendeeIn, add_attendee, rematch
+from smriti_backend.speaker_id.confirm import ClipOut, speaker_clips
 from smriti_backend.speaker_id.editor import AttendeeOut, EditorOut, attendees, editor_view
 from smriti_backend.speaker_id.models import MeetingAttendee
 from smriti_backend.telemetry.router import Telemetry
@@ -306,6 +308,52 @@ def speaker_not_enrolled(
         lambda: service.mark_not_enrolled(
             db, queue, conversation, speaker_label, user, display_name=body.display_name
         ),
+        user=user,
+    )
+
+
+@router.get(
+    "/conversations/{conversation_id}/speaker-clips", response_model=dict[str, list[ClipOut]]
+)
+def clips_to_confirm(
+    conversation: EditableConversation, user: CurrentUser, db: DbSession, request: Request
+) -> dict[str, list[ClipOut]]:
+    """Confirm speakers (10.74): where to listen for each speaker (times only; the sound
+    itself comes from the audited clip endpoint)."""
+    try:
+        out = speaker_clips(db, conversation, get_settings())
+    except service.SpeakerEditError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    record(
+        db,
+        actor_id=user.id,
+        action=AuditAction.READ,
+        resource_type="speaker_clips",
+        resource_id=conversation.id,
+        details={"speakers": len(out)},
+        request=request,
+    )
+    db.commit()
+    return out
+
+
+@router.post(
+    "/conversations/{conversation_id}/speakers/{speaker_label}/mixed", response_model=EditorOut
+)
+def speaker_mixed(
+    speaker_label: str,
+    conversation: EditableConversation,
+    user: CurrentUser,
+    db: DbSession,
+    queue: AppJobQueue,
+    telemetry: Telemetry,
+) -> EditorOut:
+    """Two people (or more) under one label (10.74)."""
+    return _apply(
+        db,
+        telemetry,
+        conversation,
+        lambda: service.mark_mixed(db, queue, conversation, speaker_label, user),
         user=user,
     )
 
