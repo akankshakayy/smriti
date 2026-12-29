@@ -77,7 +77,10 @@ def transcribe_pieces(
         ]
         seconds = (cut.turn_end_ms - cut.turn_start_ms) / 1000
         vector = engines.voices.embed(audio) if embed and seconds >= 1.0 else None
-        return Piece(cut.start_ms + offset_ms, cut.end_ms + offset_ms, segments, vector, seconds)
+        apart = engines.separation.embed(audio) if vector and engines.separation else None
+        return Piece(
+            cut.start_ms + offset_ms, cut.end_ms + offset_ms, segments, vector, seconds, apart
+        )
 
     started = time.monotonic()
     with ThreadPoolExecutor(max(1, s.worker_parallel)) as pool:
@@ -166,6 +169,9 @@ def run_live(job: Any, client: Any, engines: Any, beat: Any, folder: Path) -> di
         if state["complete"]:
             break
         time.sleep(s.live_poll_seconds)
+    # Attendees and the speaker count are often added during the meeting: the newest
+    # answer counts, the claim's only for an app that does not send one (10.70).
+    hint = state.get("num_speakers_hint", hint)
     ended = time.monotonic()
     out_tracks = []
     audio_seconds = 0.0
@@ -213,5 +219,7 @@ def run_live(job: Any, client: Any, engines: Any, beat: Any, folder: Path) -> di
             "recognition_seconds": round(recognition, 2),
             "cuts": sum(len(t["segments"]) for t in out_tracks),
             "worker_parallel": s.worker_parallel,
+            "speakers_target": hint or 0,
+            "speakers_found": sum(len({x["speaker"] for x in t["turns"]}) for t in out_tracks),
         },
     }

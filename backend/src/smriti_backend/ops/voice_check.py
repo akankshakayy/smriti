@@ -401,6 +401,19 @@ def rerun_matching(
 
 
 def find_meeting(db: Session, organization_id: uuid.UUID, title: str) -> list[uuid.UUID]:
+    """By title, or by conversation id."""
+    try:
+        wanted = uuid.UUID(title.strip())
+    except ValueError:
+        pass
+    else:
+        return list(
+            db.scalars(
+                select(Conversation.id).where(
+                    Conversation.organization_id == organization_id, Conversation.id == wanted
+                )
+            )
+        )
     return list(
         db.scalars(
             select(Conversation.id).where(
@@ -786,6 +799,10 @@ def run_voice_check(
         if title:
             with sessions.begin() as db:
                 _log("SPEAKER VERSION QUEUED", queue_speaker_version(db, queue, org, title))
+    if settings.ops_speaker_count_days or settings.ops_key_blocks_meetings:
+        from smriti_backend.ops.speaker_count import run as speaker_counts
+
+        speaker_counts(sessions, queue, org, settings)
     from smriti_backend.speaker_versions.promotion import joint_default
 
     if settings.speaker_joint_default or settings.ops_joint_speaker_meetings:

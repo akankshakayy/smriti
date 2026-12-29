@@ -243,3 +243,42 @@ def request_joint(db: Session, queue: JobQueue, base: SpeakerVersion) -> Speaker
         details={"conversation_id": str(base.conversation_id), "method": JOINT},
     )
     return version
+
+
+def score_version(db: Session, queue: JobQueue, version_id: uuid.UUID) -> bool:
+    """10.70: score the meeting's speakers and speaker versions on its answer key once a
+    version is ready, when the key has a fully labelled stretch and this version has no
+    score for the newest key yet. The key itself is only read."""
+    from smriti_backend.answer_key.models import AnswerKeyScore
+    from smriti_backend.answer_key.service import latest
+
+    version = db.get(SpeakerVersion, version_id)
+    if version is None or version.status != "ready":
+        return False
+    key = latest(db, version.conversation_id)
+    if key is None or not key.labelled:
+        return False
+    scored = db.scalars(
+        select(AnswerKeyScore.result).where(
+            AnswerKeyScore.conversation_id == version.conversation_id,
+            AnswerKeyScore.key_number == key.number,
+            AnswerKeyScore.kind == "speaker_version",
+        )
+    )
+    if any(r.get("version_id") == str(version.id) and "separation" in r for r in scored):
+        return False
+    waiting = db.scalars(
+        select(Job.id).where(
+            Job.stage == "key_eval",
+            Job.conversation_id == version.conversation_id,
+            Job.status == JobStatus.PENDING,
+        )
+    ).first()
+    if waiting is not None:
+        return False
+    queue.enqueue(
+        "key_eval",
+        {"conversation_id": str(version.conversation_id), "key_number": key.number},
+        session=db,
+    )
+    return True

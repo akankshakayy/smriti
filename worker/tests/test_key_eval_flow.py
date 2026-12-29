@@ -232,3 +232,74 @@ def test_matching_counts_correct_and_never_names_the_guest(
     assert result["speakers"] == 2 and result["correct"] == 1, result
     assert result["wrong_names"] == 0 and result["wrong_names_to_guests"] == 0
     assert result["enrolled_speakers"] == 1 and result["not_enrolled_speakers"] == 1
+
+
+def test_speaker_versions_get_the_same_separation_numbers(
+    sessions: sessionmaker[Session], tmp_path: Path, setup: Settings
+) -> None:
+    """10.70: a new speaker version is scored like the current speakers, on the same key,
+    and once it is ready the scoring queues itself (once per key and version)."""
+    import json
+
+    from smriti_backend.jobs import Job, PostgresJobQueue
+    from smriti_backend.speaker_versions.models import SpeakerVersion
+    from smriti_backend.speaker_versions.service import score_version
+
+    storage = LocalFileStorage(tmp_path / "s")
+    cid, _ = build(sessions, storage, setup, [200, 400, 200], ["A", "g1", "A"])
+    queue = PostgresJobQueue(sessions, default_max_attempts=3, retry_backoff_seconds=1)
+    ids = {}
+    with sessions.begin() as db:
+        for name, labels in (("one", ["V1", "V1", "V1"]), ("right", ["V1", "V2", "V1"])):
+            v = SpeakerVersion(conversation_id=cid, model="m", status="ready", speakers=[])
+            db.add(v)
+            db.flush()
+            v.turns_key = f"conversations/{cid}/speaker_versions/{v.id}.json"
+            turns = [
+                {"source": "mic", "start_ms": i * BLOCK, "end_ms": (i + 1) * BLOCK, "label": x}
+                for i, x in enumerate(labels)
+            ]
+            storage.save(v.turns_key, json.dumps({"turns": turns}).encode())
+            ids[str(v.id)] = name
+        assert score_version(db, queue, v.id)
+        db.flush()
+        assert not score_version(db, queue, v.id)  # one is already waiting
+    results = key_eval.speaker_versions(sessions, storage, cid, None)
+    by = {ids[r["version_id"]]: r["separation"] for r in results}
+    assert by["one"]["count_error"] == -1 and by["one"]["confusion"] > 0.3
+    assert by["right"]["count_error"] == 0 and by["right"]["error_rate"] == 0.0
+    with sessions.begin() as db:
+        for job in db.scalars(select(Job)):
+            db.delete(job)
+        db.flush()
+        assert not score_version(db, queue, v.id)  # scored for this key already
+        assert len(db.scalars(select(AnswerKeyVersion)).all()) == 1  # labels untouched
+
+
+def test_speaker_count_report_and_key_blocks(
+    sessions: sessionmaker[Session], tmp_path: Path, setup: Settings
+) -> None:
+    from sqlalchemy import update
+
+    from smriti_backend.conversations.models import TranscriptSegment
+    from smriti_backend.ops.speaker_count import key_blocks, meeting_count
+
+    storage = LocalFileStorage(tmp_path / "s")
+    cid, _ = build(sessions, storage, setup, [200, 400, 200], ["A", "g1", "A"])
+    with sessions.begin() as db:
+        c = db.get(Conversation, cid)
+        assert c is not None
+        row = meeting_count(db, c)
+        assert row is not None and row["speakers"] == 2 and row["key_people"] == 2
+        assert row["too_few"] is False
+        db.execute(update(TranscriptSegment).values(speaker_label="Speaker 1"))
+        row = meeting_count(db, c)
+        assert row is not None and row["speakers"] == 1 and row["too_few"] is True
+        assert "T" not in row.values()  # ids and numbers, no title
+        blocks = key_blocks(db, storage, cid)
+    assert blocks["labelled"] == [(0, 3 * BLOCK)]
+    assert blocks["people"] == {
+        "P1": {"seconds": 20, "guest": False},
+        "P2": {"seconds": 10, "guest": True},
+    }
+    assert blocks["blocks"][0]["use"] == "teach" and blocks["blocks"][0]["labelled_s"] == 30

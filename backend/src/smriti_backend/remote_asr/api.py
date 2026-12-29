@@ -248,6 +248,9 @@ class LiveOut(BaseModel):
     sources: dict[str, LiveSourceOut]
     complete: bool
     tracks: list[TrackOut]
+    # How many people spoke, as known NOW (10.70): the claim's hint is from the first
+    # chunk, before anyone added attendees or the speaker count.
+    num_speakers_hint: int | None = None
 
 
 def _live_part(job: Job) -> int:
@@ -286,10 +289,12 @@ def live_state(
         if complete
         else []
     )
+    hint = speaker_hint(db, conversation) if conversation is not None else None
     db.commit()
     return LiveOut(
         sources=sources,
         complete=complete,
+        num_speakers_hint=hint,
         tracks=[
             TrackOut(track_id=t.id, source=t.source.value, sha256=t.sha256, size_bytes=t.size_bytes)
             for t in tracks

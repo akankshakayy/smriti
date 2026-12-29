@@ -262,6 +262,17 @@ class Engines:
         self.asr = IndicTranscribeTranscriber(settings, "core")
         self.diarizer = SherpaOnnxDiarizer(settings)
         self.voices = VoiceprintExtractor(settings)
+        # 10.70: tells people apart in live meetings (the voiceprint model cannot).
+        self.separation = (
+            VoiceprintExtractor(settings, settings.live_cluster_model)
+            if settings.live_cluster_model
+            else None
+        )
+        if self.separation is None:
+            logger.warning(
+                "LIVE_CLUSTER_MODEL is not set: live meetings are separated with the "
+                "voiceprint model, which puts different people into one speaker"
+            )
 
     def load(self) -> None:
         self.asr.load()

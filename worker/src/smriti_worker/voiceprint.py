@@ -8,6 +8,7 @@ import io
 import math
 import threading
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
 from smriti_backend.settings import Settings
@@ -156,14 +157,16 @@ def average(vectors: Sequence[Sequence[float]], weights: Sequence[float]) -> lis
 
 
 class VoiceprintExtractor:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, model: Path | None = None) -> None:
+        """`model`: another embedding model than the voiceprints' (10.70)."""
         self._settings = settings
+        self._model = model or settings.diarization_embedding_model
         self._engine: object | None = None
         self._lock = threading.Lock()
 
     @property
     def model_name(self) -> str:
-        return f"sherpa-onnx:{self._settings.diarization_embedding_model.stem}"
+        return f"sherpa-onnx:{self._model.stem}"
 
     def _load(self) -> object:
         with self._lock:
@@ -171,14 +174,14 @@ class VoiceprintExtractor:
                 import sherpa_onnx
 
                 s = self._settings
-                if not s.diarization_embedding_model.is_file():
+                if not self._model.is_file():
                     from smriti_worker.diarization import DiarizationModelMissingError
 
                     raise DiarizationModelMissingError(
-                        f"{s.diarization_embedding_model} is missing: run make diarization-models"
+                        f"{self._model} is missing: run make diarization-models"
                     )
                 config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-                    model=str(s.diarization_embedding_model),
+                    model=str(self._model),
                     num_threads=s.diarization_num_threads,
                     provider=s.diarization_device,
                 )

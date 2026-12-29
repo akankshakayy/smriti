@@ -58,6 +58,14 @@ used_in = "worker: speaker embeddings for diarization and voiceprints (make diar
 note = "WeSpeaker's code is Apache-2.0; its docs/pretrained.md states that pretrained models follow their dataset's licence, CC BY 4.0 for VoxCeleb (checked 2026-12-10)"
 
 [[model]]
+name = "WeSpeaker CAM++-LM (VoxCeleb), sherpa-onnx export"
+id = "wespeaker_en_voxceleb_CAM++_LM"
+source = "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models"
+licence = "CC-BY-4.0"
+used_in = "Indic worker: telling speakers apart in live meetings (LIVE_CLUSTER_MODEL, plan 10.70); not for voiceprints"
+note = "WeSpeaker's code is Apache-2.0; pretrained models follow their dataset's licence, CC BY 4.0 for VoxCeleb"
+
+[[model]]
 name = "Speaker-embedding candidates for the voice eval (WeSpeaker ResNet152/221/293-LM and CAM++-LM; 3D-Speaker CAM++, ERes2Net, ERes2NetV2), sherpa-onnx exports"
 id = "sherpa-onnx speaker-recongition-models release"
 source = "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models"

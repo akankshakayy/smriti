@@ -674,6 +674,21 @@ def version_score(
     }
 
 
+def turns_separation(
+    spans: Sequence[Span], labelled: Sequence[Sequence[int]], turns: Sequence[dict[str, Any]]
+) -> dict[str, Any]:
+    """A speaker version's turns scored as `separation` scores the current speakers."""
+    ref, hyp, left = reference(
+        spans,
+        labelled,
+        [Turn(t["source"], int(t["start_ms"]), int(t["end_ms"]), t["label"]) for t in turns],
+    )
+    result = {**left, **score(ref, hyp)}
+    result["missed_speech"] = result.pop("missed")
+    result["false_speech_seconds"] = result.pop("outside_lines_seconds")
+    return result
+
+
 def speaker_versions(
     sessions: sessionmaker[Session],
     storage: Storage,
@@ -691,7 +706,7 @@ def speaker_versions(
         if key is None or not key.labelled:
             return []
         spans = key_spans(key.lines, key.labelled, _voiced(db))
-        number = key.number
+        number, labelled = key.number, key.labelled
         versions = list(
             db.scalars(
                 select(SpeakerVersion)
@@ -715,6 +730,8 @@ def speaker_versions(
             "version_id": str(v.id),
             "method": method,
             **version_score(spans, turns, v.speakers or []),
+            # 10.70: the same separation numbers as the current speakers get.
+            "separation": turns_separation(spans, labelled, turns),
         }
         _log("SPEAKER VERSION", {"version": i, **{k: x for k, x in result.items()
                                                     if k != "version_id"}})  # fmt: skip
