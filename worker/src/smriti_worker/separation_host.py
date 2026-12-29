@@ -28,6 +28,8 @@ from smriti_worker.live import LiveTrack, assemble
 
 logger = logging.getLogger(__name__)
 STAGE = "separate_live"
+BATCH_STAGE = "separate_batch"  # as uploads and Re-identify are separated (10.73)
+MODELS = {STAGE: "smriti/live-cam++", BATCH_STAGE: "smriti/batch"}
 
 
 class NoSpeechRecognition:
@@ -93,7 +95,7 @@ def process(
     process_window(eng, track, pcm, data, final=final, embed=True, check=check)
 
 
-def run_job(job: Any, client: Any, eng: Any) -> str:  # noqa: ANN401
+def run_job(job: Any, client: Any, eng: Any, stage: str = STAGE) -> str:  # noqa: ANN401
     from smriti_worker.candidates.base import decode_pcm
     from smriti_worker.indic_worker import Heartbeat, Stopped
 
@@ -111,13 +113,18 @@ def run_job(job: Any, client: Any, eng: Any) -> str:  # noqa: ANN401
             client.download(job, str(t["track_id"]), path)
             with path.open("rb") as f:
                 pcm = decode_pcm(f)
+            if stage == BATCH_STAGE:
+                with path.open("rb") as f:
+                    found = eng.diarizer.diarize(f, target)
+                turns[t["source"]] = [[x.start_ms, x.end_ms, x.speaker] for x in found]
             path.unlink()
             audio_seconds += len(pcm) / SAMPLE_RATE
-            turns[t["source"]] = separate(eng, pcm, t["source"], job.data, target, beat.check)
+            if stage == STAGE:
+                turns[t["source"]] = separate(eng, pcm, t["source"], job.data, target, beat.check)
         wall = time.monotonic() - started
         client.diarization(
             job,
-            "smriti/live-cam++",
+            MODELS[stage],
             turns,
             {
                 "audio_seconds": round(audio_seconds, 1),
@@ -143,7 +150,7 @@ def run_job(job: Any, client: Any, eng: Any) -> str:  # noqa: ANN401
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def main(once: bool = False) -> int:
+def main(once: bool = False, wait_minutes: float = 0) -> int:
     from smriti_worker.indic_worker import Client
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -151,8 +158,16 @@ def main(once: bool = False) -> int:
     settings = get_settings()
     client = Client(settings)
     eng = engines(settings)
-    while (job := client.claim(STAGE)) is not None:
-        logger.info("job %s: %s", job.id, run_job(job, client, eng))
+    until = time.monotonic() + wait_minutes * 60
+    while True:
+        for stage in (STAGE, BATCH_STAGE):
+            if (job := client.claim(stage)) is not None:
+                logger.info("job %s: %s", job.id, run_job(job, client, eng, stage))
+                break
+        else:
+            if time.monotonic() >= until:
+                return 0
+            time.sleep(20)
+            continue
         if once:
-            break
-    return 0
+            return 0

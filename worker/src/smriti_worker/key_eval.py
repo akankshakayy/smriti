@@ -468,6 +468,7 @@ def learn(
                 select(VoiceProfileUpdate.user_id).where(
                     VoiceProfileUpdate.conversation_id == conversation_id,
                     VoiceProfileUpdate.speaker_label == label,
+                    VoiceProfileUpdate.model == model,
                 )
             )
         )
@@ -506,9 +507,9 @@ def learn(
             if user in done:
                 skipped["already_learned"] += 1
                 continue
-            if profile is None or user not in prints or profile.model != model:
-                skipped["other_model"] += 1
+            if profile is None:
                 continue
+            fresh = profile.model != model  # 10.73: its voiceprint is made here
             joined = np.concatenate(parts)[: int(settings.speaker_match_max_seconds * SAMPLE_RATE)]
             seconds = len(joined) / SAMPLE_RATE
             if seconds < settings.speaker_match_min_speech:
@@ -518,14 +519,14 @@ def learn(
             if v is None:
                 skipped["not_enough_speech"] += 1
                 continue
-            before = np.asarray(crypto.decrypt_vector(profile.embedding_encrypted, user, settings))
-            closeness = learning.cosine(list(before), list(v))
-            if closeness < settings.voice_learn_min_score:
-                skipped["too_different"] += 1
-                continue
+            if not fresh:
+                old = crypto.decrypt_vector(profile.embedding_encrypted, user, settings)
+                if learning.cosine(old, list(v)) < settings.voice_learn_min_score:
+                    skipped["too_different"] += 1
+                    continue
             weight = learning.meeting_weight(seconds, settings)
             candidates[user] = (
-                candidate_print(profile, list(v), weight, settings),
+                np.asarray(v) if fresh else candidate_print(profile, list(v), weight, settings),
                 list(v),
                 weight,
                 seconds,
@@ -556,7 +557,7 @@ def learn(
                     accepted[u], after = c, trial
                 else:
                     skipped["held_out_worse"] += 1
-    applied = 0
+    applied = rebuilt = 0
     with sessions.begin() as db:
         for user, c in candidates.items():
             profile = db.get(VoiceProfile, user, with_for_update=True)
@@ -564,19 +565,20 @@ def learn(
                 continue
             if user in accepted:
                 _, voice, weight, seconds = c
-                learning.learn(profile, voice, weight, settings)
-                version = learning.record_version(
-                    db,
-                    profile,
-                    VoiceChange.LEARNED,
-                    uuid.UUID(requested_by) if requested_by else None,
-                )
+                actor = uuid.UUID(requested_by) if requested_by else None
+                if profile.model != model:
+                    version = learning.rebuild(db, profile, voice, weight, model, settings, actor)
+                    rebuilt += 1
+                else:
+                    learning.learn(profile, voice, weight, settings)
+                    version = learning.record_version(db, profile, VoiceChange.LEARNED, actor)
                 applied += 1
                 db.add(
                     VoiceProfileUpdate(
                         user_id=user,
                         conversation_id=conversation_id,
                         speaker_label=label,
+                        model=model,
                         seconds=round(seconds, 1),
                         applied=True,
                         weight=round(weight, 1),
@@ -590,6 +592,7 @@ def learn(
                         user_id=user,
                         conversation_id=conversation_id,
                         speaker_label=label,
+                        model=model,
                         seconds=round(c[3], 1),
                         applied=False,
                         reason="held_out_worse",
@@ -613,6 +616,8 @@ def learn(
         "people_considered": len(teach),
         "candidates": len(candidates),
         "applied": applied,
+        "rebuilt": rebuilt,
+        "voice_model": model,
         "skipped": dict(skipped),
         "held_out_before": before,
         "held_out_after": after,
@@ -694,6 +699,25 @@ def turns_separation(
     return result
 
 
+def key_blocks(
+    spans: Sequence[Span], labelled: Sequence[Sequence[int]]
+) -> list[tuple[int, int, list[Span]]]:
+    """(start, end, the key's spans there) of each BLOCK_MS block, inside the labelled
+    stretches."""
+    out = []
+    for a, b in labelled:
+        for n in range(int(a) // BLOCK_MS, (int(b) - 1) // BLOCK_MS + 1):
+            lo, hi = max(int(a), n * BLOCK_MS), min(int(b), (n + 1) * BLOCK_MS)
+            cut = [
+                Span(s.source, max(s.start_ms, lo), min(s.end_ms, hi), s.kind, s.person)
+                for s in spans
+                if min(s.end_ms, hi) > max(s.start_ms, lo)
+            ]
+            if cut:
+                out.append((lo, hi, cut))
+    return out
+
+
 def speaker_versions(
     sessions: sessionmaker[Session],
     storage: Storage,
@@ -736,9 +760,19 @@ def speaker_versions(
             "method": method,
             "model": v.model,
             "base_version": (v.summary or {}).get("base_version"),
+            "voice_model": ((v.summary or {}).get("matching") or {}).get("voice_model"),
             **version_score(spans, turns, v.speakers or []),
             # 10.70: the same separation numbers as the current speakers get.
             "separation": turns_separation(spans, labelled, turns),
+            # 10.73: per 5-minute block: even ones taught voiceprints, odd ones did not.
+            "blocks": [
+                {
+                    "from_minute": lo // 60000,
+                    "separation": turns_separation(cut, [[lo, hi]], turns),
+                    **version_score(cut, turns, v.speakers or []),
+                }
+                for lo, hi, cut in key_blocks(spans, labelled)
+            ],
         }
         hidden = ("version_id", "base_version")  # ids stay in the database
         _log(
@@ -785,3 +819,7 @@ def handle_learning(
         # 10.71: before and after, on the labelled blocks and on other meetings.
         with sessions.begin() as db:
             queue_check(db, queue, cid, result["key_number"], by)
+            # 10.73: versions named with an older voice model are named again.
+            from smriti_backend.speaker_versions.service import rematch_outdated
+
+            rematch_outdated(db, queue, cid, settings.voice_model_name)

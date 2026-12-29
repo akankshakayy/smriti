@@ -32,6 +32,8 @@ class Model:
     # bytes were appended to the pinned file. Such a download is accepted only if
     # cutting those bytes gives back exactly the pinned file (`sha256`).
     appended: tuple[tuple[str, int], ...] = ()
+    # Install under `installed` instead of the download's own name.
+    rename: bool = False
 
 
 MODELS = [
@@ -45,11 +47,22 @@ MODELS = [
         url=f"{RELEASES}/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
         sha256="e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012",
         installed="wespeaker_en_voxceleb_resnet34_LM.onnx",
+        # Kept only to go back: production uses the corrected file below (10.73).
         # Re-uploaded upstream (seen 2026-12-09): the same model with one ONNX metadata
         # entry appended (feature_normalize_type = global-mean, 39 bytes). sherpa-onnx
         # reads that key, and every voiceprint was made without it, so the pinned bytes
         # are restored: same weights, same behaviour.
         appended=(("ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b", 39),),
+    ),
+    Model(
+        # 10.73: the same weights with the setting the first upload lacked
+        # (feature_normalize_type = global-mean). Without it the room and microphone
+        # stay in the voice and different people sound alike. Its own file name makes
+        # its own model name, so voiceprints of the two are never compared.
+        url=f"{RELEASES}/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+        sha256="ce2c5db3fb2c438f1d58de35577c951bc27ea0d41ef74968de4a480a1a59e39b",
+        installed="wespeaker_en_voxceleb_resnet34_LM_norm.onnx",
+        rename=True,
     ),
 ]
 
@@ -105,7 +118,7 @@ def install(model: Model, dest: Path) -> None:
             with tarfile.open(download) as archive:
                 archive.extractall(dest, filter="data")
         else:
-            shutil.move(download, dest / download.name)
+            shutil.move(download, dest / (model.installed if model.rename else download.name))
     print(f"ok       {model.installed}")
 
 

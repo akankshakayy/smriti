@@ -453,3 +453,38 @@ def test_a_version_as_live_meetings_are_separated_has_its_own_stage(
         assert version is not None and state == "queued"
         stages = set(db.scalars(select(Job.stage).where(Job.conversation_id == c.id)))
     assert stages == {"diarize_candidate", "separate_live"} <= set(REMOTE_STAGES)
+
+
+def test_versions_named_with_an_older_voice_model_are_matched_again_once(
+    sessions: sessionmaker[Session],
+) -> None:
+    """10.73: same turns, new names; its old joint version no longer counts as its own."""
+    from smriti_backend.auth.service import create_local_user
+    from smriti_backend.speaker_versions import service
+
+    queue = PostgresJobQueue(sessions, default_max_attempts=3, retry_backoff_seconds=1)
+    with sessions.begin() as db:
+        user = create_local_user(db, username="rematch", password="x" * 12)
+        c = Conversation(title="T", owner_id=user.id, meeting_type=MeetingType.IN_ROOM)
+        db.add(c)
+        db.flush()
+        base = SpeakerVersion(
+            conversation_id=c.id, model=service.PYANNOTE, status="ready", turns_key="k",
+            speakers=[], summary={"matching": {"voice_model": "old"}},
+        )  # fmt: skip
+        db.add(base)
+        db.flush()
+        joint = SpeakerVersion(
+            conversation_id=c.id, model=service.PYANNOTE, status="ready", turns_key="j",
+            speakers=[], summary={"method": {"name": "joint"}, "base_version": str(base.id),
+                                  "matching": {"voice_model": "old"}},
+        )  # fmt: skip
+        db.add(joint)
+        db.flush()
+        assert service.joint_of(db, base) is joint
+        assert service.rematch_outdated(db, queue, c.id, "new") == 1
+        assert base.status == "matching" and joint.status == "ready"
+        assert service.rematch_outdated(db, queue, c.id, "new") == 0
+        base.status, base.summary = "ready", {"matching": {"voice_model": "new"}}
+        db.flush()
+        assert service.joint_of(db, base) is None

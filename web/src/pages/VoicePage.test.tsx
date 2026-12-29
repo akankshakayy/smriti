@@ -254,6 +254,13 @@ describe("VoicePage", () => {
     expect(alert).toHaveTextContent(/please record again/);
   });
 
+  it("says to wait for a meeting, never to record again, after the voice model changed (10.73)", async () => {
+    serve({ ...ENROLLED, waiting_for_meeting: true });
+    render(<VoicePage />);
+    expect(await screen.findByText(/You don't need to record again/)).toBeInTheDocument();
+    expect(screen.queryByText(/refined from/)).not.toBeInTheDocument();
+  });
+
   it("says when enrollment is switched off", async () => {
     serve({ ...NONE, enabled: false }, { ...CONSENT, enabled: false });
     render(<VoicePage />);

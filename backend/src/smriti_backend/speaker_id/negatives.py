@@ -82,8 +82,12 @@ def learned_bars(
     thresholds: dict[uuid.UUID, float] = {}
     pairs: dict[frozenset[uuid.UUID], list[float]] = defaultdict(list)
     for row in db.scalars(
-        select(SpeakerNegativeExample).where(
-            SpeakerNegativeExample.organization_id == organization_id
+        select(SpeakerNegativeExample)
+        .join(SpeakerSuggestion, SpeakerSuggestion.id == SpeakerNegativeExample.suggestion_id)
+        .where(
+            SpeakerNegativeExample.organization_id == organization_id,
+            # Another voice model's scores say nothing about this one's (10.73).
+            SpeakerSuggestion.model == settings.voice_model_name,
         )
     ):
         if row.actual_user_id is None:

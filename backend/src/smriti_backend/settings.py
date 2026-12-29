@@ -286,6 +286,9 @@ class Settings(BaseSettings):
     # 10.42: the meeting with this title (operator organization): its speakers, and
     # Re-identify with its saved speaker count if that has not run since it was saved.
     ops_voice_rerecord_notice: bool = False
+    # 10.73: once per voice model, make voiceprints for it from answer keys and
+    # confirmed names (nobody records again).
+    ops_rebuild_voiceprints: bool = False
     ops_rerun_voice_matching_since: date | None = None
     ops_reidentify_meeting: str | None = None
     # 10.43: the answer key of these meetings (titles, comma-separated; operator
@@ -438,7 +441,7 @@ class Settings(BaseSettings):
         "data/models/diarization/sherpa-onnx-pyannote-segmentation-3-0/model.onnx"
     )
     diarization_embedding_model: Path = Path(
-        "data/models/diarization/wespeaker_en_voxceleb_resnet34_LM.onnx"
+        "data/models/diarization/wespeaker_en_voxceleb_resnet34_LM_norm.onnx"
     )
     diarization_device: Literal["cpu", "cuda"] = "cpu"
     diarization_num_threads: int = Field(default=2, ge=1)
@@ -678,6 +681,12 @@ class Settings(BaseSettings):
     telemetry_batch_size: int = Field(default=200, ge=1)
     # Events beyond this while the database is unreachable are dropped, never waited for.
     telemetry_max_buffer: int = Field(default=10_000, ge=1)
+
+    @property
+    def voice_model_name(self) -> str:
+        """The voice model in use, as stored with voiceprints and scores. Those of
+        another model are never compared with it (10.73)."""
+        return f"sherpa-onnx:{self.diarization_embedding_model.stem}"
 
     @property
     def asr_chain(self) -> tuple[str, ...]:

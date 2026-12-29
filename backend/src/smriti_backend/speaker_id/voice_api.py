@@ -34,6 +34,7 @@ from smriti_backend.api.deps import AppJobQueue, AppSettings, DbSession
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
+from smriti_backend.settings import get_settings
 from smriti_backend.speaker_id import crypto, learning
 from smriti_backend.speaker_id.consent import CONSENT_TEXT, SPEAKING_PROMPT
 from smriti_backend.speaker_id.enrollment_admin import record_event
@@ -94,6 +95,9 @@ class VoiceStatusOut(BaseModel):
     # Seconds of speech the voiceprint was made from, and from how many recordings.
     enrolled_seconds: float | None = None
     recordings: int = 0
+    # 10.73: the voiceprint is of an older voice model, stored but unused: no name
+    # suggestions until people confirm this person in a meeting (no new recording).
+    waiting_for_meeting: bool = False
     last_enrollment: EnrollmentOut | None = None
 
 
@@ -126,6 +130,7 @@ def consent(settings: AppSettings, user: CurrentUser) -> ConsentOut:
 
 
 def voice_status(db: DbSession, user_id: uuid.UUID, enabled: bool) -> VoiceStatusOut:
+    settings = get_settings()
     profile = db.get(VoiceProfile, user_id)
     last = db.scalars(
         select(VoiceEnrollment)
@@ -134,7 +139,9 @@ def voice_status(db: DbSession, user_id: uuid.UUID, enabled: bool) -> VoiceStatu
     ).first()
     learned = db.scalar(
         select(func.count(func.distinct(VoiceProfileUpdate.conversation_id))).where(
-            VoiceProfileUpdate.user_id == user_id, VoiceProfileUpdate.applied.is_(True)
+            VoiceProfileUpdate.user_id == user_id,
+            VoiceProfileUpdate.applied.is_(True),
+            VoiceProfileUpdate.model == (profile.model if profile else ""),
         )
     )
     return VoiceStatusOut(
@@ -148,6 +155,7 @@ def voice_status(db: DbSession, user_id: uuid.UUID, enabled: bool) -> VoiceStatu
         version=profile.version if profile else None,
         enrolled_seconds=round(profile.enrolled_seconds, 1) if profile else None,
         recordings=profile.recordings if profile else 0,
+        waiting_for_meeting=(profile is not None and profile.model != settings.voice_model_name),
         last_enrollment=EnrollmentOut.model_validate(last, from_attributes=True) if last else None,
     )
 
@@ -277,6 +285,8 @@ class VersionOut(BaseModel):
     # Recordings and confirmed meetings it averages.
     samples: int
     recordings: int
+    # Made with the voice model in use now: can be gone back to (10.73).
+    usable: bool = True
 
 
 class RollbackIn(BaseModel):
@@ -306,6 +316,7 @@ def my_voice_versions(user: CurrentUser, db: DbSession, request: Request) -> lis
             restored_version=r.restored_version,
             samples=r.samples,
             recordings=r.recordings,
+            usable=profile is not None and r.model == profile.model,
         )
         for r in rows
     ]

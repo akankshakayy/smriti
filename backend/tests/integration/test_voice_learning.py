@@ -321,3 +321,162 @@ def test_the_recalibration_is_queued_once_a_week(sessions: sessionmaker[Session]
     with sessions() as db:
         weeks = sorted(j.payload["week"] for j in db.scalars(select(Job).where(Job.stage == STAGE)))
         assert weeks == ["2026-W50", "2026-W51"]
+
+
+# --- the corrected voice model (10.73) ---------------------------------------------------
+
+OLD_MODEL = "sherpa-onnx:wespeaker_en_voxceleb_resnet34_LM"
+
+
+def of_the_old_model(sessions: sessionmaker[Session], *people: Actor) -> None:
+    with sessions.begin() as db:
+        for p in people:
+            db.get(VoiceProfile, p.id).model = OLD_MODEL  # type: ignore[union-attr]
+
+
+def test_a_confirmation_makes_a_voiceprint_of_the_new_model_and_keeps_the_old_one(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    cid, asha, ravi, editor = world["cid"], world["asha"], world["ravi"], world["editor"]
+    re_enroll(sessions, asha, ANCHOR)
+    of_the_old_model(sessions, asha, ravi)
+    with sessions.begin() as db:
+        for v in db.scalars(select(VoiceProfileVersion)):
+            v.model = OLD_MODEL
+    # Nobody has a voiceprint of the model in use: nobody is suggested.
+    assert identify(sessions, storage, cid) == 0
+    me = client.get("/me/voice", headers=asha.headers).json()
+    assert me["enrolled"] and me["waiting_for_meeting"]
+
+    name(client, editor, cid, "Speaker 1", asha)
+    assert learn(sessions, storage, cid, asha, editor)
+    assert not learn(sessions, storage, cid, asha, editor)  # once per voice model
+
+    s = get_settings()
+    with sessions() as db:
+        profile = db.get(VoiceProfile, asha.id)
+        assert profile is not None and profile.model == s.voice_model_name
+        assert (profile.samples, profile.recordings, profile.version) == (1, 0, 2)
+        now = crypto.decrypt_vector(profile.embedding_encrypted, asha.id, s)
+        assert now == pytest.approx([1.0, 0.0, 0.0], abs=1e-5)  # the meeting's voice alone
+        old, new = db.scalars(
+            select(VoiceProfileVersion)
+            .where(VoiceProfileVersion.user_id == asha.id)
+            .order_by(VoiceProfileVersion.version)
+        ).all()
+        assert (old.change, old.model) == ("enrolled", OLD_MODEL)
+        assert crypto.decrypt_vector(old.embedding_encrypted, asha.id, s) == pytest.approx(
+            ANCHOR, abs=1e-5
+        )
+        assert (new.change, new.model) == ("rebuilt", s.voice_model_name)
+        assert db.get(VoiceProfile, ravi.id).model == OLD_MODEL  # type: ignore[union-attr]
+    me = client.get("/me/voice", headers=asha.headers).json()
+    assert not me["waiting_for_meeting"] and me["learned_meetings"] == 1
+    versions = client.get("/me/voice/versions", headers=asha.headers).json()
+    assert [(v["version"], v["usable"]) for v in versions] == [(2, True), (1, False)]
+    r = client.post("/me/voice/rollback", json={"version": 1}, headers=asha.headers)
+    assert r.status_code == 422  # another model's voiceprint is never used again
+
+
+def test_what_raises_wrong_names_on_speech_kept_aside_is_not_learned(
+    client: TestClient,
+    world: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: LocalFileStorage,
+) -> None:
+    """Speaker 3 (nobody enrolled) sounds like the voice Asha is confirmed for."""
+    cid, asha, editor = world["cid"], world["asha"], world["editor"]
+    of_the_old_model(sessions, asha)
+    name(client, editor, cid, "Speaker 1", asha)
+    r = client.post(
+        f"/conversations/{cid}/speakers/Speaker 3/not-enrolled", json={}, headers=editor.headers
+    )
+    assert r.status_code == 200
+
+    class Alike(ToneExtractor):
+        def embed(self, pcm):  # noqa: ANN001, ANN202
+            v = super().embed(pcm)
+            return [0.9, 0.0, 0.43589] if v == [0.0, 0.0, 1.0] else v
+
+    assert not worker_speakers.learn_voice(
+        cid, "Speaker 1", asha.id, sessions, storage, get_settings(), Alike(), editor.id  # type: ignore[arg-type]
+    )  # fmt: skip
+    with sessions() as db:
+        update = db.scalars(select(VoiceProfileUpdate)).one()
+        assert (update.applied, update.reason) == (False, "held_out_worse")
+        assert db.get(VoiceProfile, asha.id).model == OLD_MODEL  # type: ignore[union-attr]
+
+
+def test_the_rebuild_is_queued_once_per_model_from_names_then_keys(
+    client: TestClient, world: dict[str, Any], sessions: sessionmaker[Session]
+) -> None:
+    from smriti_backend.answer_key.models import AnswerKeyVersion
+    from smriti_backend.conversations.models import Conversation
+    from smriti_backend.jobs import PostgresJobQueue
+    from smriti_backend.ops.voice_check import queue_rebuild
+
+    cid, asha, ravi = world["cid"], world["asha"], world["ravi"]
+    name(client, world["editor"], cid, "Speaker 1", asha)
+    of_the_old_model(sessions, asha, ravi)
+    queue = PostgresJobQueue(sessions, default_max_attempts=3, retry_backoff_seconds=1)
+    with sessions.begin() as db:
+        for j in db.scalars(select(Job)):
+            db.delete(j)
+        org = db.get(Conversation, cid).organization_id  # type: ignore[union-attr]
+        first = queue_rebuild(db, queue, org, get_settings())
+        again = queue_rebuild(db, queue, org, get_settings())
+    assert (first["status"], first["confirmed_names"], first["answer_keys"]) == ("queued", 1, 0)
+    assert (first["enrolled"], first["with_current_model"]) == (2, 0)
+    assert again["status"] == "already done"
+    with sessions.begin() as db:
+        assert [j.stage for j in db.scalars(select(Job))] == ["learn_voice"]
+        # A meeting with a labelled answer key is left to its key.
+        for j in db.scalars(select(Job)):
+            db.delete(j)
+        db.add(
+            AnswerKeyVersion(
+                conversation_id=cid,
+                number=1,
+                source="saved",
+                lines=[],
+                labelled=[[0, 40_000]],
+                created_by=asha.id,
+            )
+        )
+        db.flush()
+        other = get_settings().model_copy(
+            update={"diarization_embedding_model": get_settings().storage_dir / "next.onnx"}
+        )
+        out = queue_rebuild(db, queue, org, other)
+        assert (out["confirmed_names"], out["answer_keys"]) == (0, 1)
+        assert [j.stage for j in db.scalars(select(Job))] == ["learn_from_key"]
+
+
+def test_what_to_label_next_covers_the_most_people_without_a_voiceprint(
+    world: dict[str, Any], sessions: sessionmaker[Session]
+) -> None:
+    from datetime import UTC, datetime
+
+    from smriti_backend.conversations.models import Conversation
+    from smriti_backend.ops.speaker_count import label_next
+    from smriti_backend.ops.voice_check import coverage
+
+    cid, asha, ravi = world["cid"], world["asha"], world["ravi"]
+    model = get_settings().voice_model_name
+    of_the_old_model(sessions, asha, ravi)
+    with sessions.begin() as db:
+        c = db.get(Conversation, cid)
+        assert c is not None
+        c.recording_completed_at = datetime.now(UTC)
+        c.created_at = datetime.now(UTC)
+        db.flush()
+        out = label_next(db, c.organization_id, model)
+        # Asha attended; Ravi was at no meeting we know of.
+        assert (out["enrolled_without"], out["present_nowhere"]) == (2, 1)
+        [step] = out["steps"]
+        assert (step["meeting"], step["new_people"], step["from_minute"]) == (str(cid), 1, 0)
+        assert "asha" not in str(out)
+        assert coverage(db, c.organization_id, model) == {"enrolled": 2, "with_current_model": 0}

@@ -163,6 +163,7 @@ def claim(
         "transliterate",
         "diarize_candidate",
         "separate_live",
+        "separate_batch",
     ] = REMOTE_STAGE,
 ) -> ClaimOut | Response:
     claimed = queue.claim_next(only_stages=[stage], organization_id=token.organization_id)

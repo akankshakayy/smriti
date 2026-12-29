@@ -8,6 +8,7 @@ a turns file in Storage, and the Speakers tab shows it beside "current"."""
 from __future__ import annotations
 
 import json
+import logging
 import statistics
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -25,11 +26,14 @@ from smriti_backend.speaker_id.attendees import speaker_hint
 from smriti_backend.speaker_versions.models import SpeakerVersion
 from smriti_backend.storage import Storage
 
+logger = logging.getLogger(__name__)
+
 DIARIZE_STAGE = "diarize_candidate"  # claimed by the R730 host (remote stage)
 MATCH_STAGE = "match_candidate"  # the app's worker: open-set voice matching
 PYANNOTE = "pyannote/speaker-diarization-community-1"
 LIVE = "smriti/live-cam++"  # as live meetings are separated today (10.72)
-STAGE_FOR = {PYANNOTE: DIARIZE_STAGE, LIVE: "separate_live"}
+BATCH = "smriti/batch"  # as uploads and Re-identify are (10.73)
+STAGE_FOR = {PYANNOTE: DIARIZE_STAGE, LIVE: "separate_live", BATCH: "separate_batch"}
 ACTIVE = ("queued", "separating", "matching")
 MEASUREMENTS = ("voice_eval", "diar_eval")
 DEFAULT_SPEED = 1.7  # hours of work per hour of audio, until a version was measured
@@ -228,6 +232,11 @@ def newest_ready_base(db: Session, conversation_id: uuid.UUID) -> SpeakerVersion
     return None
 
 
+def voice_model_of(v: SpeakerVersion) -> str | None:
+    """The voice model a ready version was named with (None: before 10.73)."""
+    return ((v.summary or {}).get("matching") or {}).get("voice_model")
+
+
 def joint_of(db: Session, base: SpeakerVersion) -> SpeakerVersion | None:
     for v in db.scalars(
         select(SpeakerVersion).where(
@@ -235,7 +244,10 @@ def joint_of(db: Session, base: SpeakerVersion) -> SpeakerVersion | None:
             SpeakerVersion.status != "failed",
         )
     ):
-        if is_joint(v) and (v.summary or {}).get("base_version") == str(base.id):
+        if not is_joint(v) or (v.summary or {}).get("base_version") != str(base.id):
+            continue
+        # One named with another voice model than its base is out of date (10.73).
+        if v.status != "ready" or voice_model_of(v) == voice_model_of(base):
             return v
     return None
 
@@ -281,6 +293,34 @@ def request_joint(db: Session, queue: JobQueue, base: SpeakerVersion) -> Speaker
     return version
 
 
+def rematch_outdated(
+    db: Session, queue: JobQueue, conversation_id: uuid.UUID, voice_model: str
+) -> int:
+    """10.73: the meeting's diarizer versions named with another voice model are matched
+    again with the current voiceprints (same turns; a new joint version follows)."""
+    count = 0
+    for v in db.scalars(
+        select(SpeakerVersion).where(
+            SpeakerVersion.conversation_id == conversation_id, SpeakerVersion.status == "ready"
+        )
+    ).all():
+        if is_joint(v) or (v.summary or {}).get("method") or voice_model_of(v) == voice_model:
+            continue
+        v.status = "matching"
+        queue.enqueue(
+            MATCH_STAGE,
+            {"conversation_id": str(conversation_id), "version_id": str(v.id)},
+            session=db,
+        )
+        count += 1
+    return count
+
+
+def _not_scored(why: str) -> bool:
+    logger.info("KEY SCORE not queued: %s", why)
+    return False
+
+
 def score_version(db: Session, queue: JobQueue, version_id: uuid.UUID) -> bool:
     """10.70: score the meeting's speakers and speaker versions on its answer key once a
     version is ready, when the key has a fully labelled stretch and this version has no
@@ -290,10 +330,10 @@ def score_version(db: Session, queue: JobQueue, version_id: uuid.UUID) -> bool:
 
     version = db.get(SpeakerVersion, version_id)
     if version is None or version.status != "ready":
-        return False
+        return _not_scored("version not ready")
     key = latest(db, version.conversation_id)
     if key is None or not key.labelled:
-        return False
+        return _not_scored("no labelled stretch")
     scored = db.scalars(
         select(AnswerKeyScore.result).where(
             AnswerKeyScore.conversation_id == version.conversation_id,
@@ -301,8 +341,13 @@ def score_version(db: Session, queue: JobQueue, version_id: uuid.UUID) -> bool:
             AnswerKeyScore.kind == "speaker_version",
         )
     )
-    if any(r.get("version_id") == str(version.id) and "separation" in r for r in scored):
-        return False
+    if any(
+        r.get("version_id") == str(version.id)
+        and "separation" in r
+        and r.get("voice_model") == voice_model_of(version)
+        for r in scored
+    ):
+        return _not_scored("already scored")
     waiting = db.scalars(
         select(Job.id).where(
             Job.stage == "key_eval",
@@ -311,7 +356,7 @@ def score_version(db: Session, queue: JobQueue, version_id: uuid.UUID) -> bool:
         )
     ).first()
     if waiting is not None:
-        return False
+        return _not_scored("a score is already waiting")
     queue.enqueue(
         "key_eval",
         {"conversation_id": str(version.conversation_id), "key_number": key.number},

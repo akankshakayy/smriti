@@ -157,6 +157,7 @@ def run(
         "enrolled_people": len(voiceprints),
         "threshold": rules.threshold,
         "margin": rules.margin,
+        "voice_model": extractor.model_name if extractor is not None else None,
         "method": JOINT,
         "matching_seconds": round(time.perf_counter() - started, 1),
     }

@@ -49,7 +49,7 @@ pytestmark = pytest.mark.integration
 KEY = base64.b64encode(bytes(range(32))).decode()
 RATE = 16_000
 VOICES = {200: [1.0, 0.0, 0.0, 0.0], 400: [0.0, 1.0, 0.0, 0.0], 700: [0.0, 0.0, 1.0, 0.0]}
-PRODUCTION = "sherpa-onnx:wespeaker_en_voxceleb_resnet34_LM"
+PRODUCTION = "sherpa-onnx:wespeaker_en_voxceleb_resnet34_LM_norm"
 
 
 class ToneEmbedder:

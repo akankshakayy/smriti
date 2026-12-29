@@ -347,7 +347,13 @@ def rerun_matching(
     """10.40: once per day given (audited), `identify_speakers` with the current rules
     for every meeting since `day` that has a diarized transcript; a meeting whose
     labelling is already queued or running (it is matched then anyway) is skipped."""
-    digest = _digest({"since": day.isoformat(), "organization": str(organization_id)})
+    digest = _digest(
+        {
+            "since": day.isoformat(),
+            "organization": str(organization_id),
+            "voice_model": settings.voice_model_name,  # 10.73: once per model
+        }
+    )
     if _done(db, RERUN_RESOURCE, digest):
         return {"status": "already done", "jobs": []}
     ids = meetings_since(db, organization_id, day, settings)
@@ -645,10 +651,13 @@ def queue_speaker_version(db: Session, queue: JobQueue, org: uuid.UUID, title: s
     from smriti_backend.speaker_versions import service as speaker_versions
     from smriti_backend.speaker_versions.models import SpeakerVersion
 
-    # "<title or id>@live": separated as live meetings are today (10.72).
-    live = title.endswith("@live")
-    model = speaker_versions.LIVE if live else speaker_versions.PYANNOTE
-    found = find_meeting(db, org, title.removesuffix("@live"))
+    # "<title or id>@live": separated as live meetings are today (10.72); "@batch": as
+    # uploads and Re-identify are (10.73).
+    title, _, how = title.partition("@")
+    model = {"live": speaker_versions.LIVE, "batch": speaker_versions.BATCH}.get(
+        how, speaker_versions.PYANNOTE
+    )
+    found = find_meeting(db, org, title)
     if len(found) != 1:
         return {"matches": len(found)}
     done = db.scalar(
@@ -670,6 +679,86 @@ def queue_speaker_version(db: Session, queue: JobQueue, org: uuid.UUID, title: s
         "target_speakers": version.target_speakers if version else None,
         "measurements_stopped": stopped,
     }
+
+
+REBUILD_RESOURCE = "ops_rebuild_voiceprints"
+
+
+def queue_rebuild(db: Session, queue: JobQueue, org: uuid.UUID, settings: Settings) -> dict:
+    """10.73: voiceprints of the current voice model for everyone enrolled, from speech
+    people already labelled: confirmed names first (a meeting with a labelled answer key
+    is left to its key), then the answer keys. Once per voice model; each step has its
+    held-out check. Nobody is asked to record; old voiceprints stay stored, unused."""
+    from smriti_backend.answer_key.models import AnswerKeyVersion
+    from smriti_backend.conversations.models import SpeakerName
+    from smriti_backend.speaker_id.service import LEARN_STAGE, MIC_LABEL
+
+    model = settings.voice_model_name
+    digest = _digest({"organization": str(org), "voice_model": model})
+    if _done(db, REBUILD_RESOURCE, digest):
+        return {"status": "already done", **coverage(db, org, model)}
+    keys: dict[uuid.UUID, AnswerKeyVersion] = {}
+    for k in db.scalars(
+        select(AnswerKeyVersion)
+        .join(Conversation, Conversation.id == AnswerKeyVersion.conversation_id)
+        .where(Conversation.organization_id == org)
+        .order_by(AnswerKeyVersion.number)
+    ):
+        keys[k.conversation_id] = k  # the newest wins
+    keys = {c: k for c, k in keys.items() if k.labelled}
+    names = db.scalars(
+        select(SpeakerName)
+        .join(VoiceProfile, VoiceProfile.user_id == SpeakerName.user_id)
+        .join(Conversation, Conversation.id == SpeakerName.conversation_id)
+        .where(Conversation.organization_id == org, SpeakerName.speaker_label != MIC_LABEL)
+        .order_by(Conversation.created_at, SpeakerName.speaker_label)
+    ).all()
+    taught = 0
+    for n in names:
+        if n.conversation_id in keys:
+            continue
+        queue.enqueue(
+            LEARN_STAGE,
+            {
+                "conversation_id": str(n.conversation_id),
+                "speaker_label": n.speaker_label,
+                "user_id": str(n.user_id),
+                "taught_by": str(n.set_by) if n.set_by else None,
+            },
+            session=db,
+        )
+        taught += 1
+    for cid, k in keys.items():
+        queue.enqueue(
+            "learn_from_key", {"conversation_id": str(cid), "key_number": k.number}, session=db
+        )
+    out = {
+        "status": "queued",
+        "voice_model": model,
+        "confirmed_names": taught,
+        "answer_keys": len(keys),
+        "meetings": len({n.conversation_id for n in names} | set(keys)),
+    }
+    record(
+        db,
+        actor_id=None,
+        action=AuditAction.CREATE,
+        resource_type=REBUILD_RESOURCE,
+        details={"request": digest, **out},
+    )
+    return {**out, **coverage(db, org, model)}
+
+
+def coverage(db: Session, org: uuid.UUID, model: str) -> dict:
+    """How many enrolled people have a voiceprint of the voice model in use."""
+    rows = db.execute(
+        select(VoiceProfile.model, func.count())
+        .join(User, User.id == VoiceProfile.user_id)
+        .where(User.organization_id == org, User.is_active.is_(True))
+        .group_by(VoiceProfile.model)
+    ).all()
+    counts = {m: int(n) for m, n in rows}
+    return {"enrolled": sum(counts.values()), "with_current_model": counts.get(model, 0)}
 
 
 def joint_targets(db: Session, org: uuid.UUID, spec: str) -> list[uuid.UUID | None]:
@@ -779,6 +868,18 @@ def _settled(db: Session, jobs: list[uuid.UUID], meetings: list[uuid.UUID]) -> b
     )
 
 
+def _log_coverage(sessions: sessionmaker[Session], org: uuid.UUID, settings: Settings) -> None:
+    """10.73: how many enrolled people have a voiceprint in use, and what to label next."""
+    from smriti_backend.ops.speaker_count import label_next
+
+    if not settings.ops_rebuild_voiceprints:
+        return
+    model = settings.voice_model_name
+    with sessions() as db:
+        _log("VOICEPRINT COVERAGE", {"voice_model": model, **coverage(db, org, model)})
+        _log("LABEL NEXT", label_next(db, org, model))
+
+
 def run_voice_check(
     sessions: sessionmaker[Session],
     queue: JobQueue,
@@ -799,6 +900,9 @@ def run_voice_check(
     if settings.ops_voice_eval:
         with sessions.begin() as db:
             _log("VOICE EVAL QUEUED", queue_voice_eval(db, queue))
+    if settings.ops_rebuild_voiceprints:
+        with sessions.begin() as db:
+            _log("VOICEPRINT REBUILD", queue_rebuild(db, queue, org, settings))
     for title in (t.strip() for t in (settings.ops_speaker_version_meetings or "").split(",")):
         if title:
             with sessions.begin() as db:
@@ -835,6 +939,7 @@ def run_voice_check(
     day = settings.ops_rerun_voice_matching_since
     title = settings.ops_reidentify_meeting
     if day is None and not title:
+        _log_coverage(sessions, org, settings)
         return
     jobs: list[uuid.UUID] = []
     meeting: uuid.UUID | None = None
@@ -863,6 +968,7 @@ def run_voice_check(
             jobs += outcome["jobs"]
             _log("VOICE MATCHING RERUN", {**outcome, "jobs": len(outcome["jobs"])})
     if not jobs:
+        _log_coverage(sessions, org, settings)
         return
     involved: list[uuid.UUID] = [meeting] if meeting else []
     waited = 0.0
@@ -872,6 +978,7 @@ def run_voice_check(
                 break
         time.sleep(poll_seconds)
         waited += poll_seconds
+    _log_coverage(sessions, org, settings)
     with sessions() as db:
         states = Counter(s.value for s in db.scalars(select(Job.status).where(Job.id.in_(jobs))))
         if meeting is not None:

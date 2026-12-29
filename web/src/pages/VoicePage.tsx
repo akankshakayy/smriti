@@ -34,6 +34,7 @@ const CHANGE: Record<VoiceVersion["change"], string> = {
   device_added: "Recording on another device added",
   learned: "Refined from a meeting where your name was confirmed",
   rolled_back: "Went back to an earlier version",
+  rebuilt: "Made again from a meeting where your name was confirmed (better voice model)",
 };
 
 /** The quality check's verdict, for the person (the reason in words comes from the server). */
@@ -77,7 +78,7 @@ export function VoicePage() {
   const minSpeech = c?.min_speech_seconds ?? 30;
   const target = c?.target_speech_seconds ?? 40;
   const maxSeconds = c?.max_seconds ?? 120;
-  const canAdd = !!me?.enrolled && me.recordings < (c?.max_recordings ?? 2);
+  const canAdd = !!me?.enrolled && !me.waiting_for_meeting && me.recordings < (c?.max_recordings ?? 2);
   // One playback address per recording, released when it is replaced.
   const clipUrl = useMemo(() => (clip ? URL.createObjectURL(clip.blob) : undefined), [clip]);
   useEffect(() => () => { if (clipUrl) URL.revokeObjectURL?.(clipUrl); }, [clipUrl]);  // prettier-ignore
@@ -294,11 +295,20 @@ export function VoicePage() {
         {me?.enrolled ? (
           <>
             <p className="voice-status"><CheckCircle2 size={16} /> Enrolled on {formatDateTime(me.enrolled_at!)} (consent version {me.consent_version}).</p>
-            <p className="faint my-hint">
-              From {me.recordings === 1 ? "1 recording" : `${me.recordings} recordings (different devices)`}
-              {me.enrolled_seconds ? `, ${Math.round(me.enrolled_seconds)} s of speech` : ""}; refined from {me.learned_meetings} confirmed
-              meeting{me.learned_meetings === 1 ? "" : "s"}. Nobody, including administrators, can see your voiceprint.
-            </p>
+            {me.waiting_for_meeting ? (
+              <p className="my-hint">
+                Smriti now uses a better voice model. Your name will be suggested again once someone confirms you as a speaker in a
+                meeting. You don't need to record again.
+              </p>
+            ) : (
+              <p className="faint my-hint">
+                {me.recordings === 0
+                  ? "Made"
+                  : `From ${me.recordings === 1 ? "1 recording" : `${me.recordings} recordings (different devices)`}${me.enrolled_seconds ? `, ${Math.round(me.enrolled_seconds)} s of speech` : ""}; refined`}{" "}
+                from {me.learned_meetings} confirmed meeting{me.learned_meetings === 1 ? "" : "s"}. Nobody, including administrators, can see
+                your voiceprint.
+              </p>
+            )}
             <button className="btn btn-sm btn-ghost delete-start" type="button" disabled={busy} onClick={() => void remove()}>
               <Trash2 size={14} /> Delete my voiceprint
             </button>
@@ -338,6 +348,8 @@ export function VoicePage() {
                 </span>
                 {v.current ? (
                   <span className="faint">Current</span>
+                ) : v.usable === false ? (
+                  <span className="faint">Older voice model, not used</span>
                 ) : (
                   <button className="btn btn-sm btn-ghost" type="button" disabled={busy} onClick={() => rollback(v)}>
                     <RotateCcw size={14} /> Go back to this version

@@ -72,7 +72,7 @@ def configure() -> int:
     paths = [
         f"DIARIZATION_SEGMENTATION_MODEL={diarization}/"
         "sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
-        f"DIARIZATION_EMBEDDING_MODEL={diarization}/wespeaker_en_voxceleb_resnet34_LM.onnx",
+        f"DIARIZATION_EMBEDDING_MODEL={diarization}/wespeaker_en_voxceleb_resnet34_LM_norm.onnx",
         f"VOICE_EVAL_DIR=$HOME/{REMOTE}/data/voice-eval",
     ]
     # Paths need the host's $HOME (expanded there); the token comes through stdin.
