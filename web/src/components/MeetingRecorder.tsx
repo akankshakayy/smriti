@@ -78,6 +78,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
   const uploader = useRef<ChunkUploader | undefined>(undefined);
   const audio = useRef<{ context: AudioContext; timer: number } | undefined>(undefined);
   const startedAt = useRef(0);
+  const starting = useRef(false);
   const lastSound = useRef(0);
   const mimeType = useRef("");
 
@@ -165,6 +166,10 @@ function InRoomRecorder({ conversation, onDone }: Props) {
   }
 
   async function start() {
+    // One recorder only: a second click while the first is starting made two, and Stop
+    // then waited for ever for the one whose parts the server refused.
+    if (starting.current || recorder.current?.state === "recording") return;
+    starting.current = true;
     try {
       const media = stream.current ?? (await openMic(deviceId || undefined));
       const up = new ChunkUploader(
@@ -184,6 +189,8 @@ function InRoomRecorder({ conversation, onDone }: Props) {
     } catch (err) {
       setError(`Recording could not start: ${(err as Error).message}`);
       setPhase("idle");
+    } finally {
+      starting.current = false;
     }
   }
 

@@ -142,6 +142,26 @@ describe("MeetingRecorder", () => {
     expect(urls.at(-1)).toBe("/conversations/c1/recording/complete");
   });
 
+  it("starts one recorder only, however often the button is pressed", async () => {
+    mockBrowser();
+    const made = vi.fn();
+    vi.stubGlobal("MediaRecorder", class extends FakeRecorder {
+      constructor(stream: MediaStream) {
+        super(stream);
+        made();
+      }
+    });
+    render(<MeetingRecorder conversation={{ ...base, recording_consent_at: "2026-11-23T10:01:00Z" }} onDone={() => {}} />);
+    const button = screen.getByRole("button", { name: /Record meeting/ });
+    act(() => {
+      button.click();
+      button.click();
+      button.click();
+    });
+    await screen.findByText(/Recording ·/);
+    expect(made).toHaveBeenCalledTimes(1);
+  });
+
   it("offers to keep an interrupted recording, and blocks a new one until then", async () => {
     const calls = mockBrowser({ chunks: [{ index: 0 }, { index: 1 }, { index: 2 }], total_bytes: 3000, next_index: 3, finalized: false });
     const onDone = vi.fn();

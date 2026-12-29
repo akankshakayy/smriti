@@ -87,6 +87,8 @@ class App:
                 return r.status, r.read()
         except urllib.error.HTTPError as e:
             return e.code, e.read()
+        except OSError:  # the app is away or slow: the caller tries again
+            return 0, b""
 
     def download(self, path: str, lease: str, dest: Path) -> None:
         req = urllib.request.Request(
@@ -213,13 +215,17 @@ def run_job(app: App, job: dict, pipe: object, threads: int, progress: Progress)
             else None,
             peak_memory_mb=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024,
         )
-        code, body = app.call(
-            "POST",
-            f"/jobs/{job_id}/diarization",
-            {"lease_token": lease, "model": MODEL, "turns": turns, "metrics": metrics},
-        )
+        for wait in (20, 60, 120, 300, 0):
+            code, body = app.call(
+                "POST",
+                f"/jobs/{job_id}/diarization",
+                {"lease_token": lease, "model": MODEL, "turns": turns, "metrics": metrics},
+            )
+            if code and code < 500 or not wait:
+                break
+            time.sleep(wait)  # still beating, so the lease holds
         progress("sent", status=code, **metrics)
-        if code >= 300:
+        if not 200 <= code < 300:
             raise RuntimeError(f"result refused: {code} {body[:200]!r}")
         for path in kept:  # the app has it
             path.unlink(missing_ok=True)

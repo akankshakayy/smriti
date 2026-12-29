@@ -22,7 +22,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated, BinaryIO, Literal
 
-from fastapi import APIRouter, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -162,11 +162,17 @@ def confirm_consent(
     )
 
 
+async def chunk_body(request: Request) -> bytes:
+    """The whole chunk, read before the meeting's row is locked: waiting for a slow upload
+    while holding that lock let a second upload of the same meeting stop the server."""
+    return await request.body()
+
+
 @router.put(
     "/conversations/{conversation_id}/tracks/{source}/chunks/{index}",
     response_model=ChunkPutOut,
 )
-async def put_chunk(
+def put_chunk(
     source: TrackSource,
     index: int,
     conversation: EditableConversation,
@@ -177,6 +183,7 @@ async def put_chunk(
     queue: AppJobQueue,
     request: Request,
     x_chunk_sha256: Annotated[str, Header(min_length=64, max_length=64)],
+    data: Annotated[bytes, Depends(chunk_body)],
 ) -> ChunkPutOut:
     """Store one chunk. 422 if it does not match its checksum; 409 if this index
     already holds a different chunk; 428 before the recording notice is confirmed."""
@@ -199,7 +206,6 @@ async def put_chunk(
             status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
             detail=f"unsupported audio type {content_type!r}",
         )
-    data = await request.body()
     if not data:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="empty chunk")
     if len(data) > MAX_CHUNK_BYTES:

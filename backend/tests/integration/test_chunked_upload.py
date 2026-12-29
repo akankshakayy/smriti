@@ -158,3 +158,51 @@ def test_in_person_meetings_have_no_system_track(client: TestClient, world: dict
         headers={**alice.headers, "X-Chunk-SHA256": hashlib.sha256(b"x").hexdigest()},
     )  # fmt: skip
     assert response.status_code == 422
+
+
+def test_a_slow_upload_does_not_stop_the_server(client: TestClient, world: dict) -> None:
+    """Two uploads of one meeting at once, the first arriving slowly: the second is served
+    meanwhile (the row lock was once held while waiting for the body: a deadlock)."""
+    import asyncio
+    import threading
+    from collections.abc import AsyncIterator
+
+    import httpx
+
+    alice, cid = world["alice"], world["cid"]
+    consent(client, alice, cid)
+    slow, fast = b"first-half" + b"second-half", b"another-chunk"
+    seen: dict[str, int] = {}
+
+    def url(index: int) -> str:
+        return f"/conversations/{cid}/tracks/mic/chunks/{index}"
+
+    def headers(data: bytes) -> dict[str, str]:
+        return {**alice.headers, "Content-Type": "audio/webm;codecs=opus",
+                "X-Chunk-SHA256": hashlib.sha256(data).hexdigest()}  # fmt: skip
+
+    async def go() -> None:
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def body() -> AsyncIterator[bytes]:
+            yield slow[:10]
+            started.set()
+            await release.wait()
+            yield slow[10:]
+
+        transport = httpx.ASGITransport(app=client.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as web:
+            first = asyncio.create_task(web.put(url(0), content=body(), headers=headers(slow)))
+            await started.wait()
+            await asyncio.sleep(0.3)
+            seen["second"] = (
+                await web.put(url(1), content=fast, headers=headers(fast))
+            ).status_code
+            release.set()
+            seen["first"] = (await first).status_code
+
+    thread = threading.Thread(target=lambda: asyncio.run(go()), daemon=True)
+    thread.start()
+    thread.join(20)
+    assert not thread.is_alive(), "the server stopped answering"
+    assert seen == {"first": 200, "second": 200}

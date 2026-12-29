@@ -35,7 +35,8 @@ export class ChunkUploader {
   private have = new Set<number>();
   private running = false;
   private stopped = false;
-  private drained: (() => void)[] = [];
+  private refused?: Error;
+  private drained: { resolve: () => void; reject: (e: Error) => void }[] = [];
   private next = 0;
   state: UploaderState = { uploaded: 0, pending: 0 };
 
@@ -73,8 +74,9 @@ export class ChunkUploader {
 
   /** Resolves once every queued chunk is on the server. */
   flush(): Promise<void> {
+    if (this.refused) return Promise.reject(this.refused);
     if (!this.running && this.queue.length === 0) return Promise.resolve();
-    return new Promise((resolve) => this.drained.push(resolve));
+    return new Promise((resolve, reject) => this.drained.push({ resolve, reject }));
   }
 
   stop(): void {
@@ -105,6 +107,13 @@ export class ChunkUploader {
           } catch (err) {
             this.state = { ...this.state, error: (err as Error).message };
             this.emit();
+            if ((err as { status?: number }).status === 409) {
+              // Another recorder already saved a part with this number: trying again
+              // never helps. `flush` fails, and the page offers what was saved.
+              this.refused = err as Error;
+              this.stopped = true;
+              break;
+            }
             await sleep(this.backoffMs(attempt));
           }
         }
@@ -116,6 +125,7 @@ export class ChunkUploader {
       this.emit();
     }
     this.running = false;
-    if (this.queue.length === 0) this.drained.splice(0).forEach((resolve) => resolve());
+    const waiting = this.refused || this.queue.length === 0 ? this.drained.splice(0) : [];
+    waiting.forEach((w) => (this.refused ? w.reject(this.refused) : w.resolve()));
   }
 }
