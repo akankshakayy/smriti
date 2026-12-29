@@ -456,6 +456,12 @@ def test_the_rebuild_is_queued_once_per_model_from_names_then_keys(
         out = queue_rebuild(db, queue, org, other)
         assert (out["confirmed_names"], out["answer_keys"]) == (0, 1)
         assert [j.stage for j in db.scalars(select(Job))] == ["learn_from_key"]
+        # 10.76: the fixed test set runs once per label and set of keys.
+        from smriti_backend.ops.voice_check import queue_test_set
+
+        assert queue_test_set(db, queue, org, "a") == {"status": "queued", "meetings": 1}
+        assert queue_test_set(db, queue, org, "a")["status"] == "already run"
+        assert queue_test_set(db, queue, org, "b")["status"] == "queued"
 
 
 def test_what_to_label_next_covers_the_most_people_without_a_voiceprint(

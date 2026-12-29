@@ -18,6 +18,7 @@ folder only while a job runs."""
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import resource
@@ -147,6 +148,7 @@ def run_job(app: App, job: dict, pipe: object, threads: int, progress: Progress)
     metrics: dict[str, object] = {"threads": threads, "target": target}
     cpu0, t0 = time.process_time(), time.perf_counter()
     audio_seconds = 0.0
+    kept: list[Path] = []
     try:
         with tempfile.TemporaryDirectory() as tmp:
             for track in job["tracks"]:
@@ -155,6 +157,16 @@ def run_job(app: App, job: dict, pipe: object, threads: int, progress: Progress)
                     continue  # the person recording ("Me"), never diarized
                 dest = Path(tmp) / f"{source}.audio"
                 app.download(f"/jobs/{job_id}/tracks/{track['track_id']}", lease, dest)
+                digest = hashlib.sha256(dest.read_bytes()).hexdigest()
+                # Times and voice numbers of this very audio, if it was separated before
+                # and the app could not take the result (no audio, names or text).
+                saved = Path(progress.path).parent / f"turns-{digest[:32]}-{target or 0}.json"
+                if saved.exists():
+                    turns[source] = json.loads(saved.read_text())
+                    dest.unlink()
+                    kept.append(saved)
+                    progress("reused", source=source)
+                    continue
                 waveform = decode(dest)
                 dest.unlink()
                 seconds = waveform.shape[1] / SAMPLE_RATE
@@ -189,6 +201,8 @@ def run_job(app: App, job: dict, pipe: object, threads: int, progress: Progress)
                     )
                 index = {spk: i for i, spk in enumerate(dict.fromkeys(t[2] for t in out))}
                 turns[source] = [[s, e, index[spk]] for s, e, spk in out if e > s]
+                saved.write_text(json.dumps(turns[source]))
+                kept.append(saved)
         wall = time.perf_counter() - t0
         cpu = time.process_time() - cpu0
         metrics.update(
@@ -213,6 +227,8 @@ def run_job(app: App, job: dict, pipe: object, threads: int, progress: Progress)
         progress("sent", status=code, **metrics)
         if not 200 <= code < 300:
             raise RuntimeError(f"result refused: {code} {body[:200]!r}")
+        for path in kept:  # the app has it
+            path.unlink(missing_ok=True)
     except Exception as exc:
         progress("failed", error=type(exc).__name__)
         app.call(

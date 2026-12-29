@@ -289,6 +289,10 @@ class Settings(BaseSettings):
     # 10.73: once per voice model, make voiceprints for it from answer keys and
     # confirmed names (nobody records again).
     ops_rebuild_voiceprints: bool = False
+    # 10.76: at start-up, score every way of separating speakers on all labelled blocks
+    # (`separation_set` stage; numbers only, `SEPARATION TEST SET …`), once per value of
+    # this label and set of answer keys: give a new label with every change.
+    ops_separation_test_set: str | None = None
     ops_rerun_voice_matching_since: date | None = None
     ops_reidentify_meeting: str | None = None
     # 10.43: the answer key of these meetings (titles, comma-separated; operator

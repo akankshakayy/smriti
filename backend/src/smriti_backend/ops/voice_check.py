@@ -681,6 +681,33 @@ def queue_speaker_version(db: Session, queue: JobQueue, org: uuid.UUID, title: s
     }
 
 
+TEST_SET_RESOURCE = "ops_separation_test_set"
+
+
+def queue_test_set(db: Session, queue: JobQueue, org: uuid.UUID, label: str) -> dict:
+    """10.76: the fixed test set, once per label and answer keys (so again after a change
+    of the separation, and again when more blocks were labelled)."""
+    keys = [
+        [s["meeting"], s["with_stretch"][0]]
+        for s in key_states(db, org)
+        if s["with_stretch"] and s["with_stretch"][0] == s["newest"]
+    ]
+    if not keys:
+        return {"status": "nothing labelled", "meetings": 0}
+    digest = _digest([label, sorted(keys)])
+    if _done(db, TEST_SET_RESOURCE, digest):
+        return {"status": "already run", "meetings": len(keys)}
+    queue.enqueue("separation_set", {"meetings": sorted(m for m, _ in keys)}, session=db)
+    record(
+        db,
+        actor_id=None,
+        action=AuditAction.CREATE,
+        resource_type=TEST_SET_RESOURCE,
+        details={"request": digest, "meetings": len(keys)},
+    )
+    return {"status": "queued", "meetings": len(keys)}
+
+
 REBUILD_RESOURCE = "ops_rebuild_voiceprints"
 
 
@@ -925,6 +952,12 @@ def run_voice_check(
     if settings.ops_rebuild_voiceprints:
         with sessions.begin() as db:
             _log("VOICEPRINT REBUILD", queue_rebuild(db, queue, org, settings))
+    if settings.ops_separation_test_set:
+        with sessions.begin() as db:
+            _log(
+                "SEPARATION TEST SET QUEUED",
+                queue_test_set(db, queue, org, settings.ops_separation_test_set),
+            )
     for title in (t.strip() for t in (settings.ops_speaker_version_meetings or "").split(",")):
         if title:
             with sessions.begin() as db:
