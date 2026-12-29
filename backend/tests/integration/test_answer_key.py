@@ -5,6 +5,7 @@ permissions, audio clips and peaks, scoring/learning jobs, deletion. Synthetic o
 import io
 import uuid
 import wave
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +21,7 @@ from smriti_backend.answer_key.models import AnswerKeyVersion
 from smriti_backend.audit.models import AuditLog
 from smriti_backend.auth.models import Role
 from smriti_backend.conversations.models import SpeakerName, TrackSource
-from smriti_backend.jobs import Job
+from smriti_backend.jobs import Job, JobStatus
 from smriti_backend.recordings.models import AudioTrack
 from smriti_backend.storage import LocalFileStorage, get_storage
 
@@ -251,6 +252,28 @@ def test_score_and_learn_need_a_labelled_stretch(
     )
     assert client.post(url(cid, "/score"), headers=owner.headers).json() == {"queued": ["key_eval"]}
     assert client.post(url(cid, "/score"), headers=owner.headers).json() == {"queued": []}
+    # 10.71: one run at a time, and its state is always visible.
+    assert client.post(url(cid, "/learn"), headers=owner.headers).json() == {"queued": []}
+    [run] = client.get(url(cid, "/runs"), headers=owner.headers).json()
+    assert run["state"] == "waiting" and run["kind"] == "score" and not run["automatic"]
+    from smriti_backend.jobs.progress import report
+
+    with sessions.begin() as db:
+        job = db.scalars(select(Job).where(Job.stage == "key_eval")).one()
+        job.transition(JobStatus.RUNNING)
+        job.started_at = job.first_started_at = datetime.now(UTC)
+    report(sessions, "key_eval", cid, "matching", 3, 3)
+    [run] = client.get(url(cid, "/runs"), headers=owner.headers).json()
+    assert run["state"] == "running" and run["started_at"]
+    assert (run["step"], run["done"], run["total"]) == ("matching", 3, 3)
+    with sessions.begin() as db:
+        job = db.scalars(select(Job).where(Job.stage == "key_eval")).one()
+        job.transition(JobStatus.FAILED)
+        job.finished_at = datetime.now(UTC)
+        job.last_error = "Traceback: a line of the meeting\nFileNotFoundError: /data/x.wav"
+    [run] = client.get(url(cid, "/runs"), headers=owner.headers).json()
+    assert run["state"] == "failed" and run["duration_seconds"] is not None
+    assert run["reason"] == "The meeting's audio could not be read."  # no raw error
     learn = client.post(url(cid, "/learn"), headers=owner.headers).json()
     assert learn == {"queued": ["learn_from_key"]}
     with sessions() as db:

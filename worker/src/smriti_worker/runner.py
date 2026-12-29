@@ -84,6 +84,7 @@ HEAVY_STAGES = frozenset(
         "diar_eval",
         "key_eval",
         "learn_from_key",
+        "voiceprint_check",
     }
 )
 

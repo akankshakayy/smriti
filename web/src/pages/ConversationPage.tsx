@@ -21,7 +21,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import * as api from "../api/endpoints";
 import { getMeetingMetrics } from "../api/metrics";
-import { getSpeakerVersions, matchingName } from "../api/speakerVersions";
+import { getSpeakerVersions, matchingName, requestSpeakerVersion } from "../api/speakerVersions";
 import type { Segment, SpeakerEditorView, StageName, SummaryItem, TrackSource, TranscriptView } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { FallbackBanner } from "../components/FallbackBanner";
@@ -42,6 +42,7 @@ import { displayStatus, hasText, MEETING_LABEL, pipelineStatus, PROVIDER_LABEL, 
 import { useAsync, useInterval } from "../lib/useAsync";
 import { usePageTitle } from "../lib/title";
 import { toast, toastError } from "../lib/toast";
+import { SpeakerVersionStatus } from "../components/SpeakerVersionStatus";
 import { ActionsArt, QuietArt } from "../components/Art";
 import { ProcessingTimeline } from "../components/ProcessingTimeline";
 import { takeConversation } from "../lib/prefetch";
@@ -491,6 +492,11 @@ export function ConversationPage() {
                       Label speakers line by line
                     </Link>
                   </div>
+                )}
+                {newestVersion && (
+                  <SpeakerVersionStatus version={newestVersion} showing={speakerView === "new"}
+                                        onShow={() => { setVersionId(null); setSpeakerView("new"); }}
+                                        onRetry={canEdit ? () => void requestSpeakerVersion(id).then(() => speakerVersions.reload()).catch((err) => toastError(err)) : undefined} />
                 )}
                 {newestVersion && (
                   <div className="sv-switch" role="tablist" aria-label="Speaker version">

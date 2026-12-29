@@ -22,7 +22,7 @@ const KEY: AnswerKeyView = {
 
 type Call = { url: string; method: string; body?: unknown };
 
-function serve(conflictOnce = false) {
+function serve(conflictOnce = false, runs: () => unknown[] = () => []) {
   const calls: Call[] = [];
   let conflict = conflictOnce;
   let number = 0;
@@ -33,6 +33,9 @@ function serve(conflictOnce = false) {
     calls.push({ url, method, body });
     const json = (data: unknown, status = 200) =>
       Promise.resolve(new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } }));
+    if (url.endsWith("/answer-key/runs")) return json(runs());
+    if (url.endsWith("/answer-key/scores")) return json([]);
+    if (url.endsWith("/answer-key/score")) return json({ queued: ["key_eval"] });
     if (url.includes("/answer-key/peaks")) return json({ start_ms: 0, end_ms: 1, peaks: [0.1, 0.5, 0.2] });
     if (url.endsWith("/answer-key") && method === "PUT") {
       if (conflict) {
@@ -148,5 +151,38 @@ describe("LabellingPage", () => {
     expect(ask.getByText(/1 line has no speaker yet/)).toBeInTheDocument();
     await user.click(ask.getByRole("button", { name: "Mark fully labelled" }));
     expect(screen.getByText(/Fully labelled: 0:00.0–0:09.0/)).toBeInTheDocument();
+  });
+
+  // 10.71: every run's state is visible.
+  const RUN = {
+    id: "r1", kind: "score", state: "running", key_number: 1, automatic: false, queued_at: new Date().toISOString(),
+    started_at: new Date().toISOString(), finished_at: null, duration_seconds: 65, step: "matching", done: 3, total: 3, attempt: 1, reason: null,
+  };  // prettier-ignore
+
+  it("shows a run still going when I come back, and blocks a second one", async () => {
+    serve(false, () => [RUN]);
+    renderPage();
+    expect(await screen.findByText(/still running, started/)).toHaveTextContent("Scoring voice matching, step 3 of 3");
+    expect(screen.getByRole("button", { name: "Score now" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Learn voices" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "See Scores" }));
+    const list = within(await screen.findByRole("list", { name: "Runs" }));
+    expect(list.getByText("Running")).toBeInTheDocument();
+    expect(list.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "3");
+  });
+
+  it("shows why a run failed, with Retry, and the finish time of a done one", async () => {
+    const end = new Date().toISOString();
+    const calls = serve(false, () => [
+      { ...RUN, state: "failed", finished_at: end, reason: "The server restarted while it was running." },
+      { ...RUN, id: "r0", kind: "learn", state: "done", finished_at: end },
+    ]);
+    renderPage();
+    await userEvent.click(await screen.findByRole("button", { name: "Scores" }));
+    const list = within(await screen.findByRole("list", { name: "Runs" }));
+    expect(list.getByText("The server restarted while it was running.")).toBeInTheDocument();
+    expect(list.getAllByText(/finished .* took 1 min/)).toHaveLength(2);
+    await userEvent.click(list.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(calls.some((c) => c.url.endsWith("/answer-key/score") && c.method === "POST")).toBe(true));
   });
 });

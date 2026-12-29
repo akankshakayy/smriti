@@ -8,16 +8,17 @@ a turns file in Storage, and the Speakers tab shows it beside "current"."""
 from __future__ import annotations
 
 import json
+import statistics
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction
-from smriti_backend.conversations.models import Conversation
+from smriti_backend.conversations.models import Conversation, TranscriptSegment
 from smriti_backend.jobs import Job, JobQueue, JobStatus
 from smriti_backend.recordings.parts import part_count
 from smriti_backend.speaker_id.attendees import speaker_hint
@@ -29,6 +30,7 @@ MATCH_STAGE = "match_candidate"  # the app's worker: open-set voice matching
 PYANNOTE = "pyannote/speaker-diarization-community-1"
 ACTIVE = ("queued", "separating", "matching")
 MEASUREMENTS = ("voice_eval", "diar_eval")
+DEFAULT_SPEED = 1.7  # hours of work per hour of audio, until a version was measured
 JOINT = "joint"  # 10.66: the joint-naming method (`speaker_id.joint`)
 
 
@@ -88,6 +90,38 @@ def request(
         },
     )
     return version, "queued"
+
+
+def timing(db: Session, version: SpeakerVersion) -> tuple[datetime | None, datetime | None]:
+    """When this version's work started and about when the separation should end: the
+    recording's length times the median speed of the organization's last versions."""
+    job = db.get(Job, version.job_id) if version.job_id else None
+    started = (job.first_started_at or job.started_at) if job else None
+    if started is None or version.status != "separating":
+        return started, None
+    speeds = [
+        float(rtf)
+        for (summary,) in db.execute(
+            select(SpeakerVersion.summary)
+            .where(
+                SpeakerVersion.organization_id == version.organization_id,
+                SpeakerVersion.model == version.model,
+                SpeakerVersion.status == "ready",
+            )
+            .order_by(SpeakerVersion.created_at.desc())
+            .limit(10)
+        )
+        if (rtf := ((summary or {}).get("separation") or {}).get("rtf"))
+    ]
+    length_ms = db.scalar(
+        select(func.max(TranscriptSegment.end_ms)).where(
+            TranscriptSegment.conversation_id == version.conversation_id
+        )
+    )
+    if not length_ms:
+        return started, None
+    speed = statistics.median(speeds) if speeds else DEFAULT_SPEED
+    return started, started + timedelta(seconds=length_ms / 1000 * speed)
 
 
 def cancel_measurements(db: Session) -> int:

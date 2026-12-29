@@ -23,7 +23,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 
 from smriti_backend.access.dependencies import EditableConversation
-from smriti_backend.answer_key import service
+from smriti_backend.answer_key import runs, service
 from smriti_backend.answer_key.audio import MAX_CLIP_MS, decode_range, peaks, wav_bytes
 from smriti_backend.answer_key.models import AnswerKeyScore, AnswerKeyVersion
 from smriti_backend.api.deps import AppJobQueue, AppStorage, DbSession
@@ -32,7 +32,6 @@ from smriti_backend.audit.models import AuditAction
 from smriti_backend.auth.dependencies import CurrentUser
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import TrackSource
-from smriti_backend.jobs import Job, JobStatus
 from smriti_backend.recordings.parts import AudioRef, current_audio
 
 router = APIRouter(tags=["answer-key"])
@@ -316,15 +315,19 @@ def waveform(
     return PeaksOut(start_ms=start_ms, end_ms=end_ms, peaks=peaks(samples, bins))
 
 
-def _queue_once(db: DbSession, queue: AppJobQueue, stage: str, payload: dict[str, Any]) -> bool:
-    busy = db.scalar(
-        select(Job.id).where(
-            Job.stage == stage,
-            Job.conversation_id == uuid.UUID(payload["conversation_id"]),
-            Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
-        )
+def _queue_once(
+    db: DbSession, queue: AppJobQueue, cid: uuid.UUID, stage: str, payload: dict[str, Any]
+) -> bool:
+    """One run at a time per meeting, scoring or learning (10.71). The key's row is
+    locked, so two clicks at once cannot both queue."""
+    db.scalar(
+        select(AnswerKeyVersion.id)
+        .where(AnswerKeyVersion.conversation_id == cid)
+        .order_by(AnswerKeyVersion.number.desc())
+        .limit(1)
+        .with_for_update()
     )
-    if busy is not None:
+    if runs.busy(db, cid):
         return False
     queue.enqueue(stage, payload, session=db)
     return True
@@ -354,7 +357,7 @@ def score(
         "key_number": key.number,
         "requested_by": str(user.id),
     }
-    queued = [stage for stage in ("key_eval",) if _queue_once(db, queue, stage, payload)]
+    queued = [runs.SCORE] if _queue_once(db, queue, conversation.id, runs.SCORE, payload) else []
     _audit(
         db, user, conversation.id, AuditAction.CREATE, request, number=key.number, scoring=queued
     )
@@ -378,7 +381,7 @@ def learn(
         "key_number": key.number,
         "requested_by": str(user.id),
     }
-    queued = ["learn_from_key"] if _queue_once(db, queue, "learn_from_key", payload) else []
+    queued = [runs.LEARN] if _queue_once(db, queue, conversation.id, runs.LEARN, payload) else []
     _audit(
         db,
         user,
@@ -408,3 +411,14 @@ def scores(
         ScoreOut(key_number=r.key_number, kind=r.kind, result=r.result, created_at=r.created_at)
         for r in rows
     ]
+
+
+@router.get("/conversations/{conversation_id}/answer-key/runs", response_model=list[runs.RunOut])
+def key_runs(
+    conversation: EditableConversation, user: CurrentUser, db: DbSession, request: Request
+) -> list[runs.RunOut]:
+    """The latest Score now and Learn voices runs with their state (10.71)."""
+    out = runs.recent(db, conversation.id)
+    _audit(db, user, conversation.id, AuditAction.READ, request, runs=len(out))
+    db.commit()
+    return out

@@ -25,11 +25,15 @@ export interface SpeakerVersionView {
   created_at: string;
   finished_at: string | null;
   error: string | null;
+  started_at?: string | null;
+  expected_at?: string | null;
   summary: Record<string, unknown> & { matching?: Record<string, number>; voices_found?: number };
   voices: VersionVoice[];
 }
 
 export const getSpeakerVersions = (id: string) => request<SpeakerVersionView[]>(`/conversations/${id}/speaker-versions`);
+
+export const requestSpeakerVersion = (id: string) => request<SpeakerVersionView>(`/conversations/${id}/speaker-versions`, { method: "POST" });
 
 const PRINTS: Record<string, string> = {
   current: "learned voiceprints",

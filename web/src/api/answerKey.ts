@@ -35,9 +35,27 @@ export interface KeyVersion {
 
 export interface KeyScore {
   key_number: number;
-  kind: "separation" | "matching" | "learning";
+  kind: "separation" | "matching" | "learning" | "speaker_version" | "voiceprints";
   result: Record<string, unknown>;
   created_at: string;
+}
+
+/** One Score now / Learn voices run (10.71). */
+export interface KeyRun {
+  id: string;
+  kind: "score" | "learn" | "check";
+  state: "waiting" | "running" | "done" | "failed" | "cancelled";
+  key_number: number | null;
+  automatic: boolean;
+  queued_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  duration_seconds: number | null;
+  step: string | null;
+  done: number | null;
+  total: number | null;
+  attempt: number;
+  reason: string | null;
 }
 
 const base = (id: string) => `/conversations/${id}/answer-key`;
@@ -56,6 +74,7 @@ export function importAnswerKey(id: string, file: File, source: "mic" | "system"
 
 export const getKeyVersions = (id: string) => request<KeyVersion[]>(`${base(id)}/versions`);
 export const getKeyScores = (id: string) => request<KeyScore[]>(`${base(id)}/scores`);
+export const getKeyRuns = (id: string) => request<KeyRun[]>(`${base(id)}/runs`);
 export const scoreAnswerKey = (id: string) => request<{ queued: string[] }>(`${base(id)}/score`, { method: "POST" });
 export const learnFromAnswerKey = (id: string) => request<{ queued: string[] }>(`${base(id)}/learn`, { method: "POST" });
 

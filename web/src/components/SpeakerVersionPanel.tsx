@@ -7,14 +7,6 @@ import { matchingName, type SpeakerVersionView, type VersionVoice } from "../api
 import { clipUrl } from "../api/answerKey";
 import { toastError } from "../lib/toast";
 
-const STATUS_TEXT: Record<SpeakerVersionView["status"], string> = {
-  queued: "Waiting for the R730 to start",
-  separating: "Separating speakers on the R730",
-  matching: "Matching voices against enrolled people",
-  ready: "Ready",
-  failed: "Failed",
-};
-
 const REASONS: Record<string, string> = {
   not_enough_speech: "not enough clear speech on its own",
   too_faint: "too faint",
@@ -92,23 +84,12 @@ export function SpeakerVersionPanel({ conversationId, version, canPlay }: { conv
     }
   };
   const m = version.summary.matching;
-  const busy = version.status !== "ready" && version.status !== "failed";
   return (
     <div className="stack sv-panel">
       <p className="muted">
         {modelName(version.model)} · matched with {matchingName(version)} · a new version beside the current one: your confirmed names and the current speakers are unchanged.
         {version.target_speakers ? ` Your speaker count (${version.target_speakers}) was used as a target only.` : ""}
       </p>
-      {busy && (
-        <p className="alert alert-info" role="status">
-          {STATUS_TEXT[version.status]}… this page updates by itself.
-        </p>
-      )}
-      {version.status === "failed" && (
-        <p className="alert" role="alert">
-          <TriangleAlert size={18} aria-hidden /> It did not finish ({version.error ?? "error"}).
-        </p>
-      )}
       {m && (
         <p>
           <strong>{m.speakers}</strong> speakers found · <strong>{m.named}</strong> named ({m.sure} sure, {m.likely} likely) · <strong>{m.could_be_a_or_b}</strong> could be A or B ·{" "}
