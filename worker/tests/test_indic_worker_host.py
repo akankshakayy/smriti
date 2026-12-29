@@ -68,6 +68,7 @@ class Engines:
     def __init__(self) -> None:
         self.settings = get_settings().model_copy(update={"speaker_match_min_seconds": 0.5})
         self.asr, self.diarizer, self.voices = FakeAsr(), FakeDiarizer(), FakeVoices()
+        self.whole = self.diarizer
 
 
 class FakeClient:

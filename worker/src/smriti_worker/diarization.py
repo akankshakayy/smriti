@@ -142,4 +142,6 @@ class SherpaOnnxDiarizer:
 
 @lru_cache
 def get_diarizer() -> Diarizer:
-    return SherpaOnnxDiarizer(get_settings())
+    from smriti_worker.windowed import build_diarizer
+
+    return build_diarizer(get_settings())

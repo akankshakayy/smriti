@@ -64,6 +64,12 @@ MODELS = [
         installed="wespeaker_en_voxceleb_resnet34_LM_norm.onnx",
         rename=True,
     ),
+    Model(
+        # 10.70 / 10.73: tells people apart (LIVE_CLUSTER_MODEL); never used for voiceprints.
+        url=f"{RELEASES}/speaker-recongition-models/wespeaker_en_voxceleb_CAM++_LM.onnx",
+        sha256="0be5daa2973ccf935ff75016ac908e78a2b8bba6b0d92a4d51474a6f4e767704",
+        installed="wespeaker_en_voxceleb_CAM++_LM.onnx",
+    ),
 ]
 
 

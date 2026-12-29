@@ -445,6 +445,9 @@ class Settings(BaseSettings):
     )
     diarization_device: Literal["cpu", "cuda"] = "cpu"
     diarization_num_threads: int = Field(default=2, ge=1)
+    # Whole recordings (uploads, Re-identify): "whole" = sherpa-onnx clusters the recording
+    # in one go; "windowed" (10.73) = as live meetings, needs LIVE_CLUSTER_MODEL.
+    diarization_method: Literal["whole", "windowed"] = "whole"
     # Cosine-distance cut for merging voices into one speaker: higher means fewer speakers.
     diarization_cluster_threshold: float = Field(default=0.5, gt=0, lt=2)
     # Online meetings: drop mic speech that is echo of the system track (speakers, no

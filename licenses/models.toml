@@ -62,7 +62,7 @@ name = "WeSpeaker CAM++-LM (VoxCeleb), sherpa-onnx export"
 id = "wespeaker_en_voxceleb_CAM++_LM"
 source = "https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models"
 licence = "CC-BY-4.0"
-used_in = "Indic worker: telling speakers apart in live meetings (LIVE_CLUSTER_MODEL, plan 10.70); not for voiceprints"
+used_in = "Indic worker: telling speakers apart in live meetings, and in uploads and Re-identify (LIVE_CLUSTER_MODEL, plans 10.70, 10.73); not for voiceprints"
 note = "WeSpeaker's code is Apache-2.0; pretrained models follow their dataset's licence, CC BY 4.0 for VoxCeleb"
 
 [[model]]
