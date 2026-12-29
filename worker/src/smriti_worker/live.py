@@ -25,6 +25,11 @@ from smriti_worker.diarization import SpeakerTurn
 # Pieces shorter than this give unreliable embeddings: they take the speaker of the
 # nearest clustered piece in time instead.
 MIN_EMBED_SECONDS = 1.0
+# Clusters with less speech than this (or this share of the track, if smaller) are
+# scraps of someone already found, not people: they join the voice they are closest to
+# (10.70), but never below the number of speakers the meeting expects.
+FRAGMENT_SECONDS = 10.0
+FRAGMENT_SHARE = 0.02
 
 
 def safe_end(turns: Sequence[SpeakerTurn], available_ms: int, margin_ms: int) -> int | None:
@@ -50,6 +55,13 @@ class Piece:
     segments: list[dict[str, Any]]
     embedding: list[float] | None
     seconds: float
+    # From the separation model (LIVE_CLUSTER_MODEL, 10.70), which tells people apart;
+    # `embedding` is the voiceprint model's, which names them. None: use `embedding`.
+    separation: list[float] | None = None
+
+    @property
+    def voice(self) -> list[float] | None:
+        return self.separation or self.embedding
 
 
 @dataclass
@@ -104,16 +116,46 @@ def _agglomerate(
     return labels
 
 
+def fold_fragments(
+    vectors: list[list[float]], weights: list[float], labels: list[int], target: int | None
+) -> list[int]:
+    """Clusters too short to be a person join the closest longer one, shortest first,
+    while more than `target` speakers remain. A track of only short clusters is left."""
+    w = np.asarray(weights)
+    v = np.asarray(vectors, dtype=np.float64) * w[:, None]
+    out = np.asarray(labels)
+    limit = min(FRAGMENT_SECONDS, FRAGMENT_SHARE * float(w.sum()))
+    seconds = {int(k): float(w[out == k].sum()) for k in set(labels)}
+    big = [k for k, s in seconds.items() if s >= limit]
+    if not big:
+        return labels
+
+    def unit(x: np.ndarray) -> np.ndarray:
+        return x / (np.linalg.norm(x) or 1.0)
+
+    centres = {k: unit(v[out == k].sum(0)) for k in big}
+    left = len(seconds)
+    for k in sorted((k for k in seconds if k not in centres), key=lambda k: seconds[k]):
+        if target and left <= target:
+            break
+        mine = unit(v[out == k].sum(0))
+        out[out == k] = max(centres, key=lambda b: float(centres[b] @ mine))
+        left -= 1
+    return [int(x) for x in out]
+
+
 def cluster_pieces(pieces: Sequence[Piece], threshold: float, target: int | None) -> list[int]:
     """A speaker number per piece, numbered by first appearance (0, 1, ...)."""
-    usable = [i for i, p in enumerate(pieces) if p.embedding and p.seconds >= MIN_EMBED_SECONDS]
+    usable = [i for i, p in enumerate(pieces) if p.voice and p.seconds >= MIN_EMBED_SECONDS]
     labels: dict[int, int] = {}
     if usable:
-        vectors = [pieces[i].embedding or [] for i in usable]
+        vectors = [pieces[i].voice or [] for i in usable]
         weights = [pieces[i].seconds for i in usable]
         found = _agglomerate(vectors, weights, threshold, None)
         if target and len(set(found)) < target <= len(usable):
             found = _agglomerate(vectors, weights, threshold, target)
+        else:
+            found = fold_fragments(vectors, weights, found, target)
         labels = dict(zip(usable, found, strict=True))
     out: list[int] = []
     for i, piece in enumerate(pieces):

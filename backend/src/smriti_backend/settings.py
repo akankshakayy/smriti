@@ -249,6 +249,10 @@ class Settings(BaseSettings):
     live_margin_seconds: float = Field(default=3.0, ge=0)
     live_poll_seconds: float = Field(default=5.0, gt=0)
     live_cluster_threshold: float = Field(default=0.5, ge=-1, le=1)
+    # 10.70: the embedding model that tells people apart in live meetings (on the worker
+    # host: WeSpeaker CAM++-LM; the threshold is on its scale). The voiceprint model
+    # (DIARIZATION_EMBEDDING_MODEL) scores different people 0.5-0.7 alike and merges them.
+    live_cluster_model: Path | None = None
     indic_worker_poll_seconds: float = Field(default=10.0, gt=0)
     indic_worker_pad_ms: int = Field(default=200, ge=0, le=2000)
     indic_worker_merge_gap_ms: int = Field(default=1000, ge=0)
@@ -298,6 +302,11 @@ class Settings(BaseSettings):
     # 10.58: titles whose new speaker version (pyannote on the R730 host) is queued at
     # start-up, once (the long voice / separation measurements are stopped meanwhile).
     ops_speaker_version_meetings: str | None = None
+    # 10.70: at start-up, log speaker counts of the operator organization's meetings of
+    # the last N days (found vs expected; `SPEAKER COUNT …`) and which 5-minute blocks of
+    # these answer keys (conversation ids) to label next (`KEY BLOCKS …`); numbers only.
+    ops_speaker_count_days: int | None = Field(default=None, ge=1, le=366)
+    ops_key_blocks_meetings: str | None = None
     # 10.66: joint speaker naming. Every diarizer's new speaker version gets a joint
     # companion (one person per voice, enrolled voices split and merge speakers).
     speaker_joint_versions: bool = True

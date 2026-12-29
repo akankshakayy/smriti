@@ -96,8 +96,17 @@ def test_a_recording_is_transcribed_live_and_left_to_it_at_the_end(
         headers=alice.headers,
     )
     assert fin.status_code == 201, fin.text
+    # Attendees added during the meeting (10.70): the claim, at the first chunk, had no
+    # hint; the state the worker reads at the end has it.
+    assert claim["num_speakers_hint"] is None and state["num_speakers_hint"] is None
+    for name in ("Guest one", "Guest two"):
+        added = client.post(
+            f"/conversations/{cid}/attendees", json=[{"display_name": name}], headers=alice.headers
+        )
+        assert added.status_code in (200, 201), added.text
     assert complete(client, alice, cid).status_code == 200
     state = client.get(f"/worker/transcription/jobs/{claim['job_id']}/live", headers=lease).json()
+    assert state["num_speakers_hint"] >= 2
     assert state["complete"] is True and [t["source"] for t in state["tracks"]] == ["mic"]
     with sessions() as db:
         assert active_live_job(db, uuid.UUID(cid), 0) is not None  # `transcribe` leaves it

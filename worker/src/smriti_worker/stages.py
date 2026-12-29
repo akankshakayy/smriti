@@ -458,6 +458,12 @@ def match_candidate(payload: dict[str, Any]) -> None:
                 version_id, get_sessionmaker(), get_storage(), get_settings(), _voiceprints()
             )
             joint_version.notify_owner(get_sessionmaker(), version_id)
+            with get_sessionmaker().begin() as db:  # 10.70: scored on the answer key
+                from smriti_backend.ops.speaker_count import log_key_blocks
+                from smriti_backend.speaker_versions.service import score_version
+
+                score_version(db, get_job_queue(), version_id)
+                log_key_blocks(db, get_storage(), version_id)
         else:
             run(version_id, get_sessionmaker(), get_storage(), get_settings(), _voiceprints())
             # 10.66: every diarizer's version gets a joint-naming companion.

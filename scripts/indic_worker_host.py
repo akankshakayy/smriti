@@ -121,6 +121,8 @@ def configure() -> int:
         f"DIARIZATION_SEGMENTATION_MODEL={diarization}/"
         "sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
         f"DIARIZATION_EMBEDDING_MODEL={diarization}/wespeaker_en_voxceleb_resnet34_LM.onnx",
+        # Tells people apart in live meetings (10.70); sha256 as pinned in voice_eval.
+        f"LIVE_CLUSTER_MODEL={diarization}/wespeaker_en_voxceleb_CAM++_LM.onnx",
         f"XLIT_PYTHON=$HOME/{XLIT}/.venv/bin/python",
     ]
     # Model paths need the host's $HOME (expanded there by the shell); the rest comes
