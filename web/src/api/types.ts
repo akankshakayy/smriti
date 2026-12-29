@@ -787,7 +787,7 @@ export interface VoiceStatus {
  *  or which meeting taught it. */
 export interface VoiceVersion {
   version: number;
-  change: "enrolled" | "re_recorded" | "device_added" | "learned" | "rolled_back";
+  change: "enrolled" | "re_recorded" | "device_added" | "learned" | "rolled_back" | "rebuilt";
   created_at: string;
   current: boolean;
   restored_version: number | null;
