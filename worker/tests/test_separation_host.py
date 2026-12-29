@@ -1,8 +1,13 @@
 """10.72: a past recording separated as live meetings are today, without transcribing."""
 
+import io
+import wave
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
+import pytest
 
 from smriti_backend.settings import Settings
 from smriti_worker.diarization import SpeakerTurn
@@ -75,3 +80,38 @@ def test_levels_and_dullness() -> None:
     high = (8000 * np.sin(2 * np.pi * 5000 * t)).astype(np.int16)
     assert abs(float(frame_levels(low).mean()) + 15.3) < 0.5
     assert high_share(low) < 0.01 < 0.9 < high_share(high)
+
+
+def test_uploads_separation_goes_back_under_its_own_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """10.73: the stage says which way a recording is separated."""
+    from smriti_worker import indic_worker, separation_host
+
+    class Beat:
+        def __init__(self, *_a: object) -> None: ...
+        def start(self) -> None: ...
+        def end(self) -> None: ...
+        def check(self) -> None: ...
+
+    sent: dict[str, Any] = {}
+
+    class Client:
+        def download(self, _job: object, _track: str, path: Path) -> None:
+            out = io.BytesIO()
+            with wave.open(out, "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(RATE)
+                w.writeframes(np.full(3 * RATE, 3000, np.int16).tobytes())
+            path.write_bytes(out.getvalue())
+
+        def diarization(self, _job: object, model: str, turns: dict, metrics: dict) -> None:
+            sent.update(model=model, turns=turns, metrics=metrics)
+
+    monkeypatch.setattr(indic_worker, "Heartbeat", Beat)
+    job = SimpleNamespace(
+        id="1", data={"tracks": [{"track_id": "t", "source": "mic"}], "meeting_type": "in_room"}
+    )
+    eng = SimpleNamespace(diarizer=Turns())
+    assert separation_host.run_job(job, Client(), eng, separation_host.BATCH_STAGE) == "done"
+    assert sent["model"] == "smriti/batch" and sent["turns"] == {"mic": [[0, 3000, 0]]}
+    assert sent["metrics"]["audio_seconds"] == 3.0

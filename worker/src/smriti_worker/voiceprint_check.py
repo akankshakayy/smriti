@@ -81,6 +81,7 @@ def print_sets(
             VoiceProfileUpdate.conversation_id == cid,
             VoiceProfileUpdate.speaker_label == label,
             VoiceProfileUpdate.applied.is_(True),
+            VoiceProfileUpdate.model == model,
         )
     ):
         if u.user_id not in sets["after"] or u.version is None:
@@ -96,9 +97,14 @@ def print_sets(
             )
         }
         earlier = [n for n in versions if n < u.version]
-        if u.version not in versions or not earlier:
+        if u.version not in versions:
             continue
-        sets["before"][u.user_id] = vector(versions[max(earlier)].embedding_encrypted, u.user_id)
+        if earlier:
+            sets["before"][u.user_id] = vector(
+                versions[max(earlier)].embedding_encrypted, u.user_id
+            )
+        else:  # 10.73: this key made their first voiceprint of this model
+            sets["before"].pop(u.user_id, None)
         sets["after"][u.user_id] = vector(versions[u.version].embedding_encrypted, u.user_id)
         taught.append(u.user_id)
     return sets, sorted(taught, key=str)
@@ -190,7 +196,7 @@ def evaluate(
         for name in sets:
             mine = [s for p, s in scored[name] if p == f"u:{user}"]
             row["trials"] = len(mine)
-            if mine:
+            if mine and user in sets[name]:
                 row[name] = {
                     "own": round(float(np.mean([s[user] for s in mine])), 3),
                     "closest_other": round(

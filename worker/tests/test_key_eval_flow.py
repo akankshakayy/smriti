@@ -382,3 +382,38 @@ def test_audio_facts_name_nobody_and_find_missed_speech(
     people = {p["person"]: p for b in result["blocks"] for p in b["people"]}
     assert people["P1"]["missed_seconds"] == 0 and people["P2"]["missed_seconds"] == 10.0
     assert abs(people["P1"]["level_dbfs"] + 15.3) < 0.5
+
+
+def test_a_key_makes_a_voiceprint_of_the_new_voice_model(
+    sessions: sessionmaker[Session], tmp_path: Path, setup: Settings
+) -> None:
+    """10.73: someone whose voiceprint is of an older model gets a new one from the
+    key's teaching blocks, checked on the held-out ones; before it, nobody was named."""
+    from smriti_worker import voiceprint_check
+
+    storage = LocalFileStorage(tmp_path / "s")
+    cid, a = build(sessions, storage, setup, [200, 200, 400, 400], ["A", "A", "g1", "g1"])
+    with sessions.begin() as db:
+        db.get(VoiceProfile, a).model = "sherpa-onnx:old"  # type: ignore[union-attr]
+        for v in db.scalars(select(VoiceProfileVersion)):
+            v.model = "sherpa-onnx:old"
+    result = key_eval.learn(sessions, storage, setup, cid, None)
+    assert result is not None and (result["applied"], result["rebuilt"]) == (1, 1)
+    assert result["held_out_before"]["named"] == 0
+    assert (result["held_out_after"]["correct"], result["held_out_after"]["wrong"]) == (1, 0)
+    with sessions() as db:
+        profile = db.get(VoiceProfile, a)
+        assert profile is not None and profile.model == setup.voice_model_name
+        assert learning.meetings_only(profile)
+        org = profile.organization_id
+        sets, taught = voiceprint_check.print_sets(
+            db, setup, org, setup.voice_model_name, cid, f"answer key v{result['key_number']}"
+        )
+    assert taught == [a] and a not in sets["before"] and a in sets["after"]
+
+
+def test_blocks_are_cut_from_the_labelled_stretches() -> None:
+    span = key_eval.Span("mic", 0, 400_000, "guest", "n:g1")
+    blocks = key_eval.key_blocks([span], [[0, 450_000]])
+    assert [(lo, hi, len(s)) for lo, hi, s in blocks] == [(0, 300_000, 1), (300_000, 450_000, 1)]
+    assert blocks[1][2][0].end_ms == 400_000

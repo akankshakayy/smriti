@@ -24,7 +24,13 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from smriti_backend.answer_key.checks import queue_check
 from smriti_backend.answer_key.service import latest
-from smriti_backend.conversations.models import Conversation, Transcript, TranscriptSegment
+from smriti_backend.auth.models import User
+from smriti_backend.conversations.models import (
+    Conversation,
+    SpeakerName,
+    Transcript,
+    TranscriptSegment,
+)
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.jobs import Job, JobQueue
 from smriti_backend.settings import Settings
@@ -189,6 +195,95 @@ def log_key_blocks(db: Session, storage: Storage, version_id: uuid.UUID) -> None
     key = latest(db, version.conversation_id)
     if key is not None and key.labelled:
         _log("KEY BLOCKS", key_blocks(db, storage, version.conversation_id))
+
+
+def label_next(
+    db: Session, org: uuid.UUID, model: str, days: int = 60, now: datetime | None = None
+) -> dict[str, Any]:
+    """10.73: which meetings to label or confirm next so that the most enrolled people get
+    a voiceprint of the voice model in use: each step the meeting where the most people
+    still without one were present (owner, attendees, confirmed names), and its two
+    neighbouring 5-minute blocks with the most speakers and turns. Ids and counts only."""
+    from smriti_backend.speaker_id.models import VoiceProfile
+
+    since = (now or datetime.now(UTC)) - timedelta(days=days)
+    missing = set(
+        db.scalars(
+            select(VoiceProfile.user_id)
+            .join(User, User.id == VoiceProfile.user_id)
+            .where(
+                User.organization_id == org, User.is_active.is_(True), VoiceProfile.model != model
+            )
+        )
+    )
+    start = len(missing)
+    present: dict[uuid.UUID, set[uuid.UUID]] = {}
+    meetings: dict[uuid.UUID, Conversation] = {}
+    for c in db.scalars(
+        select(Conversation).where(
+            Conversation.organization_id == org,
+            Conversation.recording_completed_at.is_not(None),
+            Conversation.created_at >= since,
+        )
+    ):
+        meetings[c.id] = c
+        present[c.id] = {c.owner_id} if c.owner_id else set()
+    for table in (MeetingAttendee, SpeakerName):
+        for cid, user in db.execute(
+            select(table.conversation_id, table.user_id).where(
+                table.conversation_id.in_(meetings), table.user_id.is_not(None)
+            )
+        ):
+            present[cid].add(user)
+    steps: list[dict[str, Any]] = []
+    while missing and len(steps) < 8:
+        cid = max(
+            present,
+            key=lambda c: (len(present[c] & missing), meetings[c].created_at),
+            default=None,
+        )
+        if cid is None or not present[cid] & missing:
+            break
+        new = present.pop(cid) & missing
+        missing -= new
+        steps.append(
+            {
+                "meeting": str(cid),
+                "day": meetings[cid].created_at.date().isoformat(),
+                "new_people": len(new),
+                "people_left": len(missing),
+                "from_minute": _busiest(db, cid),
+            }
+        )
+    return {
+        "days": days,
+        "enrolled_without": start,
+        "present_nowhere": len(missing),
+        "steps": steps,
+    }
+
+
+def _busiest(db: Session, cid: uuid.UUID) -> int:
+    """The start (minute) of the pair of neighbouring 5-minute blocks (one teaches, one is
+    held out) where the most speakers and turns were heard."""
+    voices: dict[int, set[str]] = {}
+    turns: dict[int, int] = {}
+    last = None
+    for start_ms, label in db.execute(
+        select(TranscriptSegment.start_ms, TranscriptSegment.speaker_label)
+        .where(
+            TranscriptSegment.conversation_id == cid,
+            TranscriptSegment.transcript_id.in_(current_transcript_ids()),
+        )
+        .order_by(TranscriptSegment.start_ms)
+    ):
+        pair = start_ms // 600_000
+        voices.setdefault(pair, set()).add(label or "")
+        turns[pair] = turns.get(pair, 0) + (2 if label != last else 1)
+        last = label
+    if not voices:
+        return 0
+    return 10 * max(voices, key=lambda p: (len(voices[p]), turns[p], -p))
 
 
 def run(

@@ -764,6 +764,8 @@ export interface VoiceStatus {
   enrolled_at: string | null;
   updated_at: string | null;
   learned_meetings: number;
+  /** 10.73: made with an older voice model: unused until a meeting confirms this person. */
+  waiting_for_meeting?: boolean;
   /** The voiceprint's current version (10.38); null when not enrolled. */
   version?: number | null;
   enrolled_seconds: number | null;
@@ -785,10 +787,12 @@ export interface VoiceStatus {
  *  or which meeting taught it. */
 export interface VoiceVersion {
   version: number;
-  change: "enrolled" | "re_recorded" | "device_added" | "learned" | "rolled_back";
+  change: "enrolled" | "re_recorded" | "device_added" | "learned" | "rolled_back" | "rebuilt";
   created_at: string;
   current: boolean;
   restored_version: number | null;
+  /** False: made with an older voice model, kept but never used again (10.73). */
+  usable?: boolean;
   samples: number;
   recordings: number;
 }

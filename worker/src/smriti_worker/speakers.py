@@ -67,7 +67,7 @@ from smriti_backend.speaker_id.decision import (
 )
 from smriti_backend.speaker_id.enrollment_admin import notify_enrollment, record_event
 from smriti_backend.speaker_id.labels import effective_labels, naming_states
-from smriti_backend.speaker_id.matching import candidates, print_column, rules_for
+from smriti_backend.speaker_id.matching import ATTENDEES, candidates, print_column, rules_for
 from smriti_backend.speaker_id.models import (
     EnrollmentKind,
     EnrollmentStatus,
@@ -540,8 +540,11 @@ def enroll_voice(
         if vector is not None and adding and profile is not None:
             # Another device: averaged into the enrollment anchor by speech seconds;
             # what meetings taught is kept (10.38).
-            old = learning.anchor_of(profile, settings)
-            merged = average([old, vector], [profile.enrolled_seconds, seconds])
+            if learning.meetings_only(profile):  # 10.73: the first recording in it
+                merged = vector
+            else:
+                old = learning.anchor_of(profile, settings)
+                merged = average([old, vector], [profile.enrolled_seconds, seconds])
             learning.set_anchor(profile, merged, settings)
             profile.samples += 1
             profile.recordings += 1
@@ -628,9 +631,12 @@ def _skip(
     reason: LearnSkip,
     taught_by: uuid.UUID | None,
     score: float | None = None,
+    *,
+    model: str,
 ) -> None:
     db.add(
         VoiceProfileUpdate(
+            model=model,
             user_id=user_id,
             conversation_id=conversation_id,
             speaker_label=label,
@@ -658,6 +664,29 @@ def _skip(
     )
 
 
+KEY_LABEL = "answer key"  # how learning from an answer key is written down (10.56)
+MAX_HELD_OUT = 12  # held-out pieces per speaker
+
+
+def _held_out_ok(
+    prints: dict[uuid.UUID, list[float]],
+    changed: dict[uuid.UUID, list[float]],
+    trials: list[tuple[str, list[float]]],
+    settings: Settings,
+    threshold: float,
+) -> tuple[bool, dict, dict]:
+    """Would the changed voiceprints name more held-out speech wrongly? (10.73; the
+    same rule as learning from an answer key.)"""
+    from smriti_worker.key_eval import not_worse, rates
+
+    def measure_with(voices: dict[uuid.UUID, list[float]]) -> dict:
+        scored = [(p, {u: cosine(v, x) for u, x in voices.items()}) for p, v in trials]
+        return rates(scored, threshold, settings.speaker_match_margin)
+
+    before, after = measure_with(prints), measure_with({**prints, **changed})
+    return not_worse(before, after), before, after
+
+
 def learn_voice(
     conversation_id: uuid.UUID,
     label: str,
@@ -673,60 +702,139 @@ def learn_voice(
     or unclear lines; at least SPEAKER_MATCH_MIN_SPEECH), weighted by its seconds up
     to VOICE_LEARN_SECONDS_CAP, with the enrollment as the anchor
     (`speaker_id.learning`); speech far from the voiceprint (below
-    VOICE_LEARN_MIN_SCORE) is not learned from. Every change is a new voiceprint
-    version. Once per meeting and speaker (a skip counts). Returns whether it learned."""
+    VOICE_LEARN_MIN_SCORE) is not learned from.
+
+    Held-out check (10.73): the voiceprint made from the first half of that speech is
+    tried on the second half, and on the second half of everyone else decided in this
+    meeting; if wrong names rise there, nothing is learned.
+
+    A voiceprint of another voice model cannot be compared: the first confirmed speech
+    (at least twice the minimum) makes a new one, with the old one kept as an earlier
+    version. Every change is a new voiceprint version. Once per meeting, speaker and
+    voice model (a skip counts); not when the meeting's answer key already taught this
+    person. Returns whether it learned."""
+    import numpy as np
+
+    model = extractor.model_name
     with sessions() as db:
         profile = db.get(VoiceProfile, user_id)
         named = db.get(SpeakerName, (conversation_id, label))
-        if profile is None or named is None or named.user_id != user_id:
+        conversation = db.get(Conversation, conversation_id)
+        if profile is None or conversation is None or named is None or named.user_id != user_id:
             return False  # not enrolled (never create one), or the name changed since
-        done = db.scalars(
-            select(VoiceProfileUpdate).where(
-                VoiceProfileUpdate.user_id == user_id,
-                VoiceProfileUpdate.conversation_id == conversation_id,
-                VoiceProfileUpdate.speaker_label == label,
+        done = [
+            u
+            for u in db.scalars(
+                select(VoiceProfileUpdate).where(
+                    VoiceProfileUpdate.user_id == user_id,
+                    VoiceProfileUpdate.conversation_id == conversation_id,
+                    VoiceProfileUpdate.model == model,
+                )
             )
-        ).first()
+            if u.speaker_label == label or (u.applied and u.speaker_label.startswith(KEY_LABEL))
+        ]
         base, segments, labels = _speaker_lines(db, conversation_id)
-        if done is not None or base is None:
+        if done or base is None:
             return False
         audio = SpeakerAudio(db, storage, conversation_id)
-        heard = clean_speech_by_label(db, segments, labels, audio, settings).get(label) or Speech()
-        other_model = profile.model != extractor.model_name
+        speech = clean_speech_by_label(db, segments, labels, audio, settings)
+        heard = speech.get(label) or Speech()
+        fresh = profile.model != model
+        # Everyone decided in this meeting: a user, or someone without a voiceprint.
+        truth: dict[str, str] = {
+            lb: "n:"
+            for lb, kind in naming_states(db, base.id).items()
+            if kind == SpeakerEditKind.NOT_ENROLLED
+        }
+        for n in db.scalars(
+            select(SpeakerName).where(SpeakerName.conversation_id == conversation_id)
+        ):
+            truth[n.speaker_label] = f"u:{n.user_id}" if n.user_id else "n:"
+        prints = {
+            user: crypto.decrypt_vector(blob, user, settings)
+            for user, blob in db.execute(
+                select(VoiceProfile.user_id, print_column(settings))
+                .join(User, User.id == VoiceProfile.user_id)
+                .where(
+                    VoiceProfile.organization_id == conversation.organization_id,
+                    User.is_active.is_(True),
+                    VoiceProfile.model == model,
+                )
+            )
+        }
+        threshold = rules_for(db, conversation_id, ATTENDEES, settings).threshold
     seconds = heard.clean_seconds
+    needed = settings.speaker_match_min_speech * (2 if fresh else 1)
     reason: LearnSkip | None = None
     voice: list[float] | None = None
-    if other_model:
-        reason = LearnSkip.OTHER_MODEL
-    elif seconds < settings.speaker_match_min_speech:
+    first: list[float] | None = None
+    own: list[list[float]] = []
+    trials: list[tuple[str, list[float]]] = []
+    if seconds < needed:
         reason = LearnSkip.NOT_ENOUGH_SPEECH
     else:
+        for lb, who in truth.items():
+            other = speech.get(lb) or Speech()
+            size = settings.speaker_match_piece_seconds
+            if other.clean_seconds >= 40:
+                size = max(size, 10.0)
+            cuts = [p for p, _ in audio.pieces(other.clean, size, 1000)]
+            half = (len(cuts) + 1) // 2
+            if lb == label and cuts:
+                cap = int(settings.speaker_match_max_seconds * SAMPLE_RATE)
+                first = extractor.embed(np.concatenate(cuts[:half])[:cap])
+            for cut in cuts[half : half + MAX_HELD_OUT]:
+                v = extractor.embed(cut)
+                if v is not None:
+                    trials.append((who, v))
+                    if lb == label:
+                        own.append(v)
         pcm, _ = audio.speech(heard.clean, settings.speaker_match_max_seconds)
         voice = extractor.embed(pcm) if pcm is not None else None
-        if voice is None:
+        if voice is None or first is None or not own:
             reason = LearnSkip.NOT_ENOUGH_SPEECH
+    before_rates: dict = {}
+    after_rates: dict = {}
     with sessions.begin() as db:
         profile = db.get(VoiceProfile, user_id, with_for_update=True)
         if profile is None:
             return False  # deleted meanwhile
-        if reason is not None or voice is None:
+        if reason is not None or voice is None or first is None:
             _skip(db, user_id, conversation_id, label, seconds,
-                  reason or LearnSkip.NOT_ENOUGH_SPEECH, taught_by)  # fmt: skip
-            return False
-        before = crypto.decrypt_vector(profile.embedding_encrypted, user_id, settings)
-        score = learning.cosine(before, voice)
-        if score < settings.voice_learn_min_score:
-            _skip(db, user_id, conversation_id, label, seconds, LearnSkip.TOO_DIFFERENT,
-                  taught_by, score)  # fmt: skip
+                  reason or LearnSkip.NOT_ENOUGH_SPEECH, taught_by, model=model)  # fmt: skip
             return False
         weight = learning.meeting_weight(seconds, settings)
-        learning.learn(profile, voice, weight, settings)
-        version = learning.record_version(db, profile, VoiceChange.LEARNED, taught_by)
+        if fresh:  # nothing to compare with: the speech must agree with itself
+            score = sum(learning.cosine(first, v) for v in own) / len(own)
+            candidate = learning.normalise(first)
+        else:
+            from smriti_worker.key_eval import candidate_print
+
+            before = crypto.decrypt_vector(profile.embedding_encrypted, user_id, settings)
+            score = learning.cosine(before, voice)
+            candidate = list(candidate_print(profile, first, weight, settings))
+        if score < settings.voice_learn_min_score:
+            _skip(db, user_id, conversation_id, label, seconds, LearnSkip.TOO_DIFFERENT,
+                  taught_by, score, model=model)  # fmt: skip
+            return False
+        ok, before_rates, after_rates = _held_out_ok(
+            prints, {user_id: candidate}, trials, settings, threshold
+        )
+        if not ok:
+            _skip(db, user_id, conversation_id, label, seconds, LearnSkip.HELD_OUT_WORSE,
+                  taught_by, score, model=model)  # fmt: skip
+            return False
+        if fresh:
+            version = learning.rebuild(db, profile, voice, weight, model, settings, taught_by)
+        else:
+            learning.learn(profile, voice, weight, settings)
+            version = learning.record_version(db, profile, VoiceChange.LEARNED, taught_by)
         db.add(
             VoiceProfileUpdate(
                 user_id=user_id,
                 conversation_id=conversation_id,
                 speaker_label=label,
+                model=model,
                 seconds=round(seconds, 1),
                 applied=True,
                 weight=round(weight, 1),
@@ -755,6 +863,9 @@ def learn_voice(
                 ),
                 "samples": profile.samples,
                 "version": version.version,
+                "rebuilt": fresh,
+                "held_out_before": before_rates,
+                "held_out_after": after_rates,
                 "taught_by": str(taught_by) if taught_by else None,
             },
         )

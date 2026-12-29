@@ -187,7 +187,15 @@ class VoiceProfileUpdate(OrgScoped, Base):
     or was left out (`applied` false, `reason`). Once per meeting and speaker."""
 
     __tablename__ = "voice_profile_updates"
-    __table_args__ = (UniqueConstraint("user_id", "conversation_id", "speaker_label"),)
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "conversation_id",
+            "speaker_label",
+            "model",
+            name="uq_voice_profile_updates_once",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -202,6 +210,8 @@ class VoiceProfileUpdate(OrgScoped, Base):
     applied: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     # Why it was left out (LearnSkip), or None.
     reason: Mapped[str | None] = mapped_column(String(30))
+    # The voice model it was learned with (10.73): once per model.
+    model: Mapped[str] = mapped_column(String(200))
     # The meeting's weight in the voiceprint (seconds, capped), its similarity to the
     # voiceprint before, and the version it made.
     weight: Mapped[float | None] = mapped_column(Float)
@@ -217,6 +227,7 @@ class LearnSkip(StrEnum):
     NOT_ENOUGH_SPEECH = "not_enough_speech"  # too little clean speech
     TOO_DIFFERENT = "too_different"  # far from the voiceprint: probably a wrong name
     OTHER_MODEL = "other_model"
+    HELD_OUT_WORSE = "held_out_worse"  # wrong names rose on speech kept aside (10.73)
 
 
 class VoiceChange(StrEnum):
@@ -225,6 +236,8 @@ class VoiceChange(StrEnum):
     DEVICE_ADDED = "device_added"
     LEARNED = "learned"
     ROLLED_BACK = "rolled_back"
+    # Made afresh for another voice model from confirmed meetings, no recording (10.73).
+    REBUILT = "rebuilt"
 
 
 class VoiceProfileVersion(OrgScoped, Base):
@@ -454,6 +467,8 @@ class VoiceCalibration(OrgScoped, Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     week: Mapped[str] = mapped_column(String(10))  # ISO week, e.g. 2026-W50
+    # Scores of different voice models are not on one scale (10.73).
+    model: Mapped[str] = mapped_column(String(200))
     examples: Mapped[int] = mapped_column(Integer)
     correct: Mapped[int] = mapped_column(Integer)
     threshold_before: Mapped[float] = mapped_column(Float)

@@ -49,7 +49,9 @@ TRANSLIT_STAGE = "transliterate"
 DIARIZE_STAGE = "diarize_candidate"
 # The same, separated as live meetings are today (10.72).
 LIVE_SEPARATION_STAGE = "separate_live"
-DIARIZE_STAGES = (DIARIZE_STAGE, LIVE_SEPARATION_STAGE)
+# ... or as uploads and Re-identify are (10.73).
+BATCH_SEPARATION_STAGE = "separate_batch"
+DIARIZE_STAGES = (DIARIZE_STAGE, LIVE_SEPARATION_STAGE, BATCH_SEPARATION_STAGE)
 REMOTE_STAGES = (REMOTE_STAGE, EVAL_STAGE, TRANSLIT_STAGE, *DIARIZE_STAGES)
 INGEST_STAGE = "ingest_transcription"
 TOKEN_NAME = "indic-worker"

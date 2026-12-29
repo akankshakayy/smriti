@@ -79,6 +79,7 @@ def current_threshold(db: Session, organization_id: uuid.UUID, settings: Setting
         .where(
             VoiceCalibration.organization_id == organization_id,
             VoiceCalibration.applied.is_(True),
+            VoiceCalibration.model == settings.voice_model_name,
         )
         .order_by(VoiceCalibration.created_at.desc())
     ).first()
@@ -99,6 +100,7 @@ def examples(db: Session, organization_id: uuid.UUID, settings: Settings) -> lis
             SpeakerMatchResult.organization_id == organization_id,
             SpeakerMatchResult.best_user_id.is_not(None),
             SpeakerMatchResult.best_score.is_not(None),
+            SpeakerMatchResult.model == settings.voice_model_name,
         )
         .order_by(SpeakerMatchResult.created_at)
     ):
@@ -210,6 +212,7 @@ def run_calibration(
     row = VoiceCalibration(
         organization_id=organization_id,
         week=week,
+        model=settings.voice_model_name,
         examples=len(items),
         correct=sum(e.correct for e in items),
         threshold_before=before,

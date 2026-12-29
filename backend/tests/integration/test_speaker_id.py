@@ -37,7 +37,7 @@ from smriti_backend.notifications.models import Notification
 from smriti_backend.ops.voice_check import answer_key_report
 from smriti_backend.orgs import config
 from smriti_backend.recordings.models import AudioTrack
-from smriti_backend.settings import get_settings
+from smriti_backend.settings import Settings, get_settings
 from smriti_backend.speaker_id import crypto, voice_api
 from smriti_backend.speaker_id.answer_key import Truth, meeting_key
 from smriti_backend.speaker_id.editor import latest_results
@@ -80,10 +80,13 @@ def all_speech(pcm: np.ndarray) -> list[tuple[int, int]]:
     return [(0, len(pcm))] if len(pcm) else []
 
 
+VOICE_MODEL = Settings().voice_model_name
+
+
 class ToneExtractor:
     """A stand-in for the WeSpeaker model: the dominant tone decides the voice."""
 
-    model_name = "fake:tones"
+    model_name = VOICE_MODEL
 
     def embed(self, pcm: np.ndarray) -> list[float] | None:
         if not len(pcm):
@@ -150,7 +153,7 @@ def enroll_directly(sessions: sessionmaker[Session], actor: Actor, vector: list[
             VoiceProfile(
                 user_id=actor.id,
                 embedding_encrypted=crypto.encrypt_vector(vector, actor.id, get_settings()),
-                model="fake:tones",
+                model=VOICE_MODEL,
                 dimension=len(vector),
                 samples=1,
                 enrolled_seconds=30.0,
@@ -1411,7 +1414,7 @@ def test_the_open_set_voice_eval_counts_wrong_names_numbers_only(
     monkeypatch.setattr(
         voice_eval,
         "enrolled_prints",
-        lambda s, st, org, model: real_prints(s, st, org, "fake:tones"),
+        lambda s, st, org, model: real_prints(s, st, org, VOICE_MODEL),
     )
     monkeypatch.setenv("VOICE_EMBED_KEY", base64.b64encode(bytes(range(32, 64))).decode())
     get_settings.cache_clear()
@@ -1502,7 +1505,10 @@ def test_score_normalization_uses_a_public_cohort_and_keeps_no_voice(
     cohort.mkdir()
     rng = np.random.default_rng(3)
     vectors = rng.standard_normal((30, 3))
-    np.save(cohort / "librispeech-tones.npy", vectors / np.linalg.norm(vectors, axis=1)[:, None])
+    np.save(
+        cohort / f"librispeech-{VOICE_MODEL.split(':')[1]}.npy",
+        vectors / np.linalg.norm(vectors, axis=1)[:, None],
+    )
     monkeypatch.setattr(settings, "voice_eval_dir", tmp_path)
     monkeypatch.setattr(settings, "speaker_match_score_norm", "asnorm")
     monkeypatch.setattr(settings, "speaker_match_norm_top_k", 10)

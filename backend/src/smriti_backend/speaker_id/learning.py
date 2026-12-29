@@ -13,6 +13,12 @@ never so much that any single meeting is more than VOICE_LEARN_MAX_MEETING_SHARE
 the voiceprint. One wrong confirmation can therefore move a voiceprint only a little,
 and the enrollment always holds it in place.
 
+A voiceprint can also be made of meetings alone (10.73, `rebuild`): when the voice
+model changes, old voiceprints cannot be compared with it and the recordings are gone,
+so the first confirmed speech makes a new one. It has no anchor (`meetings_only`); each
+further meeting is averaged in by its weight. The old voiceprint stays as an earlier
+version, unused: versions of another model cannot be gone back to.
+
 Every change (enrolled, re-recorded, device added, learned, rolled back) is a
 `voice_profile_versions` row with the whole state, so `rollback` can go back to any
 earlier version (as a new version: history is never rewritten). A re-recording starts
@@ -84,6 +90,41 @@ def anchor_of(profile: VoiceProfile, settings: Settings) -> list[float]:
     return crypto.decrypt_vector(blob, profile.user_id, settings)
 
 
+def meetings_only(profile: VoiceProfile) -> bool:
+    """Made of confirmed meetings alone, with no enrollment recording in it (10.73)."""
+    return profile.anchor_encrypted is None and profile.learned_encrypted is not None
+
+
+def rebuild(
+    db: Session,
+    profile: VoiceProfile,
+    voice: Sequence[float],
+    weight: float,
+    model: str,
+    settings: Settings,
+    actor_id: uuid.UUID | None = None,
+) -> VoiceProfileVersion:
+    """The voiceprint starts again with another voice model, from one confirmed
+    meeting's speech; what it was stays stored as its earlier version."""
+    stored = db.scalar(
+        select(VoiceProfileVersion.id).where(
+            VoiceProfileVersion.user_id == profile.user_id,
+            VoiceProfileVersion.version == profile.version,
+        )
+    )
+    if stored is None:  # never written down (older rows): keep it before replacing it
+        record_version(db, profile, VoiceChange.ENROLLED, None)
+    voice = normalise(voice)
+    owner = profile.user_id
+    profile.model, profile.dimension = model, len(voice)
+    profile.anchor_encrypted = None
+    profile.learned_encrypted = crypto.encrypt_vector([weight * v for v in voice], owner, settings)
+    profile.learned_weight = profile.learned_max_weight = weight
+    profile.embedding_encrypted = crypto.encrypt_vector(voice, owner, settings)
+    profile.samples, profile.recordings, profile.enrolled_seconds = 1, 0, 0.0
+    return record_version(db, profile, VoiceChange.REBUILT, actor_id)
+
+
 def learn(
     profile: VoiceProfile, voice: Sequence[float], weight: float, settings: Settings
 ) -> list[float]:
@@ -97,13 +138,22 @@ def learn(
         else [0.0] * len(voice)
     )
     learned_sum = [a + weight * b for a, b in zip(old, voice, strict=True)]
+    alone = meetings_only(profile)
     anchor = anchor_of(profile, settings)
-    if profile.anchor_encrypted is None:  # older voiceprints: themselves are the anchor
+    if (
+        profile.anchor_encrypted is None and not alone
+    ):  # older voiceprints: themselves are the anchor
         profile.anchor_encrypted = profile.embedding_encrypted
     profile.learned_encrypted = crypto.encrypt_vector(learned_sum, owner, settings)
     profile.learned_weight += weight
     profile.learned_max_weight = max(profile.learned_max_weight, weight)
-    new = combine(anchor, learned_sum, profile.learned_weight, profile.learned_max_weight, settings)
+    new = (
+        normalise(learned_sum)
+        if alone
+        else combine(
+            anchor, learned_sum, profile.learned_weight, profile.learned_max_weight, settings
+        )
+    )
     profile.embedding_encrypted = crypto.encrypt_vector(new, owner, settings)
     profile.samples += 1
     return new
@@ -189,7 +239,7 @@ def rollback(
             VoiceProfileVersion.version == version,
         )
     ).first()
-    if old is None or version == profile.version:
+    if old is None or version == profile.version or old.model != profile.model:
         raise NoSuchVersion(version)
     profile.embedding_encrypted = old.embedding_encrypted
     profile.anchor_encrypted = old.anchor_encrypted
