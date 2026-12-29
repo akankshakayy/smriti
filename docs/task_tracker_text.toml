@@ -28,7 +28,7 @@ p0 = [
   "10.58",                                      # new speaker version (pyannote + open-set matching)
   "10.60",                                      # voice models on the R730 host
   "10.61", "10.62", "10.63",                    # Indic outage; run again with model choice
-  "10.64", "10.65", "10.66", "10.70", "10.71", "10.72", "10.73", "10.74",                    # best possible speaker identification
+  "10.64", "10.65", "10.66", "10.70", "10.71", "10.72", "10.73", "10.74", "10.75", "10.76", "10.77",                    # best possible speaker identification
   "11.7", "11.8", "11.9", "11.10", "11.11",     # Smriti Assistant
   "18.8", "18.9", "18.10", "18.11", "18.12", "18.13",  # voice and microphone
   "9.5", "9.6", "9.7",                          # feedback loop
@@ -291,6 +291,9 @@ p0 = [
 "10.65" = { outcome = "Voiceprints learn from confirmed speech and models are combined, only where wrong names do not rise", name = "Voiceprints from confirmed speech; combine models" }
 "10.66" = { notes = "reports/2026-12-22-speaker-joint.md", outcome = "Speakers of a meeting are named together, each person at most once, unknown when unsure", name = "Name all speakers of a meeting together" }
 "10.74" = { name = "Confirm who spoke after each meeting, one short clip per speaker", outcome = "Owners confirm every speaker in a few taps and voices keep improving", notes = "reports/2026-12-29-confirm-speakers.md" }
+"10.75" = { name = "Tell speakers apart using the voiceprints of enrolled people", outcome = "Enrolled people are separated by their own voice", notes = "reports/2026-12-29-voiceprint-separation.md" }
+"10.76" = { name = "One fixed test for every change to speaker separation", outcome = "Every change is measured on the same labelled minutes before use", notes = "reports/2026-12-29-voiceprint-separation.md" }
+"10.77" = { name = "Check and compare the recorder's sound settings", outcome = "Meetings are recorded with the settings that measured best", notes = "reports/2026-12-29-recorder-sound.md" }
 "10.73" = { name = "Switch to the corrected voice model and make voiceprints from labelled speech", outcome = "Names suggested with the corrected voice model, and nobody has to record again", notes = "reports/2026-12-29-corrected-voice-model.md" }
 "10.72" = { name = "Find the best way to tell speakers apart, on the owner's labelled blocks", outcome = "Speaker separation methods compared on real labelled speech; only a better one is used", notes = "reports/2026-12-29-separation-compare.md" }
 "10.71" = { name = "Always show what scoring, learning and speaker separation are doing", outcome = "Every run shows running, done or failed with the reason; learned voices are checked before and after", notes = "reports/2026-12-29-run-states.md" }

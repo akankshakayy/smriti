@@ -460,9 +460,18 @@ def match_candidate(payload: dict[str, Any]) -> None:
             joint_version.notify_owner(get_sessionmaker(), version_id)
             with get_sessionmaker().begin() as db:  # 10.70: scored on the answer key
                 from smriti_backend.ops.speaker_count import log_key_blocks
+                from smriti_backend.speaker_versions.models import SpeakerVersion
                 from smriti_backend.speaker_versions.service import score_version
 
-                score_version(db, get_job_queue(), version_id)
+                queued = score_version(db, get_job_queue(), version_id)
+                version = db.get(SpeakerVersion, version_id)
+                if queued and version is not None and get_settings().ops_separation_test_set:
+                    # 10.76: another diarizer's version joins the test set.
+                    get_job_queue().enqueue(
+                        "separation_set",
+                        {"meetings": [str(version.conversation_id)]},
+                        session=db,
+                    )
                 log_key_blocks(db, get_storage(), version_id)
         else:
             run(version_id, get_sessionmaker(), get_storage(), get_settings(), _voiceprints())
@@ -517,6 +526,13 @@ def diar_eval(payload: dict[str, Any]) -> None:
     """Speaker separation measured on a labelled meeting and the diarizer variants
     compared on it (10.49, 10.50): numbers only, logged and stored as an eval run."""
     from smriti_worker.diar_eval import handle
+
+    handle(payload, get_sessionmaker(), get_storage(), get_settings())
+
+
+def separation_set(payload: dict[str, Any]) -> None:
+    """Every way of separating speakers scored on all labelled blocks (10.76)."""
+    from smriti_worker.separation_set import handle
 
     handle(payload, get_sessionmaker(), get_storage(), get_settings())
 
@@ -641,6 +657,7 @@ HANDLERS: dict[str, Handler] = {
     "voice_score": voice_score,
     "diar_eval": diar_eval,
     "match_candidate": match_candidate,
+    "separation_set": separation_set,
     "key_eval": key_eval,
     "learn_from_key": learn_from_key,
     "voiceprint_check": voiceprint_check,

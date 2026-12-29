@@ -59,15 +59,14 @@ def cut_settings(s: Settings) -> dict[str, Any]:
     }
 
 
-def separate(
+def stretches(
     eng: Any,  # noqa: ANN401
     pcm: Any,  # noqa: ANN401 - int16 samples of the whole track
     source: str,
     data: dict[str, Any],
-    target: int | None,
     check: Any,  # noqa: ANN401
-) -> list[list[int]]:
-    """[[start_ms, end_ms, speaker]] of a track, in live windows."""
+) -> LiveTrack:
+    """A track's single-speaker stretches (`pieces`), found in live windows."""
     s: Settings = eng.settings
     track = LiveTrack(source)
     step = int(s.live_window_seconds * SAMPLE_RATE)
@@ -75,9 +74,26 @@ def separate(
         if end * 1000 // SAMPLE_RATE - track.processed_ms >= s.live_window_seconds * 1000:
             process(eng, track, pcm[:end], data, False, check)
     process(eng, track, pcm, data, True, check)
+    return track
+
+
+def separate(
+    eng: Any,  # noqa: ANN401
+    pcm: Any,  # noqa: ANN401
+    source: str,
+    data: dict[str, Any],
+    target: int | None,
+    check: Any,  # noqa: ANN401
+) -> list[list[int]]:
+    """[[start_ms, end_ms, speaker]] of a track, in live windows."""
+    return turns_of(eng.settings, stretches(eng, pcm, source, data, check), len(pcm), target)
+
+
+def turns_of(s: Settings, track: LiveTrack, samples: int, target: int | None) -> list[list[int]]:
+    """The stretches clustered over the whole recording."""
     out = assemble(
         track,
-        duration_ms=len(pcm) * 1000 // SAMPLE_RATE,
+        duration_ms=samples * 1000 // SAMPLE_RATE,
         threshold=s.live_cluster_threshold,
         target=target,
         diarize=True,

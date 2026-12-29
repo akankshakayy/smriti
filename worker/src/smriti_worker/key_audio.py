@@ -114,6 +114,26 @@ def high_share(pcm: np.ndarray) -> float:
     return float(power[int(3400 / 16000 * 1024) :].sum() / max(power.sum(), 1e-9))
 
 
+def bandwidth_hz(pcm: np.ndarray) -> int:
+    """Up to which frequency speech stands at least 6 dB above the room's noise (250 Hz
+    steps, at most 8000): about 3400 is a phone or Bluetooth microphone, 7000 or more a
+    full one (10.77)."""
+    n = len(pcm) // 1024
+    if n < 20:
+        return 0
+    x = pcm[: n * 1024].astype(np.float32).reshape(n, 1024) * np.hanning(1024)
+    power = np.abs(np.fft.rfft(x, axis=1)) ** 2
+    level = power.sum(axis=1)
+    speech = power[level >= np.percentile(level, 70)].mean(axis=0)
+    noise = power[level <= np.percentile(level, 10)].mean(axis=0)
+    top = 0
+    for band in range(32):  # 16 bins of 15.6 Hz
+        a, b = band * 16, band * 16 + 16
+        if speech[a:b].sum() >= 4 * max(float(noise[a:b].sum()), 1e-6):
+            top = (band + 1) * 250
+    return top
+
+
 def audio(
     sessions: sessionmaker[Session],
     storage: Storage,
@@ -189,6 +209,7 @@ def audio(
                     "from_minute": n * 5,
                     "source": source,
                     "noise_dbfs": round(noise, 1),
+                    "speech_up_to_hz": bandwidth_hz(pcm[lo * per_ms : hi * per_ms]),
                     "people": people,
                 }
             )
