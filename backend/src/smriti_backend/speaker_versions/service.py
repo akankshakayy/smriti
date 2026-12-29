@@ -28,6 +28,8 @@ from smriti_backend.storage import Storage
 DIARIZE_STAGE = "diarize_candidate"  # claimed by the R730 host (remote stage)
 MATCH_STAGE = "match_candidate"  # the app's worker: open-set voice matching
 PYANNOTE = "pyannote/speaker-diarization-community-1"
+LIVE = "smriti/live-cam++"  # as live meetings are separated today (10.72)
+STAGE_FOR = {PYANNOTE: DIARIZE_STAGE, LIVE: "separate_live"}
 ACTIVE = ("queued", "separating", "matching")
 MEASUREMENTS = ("voice_eval", "diar_eval")
 DEFAULT_SPEED = 1.7  # hours of work per hour of audio, until a version was measured
@@ -68,7 +70,7 @@ def request(
     db.add(version)
     db.flush()
     version.job_id = queue.enqueue(
-        DIARIZE_STAGE,
+        STAGE_FOR[model],
         {
             "conversation_id": str(conversation.id),
             "version_id": str(version.id),

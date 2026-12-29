@@ -506,7 +506,7 @@ export function ConversationPage() {
                     </button>
                     <button role="tab" aria-selected={speakerView === "new"} className={`btn btn-sm${speakerView === "new" ? " btn-primary" : ""}`}
                             onClick={() => setSpeakerView("new")}>
-                      New (pyannote){newestVersion.status !== "ready" && newestVersion.status !== "failed" ? " – working" : ""}
+                      New{newestVersion.status !== "ready" && newestVersion.status !== "failed" ? " – working" : ""}
                     </button>
                   </div>
                 )}

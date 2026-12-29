@@ -167,6 +167,11 @@ def main() -> None:
         action="store_true",
         help="take only speech-enhancement trial jobs (needs DeepFilterNet)",
     )
+    separation = commands.add_parser(
+        "separation-host",
+        help="on the host: separate past meetings as live ones are today (10.72)",
+    )
+    separation.add_argument("--once", action="store_true", help="at most one job, then exit")
     voice = commands.add_parser(
         "voice-host", help="the voice-model runner on the R730 host: voice eval embeddings (10.60)"
     )
@@ -229,6 +234,10 @@ def main() -> None:
         from smriti_backend.llm.relay import serve
 
         return serve(get_settings(), once=args.once)
+    if args.command == "separation-host":
+        from smriti_worker.separation_host import main as separation_main
+
+        return separation_main(once=args.once)
     if args.command == "voice-host":
         from smriti_worker.voice_host import main as voice_main
 

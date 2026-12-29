@@ -35,7 +35,7 @@ export interface KeyVersion {
 
 export interface KeyScore {
   key_number: number;
-  kind: "separation" | "matching" | "learning" | "speaker_version" | "voiceprints";
+  kind: "separation" | "matching" | "learning" | "speaker_version" | "voiceprints" | "audio";
   result: Record<string, unknown>;
   created_at: string;
 }

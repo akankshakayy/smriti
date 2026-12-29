@@ -645,13 +645,16 @@ def queue_speaker_version(db: Session, queue: JobQueue, org: uuid.UUID, title: s
     from smriti_backend.speaker_versions import service as speaker_versions
     from smriti_backend.speaker_versions.models import SpeakerVersion
 
-    found = find_meeting(db, org, title)
+    # "<title or id>@live": separated as live meetings are today (10.72).
+    live = title.endswith("@live")
+    model = speaker_versions.LIVE if live else speaker_versions.PYANNOTE
+    found = find_meeting(db, org, title.removesuffix("@live"))
     if len(found) != 1:
         return {"matches": len(found)}
     done = db.scalar(
         select(func.count()).where(
             SpeakerVersion.conversation_id == found[0],
-            SpeakerVersion.model == speaker_versions.PYANNOTE,
+            SpeakerVersion.model == model,
             SpeakerVersion.status == "ready",
         )
     )
@@ -660,8 +663,9 @@ def queue_speaker_version(db: Session, queue: JobQueue, org: uuid.UUID, title: s
     stopped = speaker_versions.cancel_measurements(db)
     conversation = db.get(Conversation, found[0])
     assert conversation is not None
-    version, state = speaker_versions.request(db, queue, conversation)
+    version, state = speaker_versions.request(db, queue, conversation, model=model)
     return {
+        "model": model,
         "status": state,
         "target_speakers": version.target_speakers if version else None,
         "measurements_stopped": stopped,

@@ -11,6 +11,7 @@ const STEPS: Record<string, (done: number, total: number) => string> = {
   separation: (d, t) => `Scoring speaker separation, step ${d} of ${t}`,
   speaker_versions: (d, t) => `Scoring the new speaker versions, step ${d} of ${t}`,
   matching: (d, t) => `Scoring voice matching, step ${d} of ${t}`,
+  audio: (d, t) => `Measuring the recording, step ${d} of ${t}`,
   held_out: (d, t) => `Listening to the held-out blocks, person ${d} of ${t}`,
   teaching: (d, t) => `Learning from the teaching blocks, person ${d} of ${t}`,
   blocks: (d, t) => `Checking the voiceprints before and after, block ${d} of ${t}`,

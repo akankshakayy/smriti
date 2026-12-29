@@ -38,7 +38,7 @@ from smriti_backend.jobs import ClaimedJob, Job, JobStatus
 from smriti_backend.recordings.models import AudioTrack, TrackChunk, TrackSource
 from smriti_backend.remote_asr.models import SCOPE_TRANSCRIPTION, ServiceToken
 from smriti_backend.remote_asr.service import (
-    DIARIZE_STAGE,
+    DIARIZE_STAGES,
     EVAL_STAGE,
     INGEST_STAGE,
     PROVIDER,
@@ -158,7 +158,11 @@ def claim(
     queue: AppJobQueue,
     settings: AppSettings,
     stage: Literal[
-        "transcribe_indic", "transcribe_indic_eval", "transliterate", "diarize_candidate"
+        "transcribe_indic",
+        "transcribe_indic_eval",
+        "transliterate",
+        "diarize_candidate",
+        "separate_live",
     ] = REMOTE_STAGE,
 ) -> ClaimOut | Response:
     claimed = queue.claim_next(only_stages=[stage], organization_id=token.organization_id)
@@ -166,7 +170,7 @@ def claim(
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     cid = uuid.UUID(claimed.payload["conversation_id"])
     conversation = db.get(Conversation, cid)
-    if stage == DIARIZE_STAGE:
+    if stage in DIARIZE_STAGES:
         held = db.get(Job, claimed.id)
         if held is not None:
             speaker_versions.mark_separating(db, held)
@@ -204,7 +208,7 @@ def claim(
         heartbeat_seconds=settings.job_heartbeat_seconds,
         num_speakers_hint=(
             claimed.payload.get("num_speakers")
-            if stage == DIARIZE_STAGE
+            if stage in DIARIZE_STAGES
             else (speaker_hint(db, conversation) if conversation else None)
         ),
         live=bool(claimed.payload.get("live")),
@@ -563,7 +567,7 @@ def diarization(
     """Another diarizer's turns for a new speaker version (10.58): stored, then the
     app's worker matches each voice against the enrolled people."""
     job = _held_job(db, token, job_id, body.lease_token)
-    if job.stage != DIARIZE_STAGE:
+    if job.stage not in DIARIZE_STAGES:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="not a diarization job")
     if not _numbers_only(body.metrics):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail="numbers only")
@@ -615,7 +619,7 @@ def fail(
     if outcome == JobStatus.FAILED:
         job = db.get(Job, job_id, with_for_update=True)
         assert job is not None
-        if job.stage == DIARIZE_STAGE:
+        if job.stage in DIARIZE_STAGES:
             speaker_versions.fail(db, uuid.UUID(job.payload["version_id"]), body.error)
         elif job.stage == REMOTE_STAGE:
             # 10.61: with ASR_FALLBACK_MODE=wait the failure stays visible on the

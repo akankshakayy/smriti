@@ -734,12 +734,17 @@ def speaker_versions(
             "key_number": number,
             "version_id": str(v.id),
             "method": method,
+            "model": v.model,
+            "base_version": (v.summary or {}).get("base_version"),
             **version_score(spans, turns, v.speakers or []),
             # 10.70: the same separation numbers as the current speakers get.
             "separation": turns_separation(spans, labelled, turns),
         }
-        _log("SPEAKER VERSION", {"version": i, **{k: x for k, x in result.items()
-                                                    if k != "version_id"}})  # fmt: skip
+        hidden = ("version_id", "base_version")  # ids stay in the database
+        _log(
+            "SPEAKER VERSION",
+            {"version": i, **{a: b for a, b in result.items() if a not in hidden}},
+        )
         _store(sessions, conversation_id, number, "speaker_version", result, requested_by)
         out.append(result)
     return out
@@ -751,12 +756,19 @@ def handle_scoring(
     """Separation (no audio) then voice matching on the key's labelled stretches."""
     cid = uuid.UUID(payload["conversation_id"])
     number, by = payload.get("key_number"), payload.get("requested_by")
-    report(sessions, "key_eval", cid, "separation", 1, 3)
+    report(sessions, "key_eval", cid, "separation", 1, 4)
     separation(sessions, cid, number, by)
-    report(sessions, "key_eval", cid, "speaker_versions", 2, 3)
+    report(sessions, "key_eval", cid, "speaker_versions", 2, 4)
     speaker_versions(sessions, storage, cid, number, by)  # 10.66, no model needed
-    report(sessions, "key_eval", cid, "matching", 3, 3)
+    report(sessions, "key_eval", cid, "matching", 3, 4)
     matching(sessions, storage, settings, cid, number, by)
+    report(sessions, "key_eval", cid, "audio", 4, 4)
+    from smriti_worker.key_audio import audio
+
+    try:
+        audio(sessions, storage, settings, cid, number, by)  # 10.72, explains, never blocks
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("KEY EVAL AUDIO failed: %s", type(exc).__name__)
 
 
 def handle_learning(
