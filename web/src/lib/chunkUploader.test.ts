@@ -61,6 +61,17 @@ describe("ChunkUploader", () => {
     expect(up.count).toBe(4);
   });
 
+  it("gives up when the server holds other data for a part, instead of retrying for ever", async () => {
+    const put = vi.fn(async () => {
+      throw Object.assign(new Error("chunk 0 was already received with other data"), { status: 409 });
+    });
+    const up = new ChunkUploader({ put, received: async () => [] }, () => {}, () => 0);
+    up.add(blob("other"));
+    await expect(up.flush()).rejects.toThrow("already received");
+    await expect(up.flush()).rejects.toThrow("already received");
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
   it("skips empty chunks and resolves flush when idle", async () => {
     const put = vi.fn(async () => {});
     const up = new ChunkUploader({ put, received: async () => [] });
