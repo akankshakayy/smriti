@@ -122,6 +122,7 @@ def configure() -> int:
         "sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
         f"DIARIZATION_EMBEDDING_MODEL={diarization}/wespeaker_en_voxceleb_resnet34_LM_norm.onnx",
         # Tells people apart in live meetings (10.70); sha256 as pinned in voice_eval.
+        "DIARIZATION_METHOD=windowed",
         f"LIVE_CLUSTER_MODEL={diarization}/wespeaker_en_voxceleb_CAM++_LM.onnx",
         f"XLIT_PYTHON=$HOME/{XLIT}/.venv/bin/python",
     ]
