@@ -34,6 +34,14 @@ export function formatDate(iso: string): string {
   });
 }
 
+/** "13:16", with the day when it is not today. */
+export function formatTime(iso: string, now: Date = new Date()): string {
+  const day = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: displayZone });
+  const at = new Date(iso);
+  const time = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: displayZone });
+  return day(at) === day(now) ? time : `${at.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: displayZone })}, ${time}`;
+}
+
 export function formatDateTime(iso: string): string {
   return new Date(iso).toLocaleString(undefined, {
     day: "numeric",

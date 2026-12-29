@@ -303,3 +303,61 @@ def test_speaker_count_report_and_key_blocks(
         "P2": {"seconds": 10, "guest": True},
     }
     assert blocks["blocks"][0]["use"] == "teach" and blocks["blocks"][0]["labelled_s"] == 30
+
+
+def test_voiceprints_are_checked_before_and_after_learning(
+    sessions: sessionmaker[Session], tmp_path: Path, setup: Settings
+) -> None:
+    """10.71: learning queues the check once; it matches the labelled blocks and another
+    meeting where the person was confirmed and which taught nobody."""
+    from sqlalchemy import delete
+
+    from smriti_backend.answer_key import runs
+    from smriti_backend.conversations.models import SpeakerName
+    from smriti_backend.jobs import Job, PostgresJobQueue
+    from smriti_worker import voiceprint_check
+
+    storage = LocalFileStorage(tmp_path / "s")
+    queue = PostgresJobQueue(sessions, default_max_attempts=3, retry_backoff_seconds=1)
+    cid, a = build(sessions, storage, setup, [200, 400, 200, 200], ["A", "g1", "A", "A"])
+    other, twin = build(sessions, storage, setup, [200, 400, 200], ["A", "g1", "A"])
+    with sessions.begin() as db:
+        db.execute(delete(VoiceProfile).where(VoiceProfile.user_id == twin))
+        db.add(SpeakerName(conversation_id=other, speaker_label="Speaker A", user_id=a,
+                           display_name="x", set_by=a))  # fmt: skip
+        db.add(SpeakerName(conversation_id=other, speaker_label="Speaker g1",
+                           display_name="y", set_by=a))  # fmt: skip
+    payload = {"conversation_id": str(cid), "key_number": 1, "requested_by": str(a)}
+    key_eval.handle_learning(payload, sessions, storage, setup, queue)
+    key_eval.handle_learning(payload, sessions, storage, setup, queue)  # taught already
+    with sessions() as db:
+        jobs = db.scalars(select(Job).where(Job.stage == runs.CHECK)).all()
+        assert len(jobs) == 1 and runs.busy(db, cid)
+        check = dict(jobs[0].payload)
+    result = voiceprint_check.handle(check, sessions, storage, setup)
+    assert result is not None and result["people_taught"] == 1
+    assert result["production_uses"] == "enrolled"
+    assert [b["taught"] for b in result["blocks"]] == [True, False, True, False]
+    held_out = result["blocks"][3]["results"]["no_attendees"]
+    assert held_out["before"]["trials"]["correct"] == 1 == held_out["after"]["trials"]["correct"]
+    guest = result["blocks"][1]["results"]["attendees"]["after"]["trials"]
+    assert guest["wrong"] == 0 and guest["unknown"] == 1
+    [m] = result["meetings"]
+    assert m["used_for_learning"] is False and m["speakers"] == 2
+    assert m["results"]["attendees"]["after"]["speakers"]["correct"] == 1
+    assert m["results"]["attendees"]["after"]["speakers"]["wrong"] == 0
+    assert str(a) not in str(result)  # numbers only
+    with sessions() as db:
+        kinds = db.scalars(select(AnswerKeyScore.kind)).all()
+        assert kinds.count("voiceprints") == 1
+
+
+def test_a_trial_is_right_wrong_unsure_or_unknown() -> None:
+    from smriti_worker.voiceprint_check import classify
+
+    a, b = uuid.uuid4(), uuid.uuid4()
+    assert classify({a: 0.8, b: 0.5}, f"u:{a}", 0.65, 0.1) == "correct"
+    assert classify({a: 0.8, b: 0.5}, "n:g1", 0.65, 0.1) == "wrong"
+    assert classify({a: 0.8, b: 0.75}, f"u:{a}", 0.65, 0.1) == "could_be_a_or_b"
+    assert classify({a: 0.6, b: 0.2}, f"u:{a}", 0.65, 0.1) == "unknown"
+    assert classify({}, f"u:{a}", 0.65, 0.1) == "unknown"

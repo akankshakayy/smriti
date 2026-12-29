@@ -58,6 +58,8 @@ class Job(OrgScopedOptional, Base):
     # Set while running: the claim's token and when its lease runs out unless renewed.
     lease_token: Mapped[uuid.UUID | None]
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What it is doing (10.71): {step, done, total}, codes and numbers only.
+    progress: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Who cancelled it (NULL: the pipeline itself, e.g. handed to a fallback provider).
     cancelled_by: Mapped[uuid.UUID | None] = mapped_column(

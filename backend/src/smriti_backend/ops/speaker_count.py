@@ -22,6 +22,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, sessionmaker
 
+from smriti_backend.answer_key.checks import queue_check
 from smriti_backend.answer_key.service import latest
 from smriti_backend.conversations.models import Conversation, Transcript, TranscriptSegment
 from smriti_backend.conversations.versions import current_transcript_ids
@@ -238,6 +239,8 @@ def run(
                 _log("KEY BLOCKS", {"matches": 0})
                 continue
             _log("KEY BLOCKS", key_blocks(db, get_storage(), cid))
+            if queue_check(db, queue, cid, key_number=None, requested_by=None):
+                _log("VOICEPRINT CHECK QUEUED", {"meeting": str(cid)})
             # Versions made ready before scoring followed them (10.70).
             for v in db.scalars(
                 select(SpeakerVersion).where(

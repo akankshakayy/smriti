@@ -533,7 +533,14 @@ def learn_from_key(payload: dict[str, Any]) -> None:
     do not rise (10.56)."""
     from smriti_worker.key_eval import handle_learning
 
-    handle_learning(payload, get_sessionmaker(), get_storage(), get_settings())
+    handle_learning(payload, get_sessionmaker(), get_storage(), get_settings(), get_job_queue())
+
+
+def voiceprint_check(payload: dict[str, Any]) -> None:
+    """Voice matching before and after an answer key taught the voiceprints (10.71)."""
+    from smriti_worker.voiceprint_check import handle
+
+    handle(payload, get_sessionmaker(), get_storage(), get_settings())
 
 
 def enroll_voice(payload: dict[str, Any]) -> None:
@@ -636,6 +643,7 @@ HANDLERS: dict[str, Handler] = {
     "match_candidate": match_candidate,
     "key_eval": key_eval,
     "learn_from_key": learn_from_key,
+    "voiceprint_check": voiceprint_check,
     "enroll_voice": enroll_voice,
     "learn_voice": learn_voice,
     "recalibrate_voice": recalibrate_voice,

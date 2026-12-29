@@ -44,6 +44,10 @@ class VersionOut(BaseModel):
     created_at: datetime
     finished_at: datetime | None
     error: str | None
+    # 10.71: when the separation started and about when it should be done (from the
+    # speed of earlier versions); None while waiting or once finished.
+    started_at: datetime | None
+    expected_at: datetime | None
     summary: dict[str, Any]
     voices: list[VoiceOut]
 
@@ -77,6 +81,7 @@ def _out(db: DbSession, v: SpeakerVersion) -> VersionOut:
                 clips=s.get("clips", []),
             )
         )
+    started, expected = service.timing(db, v)
     return VersionOut(
         id=v.id,
         model=v.model,
@@ -85,6 +90,8 @@ def _out(db: DbSession, v: SpeakerVersion) -> VersionOut:
         created_at=v.created_at,
         finished_at=v.finished_at,
         error=v.error,
+        started_at=started,
+        expected_at=expected,
         summary=v.summary or {},
         voices=voices,
     )

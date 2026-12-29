@@ -26,10 +26,11 @@ import {
   Users,
 } from "lucide-react";
 import * as keyApi from "../api/answerKey";
-import type { AnswerKeyView, KeyPerson, KeyScore, KeyVersion } from "../api/answerKey";
+import type { AnswerKeyView, KeyPerson, KeyRun, KeyScore, KeyVersion } from "../api/answerKey";
 import * as api from "../api/endpoints";
 import { ApiError } from "../api/client";
 import { useConfirm } from "../components/ConfirmDialog";
+import { isActive, KeyRunRow, RunningNotice } from "../components/KeyRuns";
 import { ErrorAlert, Loading, Modal } from "../components/ui";
 import {
   clock,
@@ -47,7 +48,7 @@ import {
 } from "../lib/labelling";
 import { usePageTitle } from "../lib/title";
 import { toast, toastError } from "../lib/toast";
-import { useAsync } from "../lib/useAsync";
+import { useAsync, useInterval } from "../lib/useAsync";
 
 const STRETCH_MS = 5 * 60 * 1000;
 const AUTOSAVE_MS = 1500;
@@ -115,6 +116,36 @@ function Editor({ id, title, initial, reload }: { id: string; title: string; ini
   const [onlyUnlabelled, setOnlyUnlabelled] = useState(false);
   const [panel, setPanel] = useState<"versions" | "import" | "scores" | null>(null);
   const [confirmUi, confirm] = useConfirm();
+  // Score now / Learn voices (10.71): what runs, polled while something does.
+  const runs = useAsync(() => keyApi.getKeyRuns(id), [id]);
+  const activeRun = runs.data?.find(isActive);
+  const [asking, setAsking] = useState(false);
+  const busy = asking || !!activeRun;
+  useInterval(() => void runs.reload(), 3000, !!activeRun);
+  const wasActive = useRef<string | null>(null);
+  useEffect(() => {
+    const before = runs.data?.find((r) => r.id === wasActive.current);
+    if (before && !isActive(before)) toast(before.state === "done" ? "Finished – see Scores" : "It did not finish – see Scores");
+    wasActive.current = activeRun?.id ?? null;
+  }, [runs.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ask = (what: "score" | "learn") => {
+    setAsking(true);
+    void (what === "score" ? keyApi.scoreAnswerKey(id) : keyApi.learnFromAnswerKey(id))
+      .then((r) => {
+        if (!r.queued.length) toast("Something is already running for this answer key");
+        setPanel("scores");
+        return runs.reload();
+      })
+      .catch((err) => toastError(err))
+      .finally(() => setAsking(false));
+  };
+  const askLearn = () =>
+    confirm({
+      title: "Learn voices from this answer key?",
+      message: "Voiceprints of enrolled people learn from their clean speech in the fully labelled stretches. Each change is kept only if wrong names on held-out speech do not rise, and can be rolled back on My voice. Guests never get a voiceprint.",
+      confirmLabel: "Learn voices",
+      onConfirm: () => ask("learn"),
+    });
   const { lines, labelled } = history.present;
   const people = useMemo(() => new Map(initial.people.map((p) => [p.user_id, p])), [initial.people]);
   const duration = Math.max(initial.duration_ms, ...lines.map((l) => l.end_ms), 1);
@@ -312,6 +343,8 @@ function Editor({ id, title, initial, reload }: { id: string; title: string; ini
         </div>
       )}
 
+      {activeRun && panel !== "scores" && <RunningNotice run={activeRun} onOpen={() => setPanel("scores")} />}
+
       <nav className="label-stretch card" aria-label="Stretch">
         <button className="btn btn-icon btn-sm" onClick={() => goTo(stretch - 1)} disabled={stretch === 0} aria-label="Previous 5 minutes">
           <ChevronLeft size={18} aria-hidden />
@@ -441,34 +474,10 @@ function Editor({ id, title, initial, reload }: { id: string; title: string; ini
           <button className="btn btn-sm" onClick={() => setPanel("scores")}>
             <CircleCheck size={16} aria-hidden /> Scores
           </button>
-          <button
-            className="btn btn-sm"
-            disabled={!labelled.length || saveState !== "saved"}
-            onClick={() =>
-              keyApi
-                .scoreAnswerKey(id)
-                .then((r) => toast(r.queued.length ? "Scoring started – see Scores in a few minutes" : "Scoring is already running"))
-                .catch((err) => toastError(err))
-            }
-          >
+          <button className="btn btn-sm" disabled={busy || !labelled.length || saveState !== "saved"} onClick={() => ask("score")}>
             <Users size={16} aria-hidden /> Score now
           </button>
-          <button
-            className="btn btn-sm"
-            disabled={!labelled.length || saveState !== "saved"}
-            onClick={() =>
-              confirm({
-                title: "Learn voices from this answer key?",
-                message: "Voiceprints of enrolled people learn from their clean speech in the fully labelled stretches. Each change is kept only if wrong names on held-out speech do not rise, and can be rolled back on My voice. Guests never get a voiceprint.",
-                confirmLabel: "Learn voices",
-                onConfirm: () =>
-                  void keyApi
-                    .learnFromAnswerKey(id)
-                    .then((r) => toast(r.queued.length ? "Learning started – see Scores when it is done" : "Already learning from this key"))
-                    .catch((err) => toastError(err)),
-              })
-            }
-          >
+          <button className="btn btn-sm" disabled={busy || !labelled.length || saveState !== "saved"} onClick={askLearn}>
             <GraduationCap size={16} aria-hidden /> Learn voices
           </button>
         </div>
@@ -492,7 +501,7 @@ function Editor({ id, title, initial, reload }: { id: string; title: string; ini
         />
       )}
       {panel === "versions" && <VersionsPanel id={id} onClose={() => setPanel(null)} />}
-      {panel === "scores" && <ScoresPanel id={id} onClose={() => setPanel(null)} />}
+      {panel === "scores" && <ScoresPanel id={id} runs={runs.data} runsError={runs.error} busy={busy} onRetry={(r) => (r.kind === "learn" ? askLearn() : ask("score"))} onClose={() => setPanel(null)} />}
       {panel === "import" && (
         <ImportPanel
           id={id}
@@ -919,6 +928,22 @@ const num = (v: unknown) => (typeof v === "number" ? String(v) : "–");
 
 export function ScoreLines({ score }: { score: KeyScore }) {
   const r = score.result as Record<string, never>;
+  if (score.kind === "speaker_version") {
+    const names = score.result as Record<string, unknown>;
+    return (
+      <>
+        {names.separation ? <ScoreLines score={{ ...score, kind: "separation", result: names.separation as Record<string, unknown> }} /> : null}
+        <dl className="score-list">
+          <dt>Speech given a wrong name</dt>
+          <dd>{pct(r.wrong_rate)}</dd>
+          <dt>Voices named / named wrong</dt>
+          <dd>
+            {num(r.voices_named)} / {num(r.voices_wrong)}
+          </dd>
+        </dl>
+      </>
+    );
+  }
   if (score.kind === "separation")
     return (
       <dl className="score-list">
@@ -969,9 +994,13 @@ export function ScoreLines({ score }: { score: KeyScore }) {
       <dd>
         {num(r.applied)} of {num(r.candidates)}
       </dd>
+      <dt>Held-out right names</dt>
+      <dd>
+        {num(before.correct)} before → {num(after.correct)} after ({num(before.trials)} trials)
+      </dd>
       <dt>Held-out wrong names</dt>
       <dd>
-        {num(before.wrong)} before → {num(after.wrong)} after ({num(before.trials)} trials)
+        {num(before.wrong)} before → {num(after.wrong)} after
       </dd>
       <dt>Not updated</dt>
       <dd>
@@ -983,16 +1012,30 @@ export function ScoreLines({ score }: { score: KeyScore }) {
   );
 }
 
-function ScoresPanel({ id, onClose }: { id: string; onClose: () => void }) {
-  const scores = useAsync(() => keyApi.getKeyScores(id), [id]);
-  const titles = { separation: "Speaker separation", matching: "Voice matching", learning: "Learning" };
+function ScoresPanel({ id, runs, runsError, busy, onRetry, onClose }: {
+  id: string; runs: KeyRun[] | undefined; runsError: Error | undefined; busy: boolean; onRetry: (run: KeyRun) => void; onClose: () => void;
+}) {
+  // Reloaded whenever a run ends, so its numbers appear by themselves.
+  const finished = runs?.filter((r) => !isActive(r)).map((r) => r.id).join() ?? "";
+  const scores = useAsync(() => keyApi.getKeyScores(id), [id, finished]);
+  const titles: Record<KeyScore["kind"], string> = {
+    separation: "Speaker separation", matching: "Voice matching", learning: "Learning",
+    speaker_version: "New speaker version", voiceprints: "Voiceprints before and after learning",
+  };
   return (
     <Modal title="Scores on the fully labelled stretches" onClose={onClose}>
-      <ErrorAlert error={scores.error} />
+      <ErrorAlert error={runsError ?? scores.error} />
+      {!!runs?.length && (
+        <ul className="key-runs" aria-label="Runs" aria-live="polite">
+          {runs.slice(0, 5).map((r) => (
+            <KeyRunRow key={r.id} run={r} onRetry={onRetry} blocked={busy} />
+          ))}
+        </ul>
+      )}
       {!scores.data ? (
         <Loading />
       ) : scores.data.length === 0 ? (
-        <p className="muted">No scores yet. Mark a stretch fully labelled, then Score now.</p>
+        <p className="muted">{busy ? "The scores appear here when it is done." : "No scores yet. Mark a stretch fully labelled, then Score now."}</p>
       ) : (
         <div className="stack">
           {scores.data.map((s, n) => (
@@ -1000,11 +1043,55 @@ function ScoresPanel({ id, onClose }: { id: string; onClose: () => void }) {
               <h3 className="picker-head">
                 {titles[s.kind]} · key v{s.key_number} · {new Date(s.created_at).toLocaleString()}
               </h3>
-              <ScoreLines score={s} />
+              {s.kind === "voiceprints" ? <VoiceprintCheck result={s.result as unknown as CheckResult} /> : <ScoreLines score={s} />}
             </section>
           ))}
         </div>
       )}
     </Modal>
+  );
+}
+
+type Counts = { correct: number; wrong: number; could_be_a_or_b: number; unknown: number; total: number };
+type CheckRow = {
+  from_minute?: number; taught?: boolean; day?: string; used_for_learning?: boolean;
+  results: Record<string, Record<"enrolled" | "before" | "after", { trials: Counts }>>;
+};
+type CheckResult = { production_uses: string; blocks: CheckRow[]; meetings: CheckRow[] };
+
+/** 10.71: the same speech, matched with the voiceprints before and after learning. */
+function VoiceprintCheck({ result }: { result: CheckResult }) {
+  const rows = [...(result.blocks ?? []), ...(result.meetings ?? [])];
+  return (
+    <div className="stack">
+      <p className="muted">
+        Every 10 seconds of a person’s speech, before → after.
+        {result.production_uses === "enrolled" ? " Naming in meetings still uses the enrollment recordings only, not what was learned." : ""}
+      </p>
+      {rows.map((row, n) => {
+        const r = row.results.no_attendees;
+        const pair = (k: keyof Counts) => `${r.before.trials[k]} → ${r.after.trials[k]}`;
+        return (
+          <div key={n}>
+            <strong>
+              {row.day
+                ? `Meeting of ${row.day}${row.used_for_learning ? " (had taught these voices before)" : ""}`
+                : `Minutes ${row.from_minute}–${(row.from_minute ?? 0) + 5} (${row.taught ? "learned from" : "held out"})`}
+            </strong>
+            <dl className="score-list">
+              <dt>Correct names</dt>
+              <dd>{pair("correct")}</dd>
+              <dt className="danger-text">Wrong names</dt>
+              <dd>{pair("wrong")}</dd>
+              <dt>“Could be A or B”</dt>
+              <dd>{pair("could_be_a_or_b")}</dd>
+              <dt>Unknown</dt>
+              <dd>{pair("unknown")}</dd>
+            </dl>
+          </div>
+        );
+      })}
+      {!result.meetings?.length && <p className="muted">No other meeting has these people confirmed by name yet.</p>}
+    </div>
   );
 }

@@ -392,3 +392,38 @@ def test_joint_targets_by_title_and_latest(
         assert queue_joint_version(db, world["queue"], world["cid"])["status"] == (
             "speaker version on its way"
         )
+
+
+def test_time_left_comes_from_earlier_versions(sessions: sessionmaker[Session]) -> None:
+    """10.71: length of the recording x the median speed of finished versions."""
+    from smriti_backend.auth.service import create_local_user
+    from smriti_backend.conversations.models import Transcript, TranscriptKind, TranscriptSegment
+    from smriti_backend.speaker_versions.service import DIARIZE_STAGE, timing
+
+    began = datetime(2026, 12, 29, 7, 46, tzinfo=UTC)
+    with sessions.begin() as db:
+        user = create_local_user(db, username="timing", password="x" * 12)
+        c = Conversation(title="T", owner_id=user.id, meeting_type=MeetingType.IN_ROOM)
+        db.add(c)
+        db.flush()
+        t = Transcript(conversation_id=c.id, kind=TranscriptKind.DIARIZED)
+        db.add(t)
+        db.flush()
+        db.add(TranscriptSegment(conversation_id=c.id, transcript_id=t.id, start_ms=0,
+                                 end_ms=3_600_000, text="x"))  # fmt: skip
+        job = Job(stage=DIARIZE_STAGE, payload={}, conversation_id=c.id, max_attempts=1)
+        db.add(job)
+        db.flush()
+        now = SpeakerVersion(conversation_id=c.id, model="m", status="separating", job_id=job.id)
+        done = SpeakerVersion(conversation_id=c.id, model="m", status="ready",
+                              summary={"separation": {"rtf": 0.5}})  # fmt: skip
+        db.add_all([now, done])
+        db.flush()
+        assert timing(db, now) == (None, None)  # not started yet
+        job.first_started_at = began
+        db.flush()
+        started, expected = timing(db, now)
+        assert started == began and expected is not None
+        assert (expected - began).total_seconds() == 1800
+        now.status = "matching"
+        assert timing(db, now) == (began, None)

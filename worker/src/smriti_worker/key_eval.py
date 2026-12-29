@@ -39,6 +39,9 @@ import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
+from smriti_backend.answer_key.checks import queue_check
+from smriti_backend.jobs import JobQueue
+from smriti_backend.jobs.progress import report
 from smriti_backend.settings import Settings
 from smriti_backend.storage import Storage
 from smriti_worker.diar_score import RefLine, Turn, interval_union, score
@@ -487,7 +490,8 @@ def learn(
             teach[uuid.UUID(sp.person[2:])].append(pcm)
     trials: list[tuple[str, np.ndarray]] = []
     size = int(TRIAL_SECONDS * SAMPLE_RATE)
-    for person, parts in test.items():
+    for n, (person, parts) in enumerate(test.items(), 1):
+        report(sessions, "learn_from_key", conversation_id, "held_out", n, len(test))
         joined = np.concatenate(parts)
         for i in range(0, len(joined) - size // 2, size):
             v = e.embed(joined[i : i + size])
@@ -496,7 +500,8 @@ def learn(
     skipped: Counter[str] = Counter()
     candidates: dict[uuid.UUID, tuple[np.ndarray, list[float], float, float]] = {}
     with sessions() as db:
-        for user, parts in teach.items():
+        for n, (user, parts) in enumerate(teach.items(), 1):
+            report(sessions, "learn_from_key", conversation_id, "teaching", n, len(teach))
             profile = db.get(VoiceProfile, user)
             if user in done:
                 skipped["already_learned"] += 1
@@ -746,19 +751,25 @@ def handle_scoring(
     """Separation (no audio) then voice matching on the key's labelled stretches."""
     cid = uuid.UUID(payload["conversation_id"])
     number, by = payload.get("key_number"), payload.get("requested_by")
+    report(sessions, "key_eval", cid, "separation", 1, 3)
     separation(sessions, cid, number, by)
+    report(sessions, "key_eval", cid, "speaker_versions", 2, 3)
     speaker_versions(sessions, storage, cid, number, by)  # 10.66, no model needed
+    report(sessions, "key_eval", cid, "matching", 3, 3)
     matching(sessions, storage, settings, cid, number, by)
 
 
 def handle_learning(
-    payload: dict[str, Any], sessions: sessionmaker[Session], storage: Storage, settings: Settings
+    payload: dict[str, Any],
+    sessions: sessionmaker[Session],
+    storage: Storage,
+    settings: Settings,
+    queue: JobQueue,
 ) -> None:
-    learn(
-        sessions,
-        storage,
-        settings,
-        uuid.UUID(payload["conversation_id"]),
-        payload.get("key_number"),
-        payload.get("requested_by"),
-    )
+    cid = uuid.UUID(payload["conversation_id"])
+    by = payload.get("requested_by")
+    result = learn(sessions, storage, settings, cid, payload.get("key_number"), by)
+    if result and result["applied"]:
+        # 10.71: before and after, on the labelled blocks and on other meetings.
+        with sessions.begin() as db:
+            queue_check(db, queue, cid, result["key_number"], by)

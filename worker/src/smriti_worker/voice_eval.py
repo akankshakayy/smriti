@@ -268,6 +268,67 @@ class _NoAudio:
         return None
 
 
+def load_meeting(
+    sessions: sessionmaker[Session],
+    storage: Storage | None,
+    settings: Settings,
+    cid: uuid.UUID,
+    index: int = 0,
+    with_audio: bool = True,
+) -> Meeting | None:
+    """One meeting as `load_meetings` gives it; None when nobody in it is labelled."""
+    from smriti_backend.conversations.models import TranscriptSegment
+    from smriti_backend.speaker_id.matching import ORGANIZATION
+    from smriti_worker.speakers import SpeakerAudio, clean_speech_by_label
+
+    with sessions() as db:
+        key = meeting_key(db, cid)
+        if key is None or not any(
+            e.truth in (Truth.ENROLLED, Truth.NOT_ENROLLED) for e in key.entries
+        ):
+            return None
+        base = db.get(Transcript, key.base_id)
+        segments = list(
+            db.scalars(
+                select(TranscriptSegment).where(TranscriptSegment.transcript_id == key.base_id)
+            )
+        )
+        # Clean speech judged per diarized cluster, as matching first saw it.
+        diarized = {s.id: s.speaker_label for s in segments}
+        # No storage (10.60, planning for the host): no audio is ever loaded; lines
+        # without a stored level are not judged faint.
+        audio = SpeakerAudio(db, storage, cid) if storage is not None else _NoAudio()
+        speech = clean_speech_by_label(db, segments, diarized, audio, settings)  # type: ignore[arg-type]
+        clean_ids = {line.id for sp in speech.values() for line in sp.clean}
+        lines = [
+            Line(
+                s.id,
+                s.start_ms,
+                s.end_ms,
+                s.source,
+                s.speaker_label,
+                key.person_of_line.get(s.id),
+                s.id in clean_ids,
+            )
+            for s in segments
+        ]
+        tracks = (
+            {src: audio.pcm(src) for src in audio.tracks}
+            if with_audio and storage is not None
+            else {}
+        )
+        del audio
+        return Meeting(
+            index=index,
+            conversation_id=cid,
+            key=key,
+            lines=lines,
+            audio={k: v for k, v in tracks.items() if v is not None},
+            provider=base.provider if base else None,
+            rules=rules_for(db, cid, ORGANIZATION, settings),
+        )
+
+
 def load_meetings(
     sessions: sessionmaker[Session],
     storage: Storage | None,
@@ -278,10 +339,6 @@ def load_meetings(
     """Every meeting of the organization with any labelled speaker (enrolled or not
     enrolled), with its current lines, clean-speech flags and audio (with_audio=False:
     no audio kept, so a caller can load one meeting's audio at a time)."""
-    from smriti_backend.conversations.models import TranscriptSegment
-    from smriti_backend.speaker_id.matching import ORGANIZATION
-    from smriti_worker.speakers import SpeakerAudio, clean_speech_by_label
-
     out: list[Meeting] = []
     with sessions() as db:
         ids = list(
@@ -299,54 +356,9 @@ def load_meetings(
             )
         )
     for cid in ids:
-        with sessions() as db:
-            key = meeting_key(db, cid)
-            if key is None or not any(
-                e.truth in (Truth.ENROLLED, Truth.NOT_ENROLLED) for e in key.entries
-            ):
-                continue
-            base = db.get(Transcript, key.base_id)
-            segments = list(
-                db.scalars(
-                    select(TranscriptSegment).where(TranscriptSegment.transcript_id == key.base_id)
-                )
-            )
-            # Clean speech judged per diarized cluster, as matching first saw it.
-            diarized = {s.id: s.speaker_label for s in segments}
-            # No storage (10.60, planning for the host): no audio is ever loaded; lines
-            # without a stored level are not judged faint.
-            audio = SpeakerAudio(db, storage, cid) if storage is not None else _NoAudio()
-            speech = clean_speech_by_label(db, segments, diarized, audio, settings)  # type: ignore[arg-type]
-            clean_ids = {line.id for sp in speech.values() for line in sp.clean}
-            lines = [
-                Line(
-                    s.id,
-                    s.start_ms,
-                    s.end_ms,
-                    s.source,
-                    s.speaker_label,
-                    key.person_of_line.get(s.id),
-                    s.id in clean_ids,
-                )
-                for s in segments
-            ]
-            tracks = (
-                {src: audio.pcm(src) for src in audio.tracks}
-                if with_audio and storage is not None
-                else {}
-            )
-            del audio
-            out.append(
-                Meeting(
-                    index=len(out),
-                    conversation_id=cid,
-                    key=key,
-                    lines=lines,
-                    audio={k: v for k, v in tracks.items() if v is not None},
-                    provider=base.provider if base else None,
-                    rules=rules_for(db, cid, ORGANIZATION, settings),
-                )
-            )
+        m = load_meeting(sessions, storage, settings, cid, len(out), with_audio)
+        if m is not None:
+            out.append(m)
     return out
 
 
