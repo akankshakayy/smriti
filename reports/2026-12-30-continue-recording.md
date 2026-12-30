@@ -52,3 +52,16 @@ real phone or laptop:** the owner runs the checklist below right after the relea
 An approval after 9 pm, or a meeting whose newest version is still being made at 9 pm, is e-mailed
 within a minute of that version's summary being checked, also after midnight, never with an earlier
 or unchecked summary. The log names each recipient (shortened) with the time and result.
+
+## Evening of 30-Dec: what the server log shows
+
+- *Stop processing* was not received after 20:00: the second transcription, asked for with Run
+  again at 19:39, ran to its end at 21:30:46. Its speakers have been separated since 21:30:51.
+- That version waits for *Use this version*; until then the meeting keeps its earlier version.
+
+## Waiting on the server, not on the laptop
+
+The laptop was closed and the waiting stopped with it. `scripts/release_when_idle.py start
+<meeting id>` now runs the deploy gates on the laptop, then waits on the server and releases once
+the meeting's summary is checked, no job runs and nobody has recorded for 10 minutes. It gives
+up after 10 hours and releases only the commit it was started for (`status`, `cancel`).

@@ -351,6 +351,18 @@ python scripts/eko_deploy.py restart
 (The container names follow `eko-<project>-<service>`; check them with
 `python scripts/eko_deploy.py status`.)
 
+## Release later, when a meeting is finished (the laptop may be closed)
+
+```bash
+python scripts/eko_deploy.py upload
+python scripts/release_when_idle.py start <conversation id>   # runs the gates here, then waits on the server
+python scripts/release_when_idle.py status                    # or: cancel
+```
+
+The user service `smriti-release-when-idle` on the server reads the app's log once a minute
+and releases once: the meeting's summary is checked, no job runs, nobody has recorded for 10
+minutes. It gives up after 10 hours.
+
 ## Local check of the image (before deploying)
 
 ```
