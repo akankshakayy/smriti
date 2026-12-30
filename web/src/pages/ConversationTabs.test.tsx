@@ -67,6 +67,8 @@ describe("Meeting page tabs", () => {
     const tabs = await screen.findByRole("tablist", { name: "Meeting views" });
     expect(await screen.findByText("We launch in March.")).toBeInTheDocument();
     expect(within(tabs).getByRole("tab", { name: /^Transcript/ })).toHaveAttribute("aria-selected", "true");
+    // 14.19: nothing fades in on the first load (a fade hides the first content from view).
+    expect(document.querySelector(".tab-enter")).toBeNull();
     expect(within(tabs).getByRole("tab", { name: /^Decisions/ })).toHaveTextContent("2");
     expect(within(tabs).getByRole("tab", { name: /^Metrics/ })).toBeInTheDocument(); // the owner sees Metrics
 
@@ -78,6 +80,7 @@ describe("Meeting page tabs", () => {
     expect(screen.getByText("Transcript: Indic-Transcribe (on premises)")).toBeInTheDocument();
 
     await user.click(within(tabs).getByRole("tab", { name: /^Decisions/ }));
+    expect(document.querySelector(".tab-enter")).not.toBeNull();
     expect(screen.getByText("Keep the price.")).toBeInTheDocument();
     expect(screen.queryByText("We launch in March.")).toBeNull();
 
