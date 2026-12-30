@@ -442,3 +442,120 @@ def test_an_approval_after_the_sending_time_is_sent_right_away(
     assert send(sessions, alice, mailer, s).meetings == 2
     assert send(sessions, alice, mailer, s).meetings == 0
     assert len(mailer.sent) == 1 and "Alpha" not in mailer.sent[0].text
+
+
+def test_one_meeting_is_sent_now_with_no_unconfirmed_speaker(
+    client: TestClient,
+    sessions: sessionmaker[Session],
+    make_actor: MakeActor,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner's one-off (30-Dec): this meeting only, others keep the 9 pm rule."""
+    from smriti_backend.ops import one_meeting
+    from smriti_backend.speaker_id.models import SpeakerSuggestion
+
+    alice, meera = make_actor("alice"), make_actor("Meera")
+    now, other = summarized(sessions, alice, "Now"), summarized(sessions, alice, "Later")
+    with sessions.begin() as db:
+        seg = db.scalars(
+            select(TranscriptSegment).where(TranscriptSegment.conversation_id == now)
+        ).first()
+        point = db.scalars(
+            select(ActionPoint).where(ActionPoint.origin_conversation_id == now)
+        ).one()
+        db.add(
+            ActionPointAssignee(
+                action_point_id=point.id,
+                display_name="unconfirmed (Speaker 1)",
+                speaker_label="Speaker 1",
+                evidence_segment_ids=[],
+            )
+        )
+        summary = db.scalars(select(Summary).where(Summary.conversation_id == now)).one()
+        for n, text in enumerate(["Speaker 3 explained the plan", "Meera will call them"]):
+            item = SummaryItem(
+                summary_id=summary.id,
+                conversation_id=now,
+                kind=SummaryItemKind.POINT,
+                position=5 + n,
+                text=text,
+                verdict="supported",
+            )
+            db.add(item)
+            db.flush()
+            db.add(SummaryCitation(item_id=item.id, segment_id=seg.id, position=0))
+        db.add(
+            SpeakerSuggestion(
+                conversation_id=now,
+                transcript_id=seg.transcript_id,
+                speaker_label="Speaker 1",
+                user_id=meera.id,
+                score=0.7,
+                threshold=0.5,
+                seconds=30.0,
+                model="test",
+            )
+        )
+        address = db.get(User, alice.id).email = "alice@example.org"
+    add_recipient(client, alice, "team@example.org")
+    mailer = FakeMailer()
+    assert one_meeting.send_one(sessions, mailer, settings, now)["status"] == "not_sent"
+    for cid in (now, other):
+        r = client.put(f"/conversations/{cid}/email", json={"send": True}, headers=alice.headers)
+        assert r.status_code == 200
+
+    # Only from the owner's own address.
+    monkeypatch.setattr(settings, "smtp_from", "someone@example.org")
+    out = one_meeting.send_one(sessions, mailer, settings, now)
+    assert out["reason"] == "sender_is_not_the_owner" and mailer.sent == []
+    monkeypatch.setattr(settings, "smtp_from", address)
+
+    out = one_meeting.send_one(sessions, mailer, settings, now)
+    assert out["status"] == "sent" and out["left_out_unconfirmed_name"] == 1
+    assert out["owners_to_be_confirmed"] == 1
+    assert [(d["to"], d["status"]) for d in out["deliveries"]] == [("tea…m@example.org", "sent")]
+    assert "Now" not in str(out)
+    (mail,) = mailer.sent
+    for body in (mail.text, mail.html):
+        assert "Speaker" not in body and "Meera" not in body and "Later" not in body
+        assert "A participant explained the plan" in body
+        assert "Owner: Ravi, to be confirmed" in body
+
+    # Never twice; the other meeting still waits for the evening.
+    assert one_meeting.send_one(sessions, mailer, settings, now)["reason"] == "sent"
+    assert len(mailer.sent) == 1
+    with sessions() as db:
+        states = {m.conversation_id: m.state for m in db.scalars(select(MeetingEmail))}
+    assert states[other] == MeetingEmailState.APPROVED
+
+
+def test_the_true_speaker_count_is_saved_once(
+    sessions: sessionmaker[Session], make_actor: MakeActor
+) -> None:
+    from smriti_backend.conversations.models import Conversation
+    from smriti_backend.ops.one_meeting import set_speaker_count
+
+    cid = summarized(sessions, make_actor("alice"), "Sync")
+    with sessions.begin() as db:
+        c = db.get(Conversation, cid)
+        assert set_speaker_count(db, c.organization_id, f"{cid}=11")["saved"] == 11
+        db.flush()
+        c.expected_speakers = 9  # a person corrects it later
+        assert set_speaker_count(db, c.organization_id, f"{cid}=11")["saved"] == 9
+
+
+def test_blocks_to_label_cover_the_most_people_first() -> None:
+    from smriti_backend.ops.speaker_count import pick_blocks
+
+    s = 1000
+    said = {
+        0: {"P1": 100 * s, "P2": 5 * s},  # P2 says too little here
+        1: {"P1": 40 * s, "P2": 40 * s, "P3": 30 * s},
+        2: {"P4": 25 * s, "P1": 200 * s},
+        3: {"P2": 60 * s},
+    }
+    assert pick_blocks(said) == [
+        {"from_min": 5, "new": 3, "people": 3},
+        {"from_min": 10, "new": 1, "people": 2},
+    ]

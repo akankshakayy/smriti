@@ -183,17 +183,21 @@ def run_one_shot(delay: float) -> None:
 
 
 def run_test_email() -> None:
-    """OPS_TEST_EMAIL: one test e-mail to one address, once (ops/mail_test.py)."""
-    if not get_settings().ops_test_email:
+    """OPS_TEST_EMAIL: one test e-mail to one address, once (ops/mail_test.py);
+    OPS_SEND_MEETING_EMAIL: one approved meeting now (ops/one_meeting.py)."""
+    if not (get_settings().ops_test_email or get_settings().ops_send_meeting_email):
         return
     try:
         from smriti_backend.db import get_sessionmaker
         from smriti_backend.meeting_email.mailer import get_mailer
+        from smriti_backend.ops import one_meeting
         from smriti_backend.ops.mail_test import send_test_email
 
         settings = get_settings()
-        outcome = send_test_email(get_sessionmaker(), get_mailer(settings), settings)
-        logger.info("TEST EMAIL %s", outcome)
+        if settings.ops_test_email:
+            outcome = send_test_email(get_sessionmaker(), get_mailer(settings), settings)
+            logger.info("TEST EMAIL %s", outcome)
+        one_meeting.run_send(get_sessionmaker(), get_mailer(settings), settings)
     except Exception:
         logger.exception("test e-mail failed")
 

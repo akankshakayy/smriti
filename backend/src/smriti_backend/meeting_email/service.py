@@ -35,7 +35,7 @@ from smriti_backend.actions.models import ActionPoint, DeadlineSource
 from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction, AuditOutcome
 from smriti_backend.auth.models import User
-from smriti_backend.conversations.models import Conversation
+from smriti_backend.conversations.models import Conversation, TranscriptSegment
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.guardrails.output import for_channel
 from smriti_backend.jobs.models import Job
@@ -50,6 +50,7 @@ from smriti_backend.meeting_email.models import (
 from smriti_backend.notifications.models import Notification
 from smriti_backend.orgs.config import sign_in_domain
 from smriti_backend.orgs.models import Organization
+from smriti_backend.pii.service import redacted_texts
 from smriti_backend.settings import Settings
 from smriti_backend.summaries.edits import edited_texts
 from smriti_backend.summaries.models import (
@@ -58,6 +59,12 @@ from smriti_backend.summaries.models import (
     SummaryItem,
     SummaryItemKind,
     shown_to_employees,
+)
+from smriti_backend.summaries.speakers import (
+    TO_BE_CONFIRMED,
+    mentions_name,
+    neutral,
+    suggested_only_names,
 )
 
 logger = logging.getLogger(__name__)
@@ -328,6 +335,9 @@ class MeetingContent:
     # (kind label, text, segment ids)
     items: list[tuple[str, str, list[str]]] = field(default_factory=list)
     uncited_actions: int = 0
+    # Items naming a person Smriti only suggested as a speaker: never e-mailed.
+    unconfirmed_left_out: int = 0
+    owners_to_be_confirmed: int = 0
 
 
 SECTION = {
@@ -412,10 +422,42 @@ def load_content(db: Session, owner: User, conversation_id: uuid.UUID) -> Meetin
         if not p.evidence_segment_ids:
             out.uncited_actions += 1  # added by hand: nothing to cite, so not e-mailed
             continue
-        who = ", ".join(a.display_name for a in p.assignees) or "unknown"
+        names = [a.display_name for a in p.assignees if a.confirmed]
+        if not names or len(names) < len(p.assignees):
+            names.append(TO_BE_CONFIRMED)
+            out.owners_to_be_confirmed += 1
+        who = ", ".join(names)
         state = p.status.value.replace("_", " ")
-        text = f"{p.title} (who: {who}; {_deadline_text(p.deadline)}; status: {state})"
+        text = f"{p.title} (Owner: {who}; {_deadline_text(p.deadline)}; status: {state})"
         out.items.append(("Action points", text, [str(s) for s in p.evidence_segment_ids]))
+    return _confirmed_names_only(db, out)
+
+
+def _confirmed_names_only(db: Session, out: MeetingContent) -> MeetingContent:
+    """No speaker nobody confirmed leaves Smriti: "Speaker 3" becomes "a participant", and
+    an item naming a person Smriti only suggested is left out unless its cited lines say
+    that name (matching may have finished after the summary was checked)."""
+    suggested = suggested_only_names(db, out.conversation_id)
+    cited = {uuid.UUID(s) for _, _, cites in out.items for s in cites}
+    said: dict[str, str] = {}
+    if suggested and cited:
+        rows = list(
+            db.scalars(
+                select(TranscriptSegment).where(
+                    TranscriptSegment.id.in_(cited),
+                    TranscriptSegment.conversation_id == out.conversation_id,
+                )
+            )
+        )
+        said = {str(sid): text for sid, text in redacted_texts(db, rows).items()}
+    kept = []
+    for kind, text, cites in out.items:
+        lines = " ".join(said.get(s, "") for s in cites)
+        if any(mentions_name(text, n) and not mentions_name(lines, n) for n in suggested):
+            out.unconfirmed_left_out += 1
+        else:
+            kept.append((kind, neutral(text), cites))
+    out.items = kept
     return out
 
 
@@ -488,8 +530,9 @@ def compose(
         text_parts.append("")
     footer = (
         f"{footer_text(contact)} You get this because the meeting's owner chose to share it "
-        "with you. Owners and "
-        'deadlines say "unknown" or "set by Smriti" when the meeting did not state them.'
+        "with you. An owner says "
+        '"to be confirmed" and a deadline "unknown" or "set by Smriti" when the meeting did '
+        "not make it certain."
     )
     subject = (
         f"Smriti: {next(iter(message['titles']), 'meeting')}"
@@ -519,17 +562,24 @@ class SendResult:
     waiting_for: str | None = None  # grouping | mail_server | None
 
 
-def send_for_user(db: Session, user: User, mailer: Mailer | None, settings: Settings) -> SendResult:
+def send_for_user(
+    db: Session,
+    user: User,
+    mailer: Mailer | None,
+    settings: Settings,
+    only: uuid.UUID | None = None,
+) -> SendResult:
     """Send this owner's approved meetings now, as they grouped them (the caller
-    commits; each group's result is flushed as it goes)."""
+    commits; each group's result is flushed as it goes). `only`: just this meeting, on
+    its own, leaving the others and their grouping for the evening."""
     result = SendResult()
     # One send at a time per owner: a late approval's job and the evening job may meet,
     # and the second must see what the first already sent.
     db.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"meeting_email:{user.id}"))))
-    rows = waiting(db, user.id)
+    rows = [r for r in waiting(db, user.id) if only is None or r.conversation_id == only]
     if not rows:
         return result
-    if needs_grouping(rows):
+    if only is None and needs_grouping(rows):
         result.waiting_for = "grouping"
         if not db.scalars(
             select(Notification.id).where(
