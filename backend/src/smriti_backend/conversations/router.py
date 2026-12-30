@@ -34,6 +34,7 @@ from smriti_backend.guardrails.service import flagged_segments
 from smriti_backend.pii.detect import PiiKind
 from smriti_backend.pii.service import can_see_raw, redacted_texts
 from smriti_backend.pipeline.status import PipelineState, pipeline_states, processed_at
+from smriti_backend.recordings.gaps import gaps_of
 from smriti_backend.scripts_view.models import Script
 from smriti_backend.scripts_view.service import script_texts
 from smriti_backend.speaker_id.attendees import AttendeeError, AttendeeIn, add_initial
@@ -83,6 +84,8 @@ class ConversationOut(BaseModel):
     transcription_fallback: str | None = None
     # Stretches whose speakers were told apart in a simpler way (10.78): please check.
     simple_separation: list[dict[str, Any]] = []
+    # Minutes missing from the recording (12.10): {started_at, ended_at, reason}.
+    recording_gaps: list[dict[str, Any]] = []
 
 
 class SegmentOut(BaseModel):
@@ -272,6 +275,7 @@ def get_conversation(
     if current is not None:
         out.transcribed_with, out.transcription_fallback, handled = current
         out.simple_separation = [h for h in handled or [] if h["how"] == "simple"]
+    out.recording_gaps = [g.model_dump() for g in gaps_of(db, conversation.id)]
     out.pipeline_state = pipeline_states(db, user, [conversation])[conversation.id]
     out.processed_at = processed_at(db, user, [conversation])[conversation.id]
     return out

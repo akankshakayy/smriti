@@ -7,7 +7,8 @@
 - X-Robots-Tag: noindex, nofollow (14.18: an internal tool; search engines keep it
   out even of a robots.txt that sits below the domain root, as /smriti/robots.txt does).
 - Permissions-Policy: the microphone for this origin only (the browser recorder and
-  voice enrollment); camera, location and the rest off.
+  voice enrollment) and keeping the screen on while recording (12.10); camera,
+  location and the rest off.
 - Content-Security-Policy: only our own scripts, styles, fonts and API. The web
   build's one inline script (the theme set before the first paint) is allowed by its
   SHA-256 hash, read from the served index.html at startup, so a rebuild that
@@ -27,7 +28,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 PERMISSIONS = (
-    "microphone=(self), camera=(), geolocation=(), payment=(), usb=(), "
+    "microphone=(self), screen-wake-lock=(self), camera=(), geolocation=(), payment=(), usb=(), "
     "display-capture=(), interest-cohort=()"
 )
 DOCS_PATHS = ("/docs", "/docs/oauth2-redirect", "/redoc")

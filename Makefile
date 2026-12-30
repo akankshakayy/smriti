@@ -1,4 +1,4 @@
-.PHONY: up down migrate db-backup db-scratch-setup dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-sarvam eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check notices notices-check qa-photos qa-photo-check qa-app-check deploy bakeoff-fetch bakeoff-report bakeoff-review
+.PHONY: up down migrate db-backup db-scratch-setup dev eval-sync eval-sync-push eval-sync-pull llm-tokenizer eval eval-sarvam eval-draft golden-pack golden-fetch golden-correct compare-page llm-tunnel llm-tunnel-status llm-tunnel-down backend worker web web-install web-test web-build diarization-models create-admin test test-integration lint format health tracker tracker-check notices notices-check qa-photos qa-photo-check qa-app-check qa-recorder-check deploy bakeoff-fetch bakeoff-report bakeoff-review
 
 BACKEND_CMD = uvicorn smriti_backend.main:app --host 127.0.0.1 --port 8000 --reload --reload-dir backend/src
 WORKER_CMD = python -m smriti_worker run
@@ -185,6 +185,10 @@ qa-photo-check:
 # and web build, crawled in Chromium as member and admin, screenshots in light and dark.
 qa-app-check: web-build
 	uv run python qa/app_check/run.py $(QA_APP_ARGS)
+
+# The recorder when a device sleeps or loses its microphone (12.10), in Chromium.
+qa-recorder-check: web-build
+	uv run python qa/app_check/run.py --recorder
 
 # Deploy (14.21, docs/deployment.md): upload the committed HEAD, then deploy; the deploy
 # runs the page checks on that commit first and stops if any fails.

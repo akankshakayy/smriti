@@ -346,6 +346,14 @@ class Settings(BaseSettings):
     # failure, cancel, start-up, meeting deletion and after VOICE_EMBED_MAX_HOURS
     # whatever happens.
     voice_host_token: SecretStr | None = None
+    # 10.80: short excerpts of real recordings the release check tries every change to
+    # transcription on: "<meeting id>@<start ms>-<end ms>", comma-separated, a "!" behind
+    # a window that once stopped the separation library. Sealed with TEST_EXCERPT_KEY (32
+    # bytes of base64), deleted with their meeting, its retention or this list; read only
+    # with RELEASE_CHECK_TOKEN (service token of scope `release_check`).
+    ops_test_excerpts: str | None = None
+    test_excerpt_key: SecretStr | None = None
+    release_check_token: SecretStr | None = None
     voice_embed_key: SecretStr | None = None
     voice_embed_max_hours: float = Field(default=24.0, gt=0, le=24.0)
     # The host runner: the app's URL, threads per model, models measured per run.

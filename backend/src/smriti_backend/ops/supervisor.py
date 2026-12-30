@@ -115,6 +115,22 @@ def bootstrap_service_token() -> None:
             logger.info("voice host token: %s", outcome)
     except Exception:
         logger.exception("voice host token: bootstrap failed")
+    try:
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.remote_asr.models import SCOPE_RELEASE_CHECK
+        from smriti_backend.remote_asr.service import bootstrap_token
+
+        check = get_settings().release_check_token
+        with get_sessionmaker().begin() as db:
+            outcome = bootstrap_token(
+                db,
+                check.get_secret_value() if check else None,
+                "release-check",
+                SCOPE_RELEASE_CHECK,
+            )
+            logger.info("release check token: %s", outcome)
+    except Exception:
+        logger.exception("release check token: bootstrap failed")
 
 
 def run_one_shot(delay: float) -> None:
@@ -134,6 +150,16 @@ def run_one_shot(delay: float) -> None:
             logger.info("ops run stages: %s", outcome)
     except Exception:
         logger.exception("ops retranscribe failed")
+    try:  # 10.80: the excerpts the release check needs
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.jobs import get_job_queue
+        from smriti_backend.test_excerpts.service import ensure
+
+        with get_sessionmaker().begin() as db:
+            queued = ensure(db, get_job_queue(), get_settings())
+        logger.info("TEST EXCERPTS: queued %d", queued)
+    except Exception:
+        logger.exception("test excerpts failed")
     try:  # after the delay too: the previous release's worker has no romanize stage
         from smriti_backend.db import get_sessionmaker
         from smriti_backend.jobs import get_job_queue

@@ -41,6 +41,8 @@ GENERATED = {  # created once on the server, never copied from the laptop
     # AES-256-GCM key for voiceprints at rest (plan 10.12): 32 random bytes, base64.
     # Lost key = voiceprints unreadable (people re-enroll); it is never rotated silently.
     "VOICEPRINT_KEY": lambda: base64.b64encode(secrets.token_bytes(32)).decode(),
+    # Seals the release check's excerpts of real recordings (10.80); a key of its own.
+    "TEST_EXCERPT_KEY": lambda: base64.b64encode(secrets.token_bytes(32)).decode(),
 }
 FROM_ENV = (
     "SARVAM_API_KEY",
@@ -61,6 +63,8 @@ FROM_ENV = (
     # scripts/voice_host_host.py token.
     "VOICE_HOST_TOKEN",
     "VOICE_EMBED_KEY",
+    # The release check's token (10.80): scripts/release_check.py token.
+    "RELEASE_CHECK_TOKEN",
     # A one-time start-up action (docs/deployment.md), e.g. re-transcribe one meeting.
     "OPS_RETRANSCRIBE",
     "OPS_RUN_STAGES",
@@ -145,8 +149,8 @@ def page_checks_gate() -> tuple[bool, str]:
     return True, f"page checks passed for {head[:7]}"
 
 
-# Real recordings for the release check (10.79); only on Eko's server.
-RECORDINGS = "conversational_intelligence/eval-data/release-check"
+# What code last passed on real recordings (10.79).
+PASSED_CHECK = "conversational_intelligence/release-check/passed.json"
 
 
 def release_check_gate() -> tuple[bool, str]:
@@ -154,7 +158,7 @@ def release_check_gate() -> tuple[bool, str]:
     real recordings end to end (10.79, scripts/release_check.py)."""
     from smriti_worker.release_check import fingerprint
 
-    done = ssh(f"cat ~/{RECORDINGS}/passed.json", capture=True)
+    done = ssh(f"cat ~/{PASSED_CHECK}", capture=True)
     try:
         passed = json.loads(done.stdout).get("fingerprint") if done.returncode == 0 else None
     except ValueError:

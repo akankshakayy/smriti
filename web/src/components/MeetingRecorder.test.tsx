@@ -12,7 +12,7 @@ const base: Conversation = {
 
 class FakeRecorder {
   static last: FakeRecorder;
-  static isTypeSupported = (t: string) => t === "audio/webm;codecs=opus";
+  static isTypeSupported: (t: string) => boolean = (t) => t === "audio/webm;codecs=opus";
   mimeType = "audio/webm;codecs=opus";
   ondataavailable: ((e: { data: Blob }) => void) | null = null;
   onstop: (() => void) | null = null;
@@ -181,5 +181,153 @@ describe("MeetingRecorder", () => {
     expect(inRoomAudio("mic-2")).toEqual({
       deviceId: { exact: "mic-2" }, noiseSuppression: false, echoCancellation: false, autoGainControl: true,
     });  // prettier-ignore
+  });
+
+  describe("when the device sleeps or the microphone goes away (12.10)", () => {
+    const consented = { ...base, recording_consent_at: "2026-11-23T10:01:00Z" };
+    let clock: { now: number; audio: number; muted: boolean };
+    let ticks: (() => void)[];
+
+    /** Time in our hands: `pass(ms, heardMs)` moves the wall and the audio clock. */
+    function controlled(ui: unknown = {}) {
+      const calls = mockBrowser(undefined, ui);
+      clock = { now: Date.parse("2026-11-23T10:02:00Z"), audio: 0, muted: false };
+      ticks = [];
+      vi.spyOn(Date, "now").mockImplementation(() => clock.now);
+      const realInterval = window.setInterval.bind(window);
+      vi.spyOn(window, "setInterval").mockImplementation(((fn: () => void, ms: number) => {
+        if (ms === 100) ticks.push(fn);
+        return realInterval(() => {}, 1e8);
+      }) as typeof window.setInterval);
+      vi.stubGlobal(
+        "AudioContext",
+        class extends FakeAudioContext {
+          state = "running";
+          get currentTime() {
+            return clock.audio / 1000;
+          }
+          resume = () => Promise.resolve();
+        },
+      );
+      const wake = { release: vi.fn(() => Promise.resolve()), addEventListener: vi.fn() };
+      const request = vi.fn(() => Promise.resolve(wake));
+      const track = {
+        stop: vi.fn(),
+        getSettings: () => ({ deviceId: "mic-1" }),
+        get muted() {
+          return clock.muted;
+        },
+      };
+      const stream = { getTracks: () => [track], getAudioTracks: () => [track] } as unknown as MediaStream;
+      vi.stubGlobal("navigator", {
+        ...navigator,
+        userAgent: navigator.userAgent,
+        wakeLock: { request },
+        mediaDevices: { getUserMedia: vi.fn(() => Promise.resolve(stream)), enumerateDevices: () => Promise.resolve([]) },
+      });
+      return { calls, request, wake };
+    }
+    const pass = (ms: number, heard = ms) =>
+      act(() => {
+        clock.now += ms;
+        clock.audio += heard;
+        ticks[ticks.length - 1]();
+      });
+    const gapsSent = (calls: Call[]) =>
+      calls.filter((c) => c.url.endsWith("/recording/gaps")).map((c) => JSON.parse(String(c.body)));
+
+    afterEach(() => vi.restoreAllMocks());
+
+    it("keeps the screen on while recording and lets it go afterwards", async () => {
+      const { request, wake } = controlled();
+      render(<MeetingRecorder conversation={consented} onDone={() => {}} />);
+      expect(request).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole("button", { name: /Record meeting/ }));
+      expect(await screen.findByText(/screen stays on/)).toBeInTheDocument();
+      expect(request).toHaveBeenCalledWith("screen");
+      await userEvent.click(screen.getByRole("button", { name: /Stop and save/ }));
+      await waitFor(() => expect(wake.release).toHaveBeenCalled());
+    });
+
+    it("says how many minutes were missed after a sleep, and keeps it on the meeting", async () => {
+      const { calls } = controlled();
+      render(<MeetingRecorder conversation={consented} onDone={() => {}} />);
+      await userEvent.click(screen.getByRole("button", { name: /Record meeting/ }));
+      await screen.findByText(/Recording ·/);
+      pass(1000);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      pass(24 * 60_000, 50);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Not recorded: about 24 minutes");
+      expect(screen.getByRole("alert")).toHaveTextContent("went to sleep");
+      await waitFor(() => expect(gapsSent(calls)).toHaveLength(1));
+      expect(gapsSent(calls)[0]).toMatchObject({ started_at: "2026-11-23T10:02:01.000Z", reason: "slept" });
+      expect(gapsSent(calls)[0].ended_at).toMatch(/^2026-11-23T10:2[56]/);
+      await userEvent.click(screen.getByRole("button", { name: "Continue recording" }));
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.getByText(/Recording ·/)).toBeInTheDocument();
+    });
+
+    it("warns while a call holds the microphone", async () => {
+      const { calls } = controlled();
+      render(<MeetingRecorder conversation={consented} onDone={() => {}} />);
+      await userEvent.click(screen.getByRole("button", { name: /Record meeting/ }));
+      await screen.findByText(/Recording ·/);
+      pass(1000);
+      clock.muted = true;
+      for (let i = 0; i < 6; i++) pass(1000);
+      expect(await screen.findByRole("alert")).toHaveTextContent("Nothing is being recorded");
+      clock.muted = false;
+      pass(1000);
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Not recorded"));
+      await waitFor(() => expect(gapsSent(calls)).toHaveLength(2));
+      expect(gapsSent(calls)[0].started_at).toBe(gapsSent(calls)[1].started_at);
+      expect(gapsSent(calls)[1].ended_at).not.toBeNull();
+    });
+
+    it("continues as a new part when the browser ended the recording", async () => {
+      const { calls } = controlled();
+      render(<MeetingRecorder conversation={consented} onDone={() => {}} />);
+      await userEvent.click(screen.getByRole("button", { name: /Record meeting/ }));
+      await screen.findByText(/Recording ·/);
+      pass(1000);
+      const first = FakeRecorder.last;
+      act(() => first.stop()); // as the browser does when the microphone ends
+      expect(await screen.findByRole("alert")).toHaveTextContent("Recording stopped since");
+      expect(screen.queryByRole("button", { name: /Stop and save/ })).not.toBeInTheDocument();
+      clock.now += 120_000;
+      await userEvent.click(screen.getByRole("button", { name: "Continue recording" }));
+      await waitFor(() => expect(FakeRecorder.last).not.toBe(first));
+      const steps = calls
+        .map((c) => c.url.replace(/.*conversations\/c1/, ""))
+        .filter((u) => /finalize|complete|continue|consent/.test(u));
+      expect(steps).toEqual([
+        "/tracks/mic/chunks/finalize",
+        "/recording/complete",
+        "/recording/continue",
+        "/recording/consent",
+      ]);
+      await waitFor(() => expect(gapsSent(calls).pop().ended_at).toBe("2026-11-23T10:04:01.000Z"));
+      expect(screen.getByText(/Recording ·/)).toBeInTheDocument();
+    });
+
+    it("warns on a phone, before recording and in the notice, and records mp4 on Safari", async () => {
+      controlled();
+      vi.stubGlobal("navigator", { ...navigator, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)",
+        wakeLock: undefined, mediaDevices: navigator.mediaDevices }); // prettier-ignore
+      const supported = FakeRecorder.isTypeSupported;
+      FakeRecorder.isTypeSupported = (t: string) => t === "audio/mp4";
+      try {
+        render(<MeetingRecorder conversation={base} onDone={() => {}} />);
+        expect(screen.getByRole("note")).toHaveTextContent(/another app, locking the phone or taking a call/);
+        await userEvent.click(screen.getByRole("button", { name: /Record meeting/ }));
+        expect(screen.getByRole("dialog")).toHaveTextContent("On a phone:");
+        await userEvent.click(screen.getByLabelText(/told everyone in the room/));
+        await userEvent.click(screen.getByRole("button", { name: "Start recording" }));
+        // No wake lock here (an older iPhone): the person is asked to keep it awake.
+        expect(await screen.findByText(/do not lock the phone/)).toBeInTheDocument();
+      } finally {
+        FakeRecorder.isTypeSupported = supported;
+      }
+    });
   });
 });

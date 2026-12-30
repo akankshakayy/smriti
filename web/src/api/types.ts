@@ -115,6 +115,8 @@ export interface Conversation {
   transcription_fallback?: string | null;
   // Stretches whose speakers were told apart in a simpler way (10.78).
   simple_separation?: { source: string; start_ms: number; end_ms: number }[];
+  // Minutes missing from the recording (12.10); no end: it was not continued.
+  recording_gaps?: { started_at: string; ended_at: string | null; reason: "slept" | "no_sound" | "stopped" }[];
 }
 
 export interface Segment {
@@ -364,6 +366,8 @@ export interface ReceivedChunks {
   total_bytes: number;
   next_index: number;
   finalized: boolean;
+  /** When the last part arrived. */
+  last_received_at?: string | null;
 }
 
 export type ActionStatus = "open" | "in_progress" | "blocked" | "overdue" | "done" | "dropped";

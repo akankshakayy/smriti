@@ -530,6 +530,13 @@ def diar_eval(payload: dict[str, Any]) -> None:
     handle(payload, get_sessionmaker(), get_storage(), get_settings())
 
 
+def test_excerpt(payload: dict[str, Any]) -> None:
+    """Cut one short excerpt for the release check (10.80), sealed in the meeting's folder."""
+    from smriti_worker.test_excerpt import cut
+
+    cut(payload, get_sessionmaker(), get_storage(), get_settings())
+
+
 def separation_set(payload: dict[str, Any]) -> None:
     """Every way of separating speakers scored on all labelled blocks (10.76)."""
     from smriti_worker.separation_set import handle
@@ -658,6 +665,7 @@ HANDLERS: dict[str, Handler] = {
     "diar_eval": diar_eval,
     "match_candidate": match_candidate,
     "separation_set": separation_set,
+    "test_excerpt": test_excerpt,
     "key_eval": key_eval,
     "learn_from_key": learn_from_key,
     "voiceprint_check": voiceprint_check,

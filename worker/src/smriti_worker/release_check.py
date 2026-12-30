@@ -2,15 +2,16 @@
 goes live (plan 10.79; the product owner's rule of 30-Dec, after a change that had only
 been tried on short and public audio stopped a real 63-minute meeting four times).
 
-`python -m smriti_worker release-check <folder>`, on the R730 only (scripts/release_check.py):
-- every `window.wav` in the folder: audio that once ended the separation library must
-  come through with speech found;
-- every `audio.*`: a whole real recording through the worker's own code, from the file to
-  the result the app accepts; one of them also as a live meeting.
+`python -m smriti_worker release-check <passed.json>`, on the R730 only
+(scripts/release_check.py). What it runs on are short excerpts Smriti itself keeps, sealed
+and tied to their meetings (`smriti_backend.test_excerpts`, 10.80), fetched with a token
+of their own into the service's memory-backed folder, which goes when it ends:
+- windows of sound that once ended the separation library must come through with speech;
+- the other excerpts go through the worker's own code, from the file to the result the app
+  accepts; one of them also as a live meeting.
 
-The recordings stay on Eko's server. Prints numbers only, never what was said.
-`passed.json` names the code (`fingerprint`) the check passed for; `deploy` and the Indic
-worker's `upload` refuse other code."""
+Prints numbers only, never what was said. `passed.json` names the code (`fingerprint`) the
+check passed for; `deploy` and the Indic worker's `upload` refuse other code."""
 
 import hashlib
 import json
@@ -33,7 +34,6 @@ WATCHED = (
     "worker/src/smriti_worker/indic_worker.py",
     "worker/src/smriti_worker/live.py",
     "worker/src/smriti_worker/loudness.py",
-    "worker/src/smriti_worker/release_check.py",
     "worker/src/smriti_worker/turn_cuts.py",
     "worker/src/smriti_worker/voiceprint.py",
     "worker/src/smriti_worker/windowed.py",
@@ -175,7 +175,40 @@ def check_window(engines: Any, wav: Path) -> dict[str, Any]:  # noqa: ANN401
     }
 
 
-def run(folder: Path, settings: Settings, root: Path) -> bool:
+def fetch(settings: Settings, folder: Path) -> int:
+    """The app's excerpts into `folder` (memory only: RUNTIME_DIRECTORY is a tmpfs)."""
+    import httpx
+
+    if settings.release_check_token is None or not settings.indic_worker_app_url:
+        raise SystemExit("RELEASE_CHECK_TOKEN and INDIC_WORKER_APP_URL are needed")
+    head = {"Authorization": f"Bearer {settings.release_check_token.get_secret_value()}"}
+    url = f"{settings.indic_worker_app_url.rstrip('/')}/api/worker/test-excerpts"
+    with httpx.Client(headers=head, timeout=120) as client:
+        listed = client.get(url).raise_for_status().json()
+        for item in listed:
+            own = folder / str(item["id"])[:8]
+            own.mkdir(mode=0o700)
+            sound = client.get(f"{url}/{item['id']}").raise_for_status().content
+            (own / ("window.wav" if item["kind"] == "window" else "audio.wav")).write_bytes(sound)
+    return len(listed)
+
+
+def main(passed: Path, folder: Path | None) -> int:
+    from smriti_backend.settings import get_settings
+
+    settings = get_settings()
+    if folder is not None:
+        return 0 if run(folder, settings, Path.cwd(), passed) else 1
+    import os
+
+    memory = os.environ.get("RUNTIME_DIRECTORY")
+    if not memory:
+        raise SystemExit("run it as the service of scripts/release_check.py (memory only)")
+    fetch(settings, Path(memory))
+    return 0 if run(Path(memory), settings, Path.cwd(), passed) else 1
+
+
+def run(folder: Path, settings: Settings, root: Path, passed: Path) -> bool:
     from smriti_worker.indic_worker import Engines
 
     engines = Engines(settings)
@@ -201,7 +234,6 @@ def run(folder: Path, settings: Settings, root: Path) -> bool:
         one(name, lambda a=audio: check_recording(engines, a, work, False))
     shutil.rmtree(work, ignore_errors=True)
     ok = len(recordings) >= MIN_RECORDINGS and not any(d["problems"] for d in done.values())
-    passed = folder / "passed.json"
     passed.unlink(missing_ok=True)
     if ok:
         passed.write_text(json.dumps({"fingerprint": fingerprint(root), "results": done}))

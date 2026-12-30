@@ -25,6 +25,7 @@ import { getSpeakerVersions, matchingName, requestSpeakerVersion } from "../api/
 import type { Segment, SpeakerEditorView, StageName, SummaryItem, TrackSource, TranscriptView } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { FallbackBanner } from "../components/FallbackBanner";
+import { RecordingGapsNote } from "../components/RecordingGapsNote";
 import { SimpleSeparationNote } from "../components/SimpleSeparationNote";
 import { PipelineProblems } from "../components/PipelineProblems";
 import { PipelineStepper } from "../components/PipelineStepper";
@@ -346,6 +347,7 @@ export function ConversationPage() {
 
       <div className="stack" style={{ gap: 16 }}>
         <ErrorAlert error={jobs.error ?? stopError} />
+        <RecordingGapsNote conversation={c} isOwner={isOwner} onChange={reloadAll} />
         <SimpleSeparationNote conversation={c} />
         <PipelineProblems status={jobs.data} canRetry={canEdit} onRetry={retry} onChanged={() => void reloadAll()} />
         {status !== "awaiting_audio" && jobs.data?.state === "idle" && status !== "summarized" && (

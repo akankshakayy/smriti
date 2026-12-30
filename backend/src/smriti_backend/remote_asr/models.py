@@ -20,6 +20,7 @@ SCOPE_TRANSCRIPTION = "transcription"
 # The on-prem LLM relay (10.24): claim LLM calls waiting for the host's Ollama.
 SCOPE_LLM = "llm"
 SCOPE_VOICE = "voice"  # the R730 voice-model runner (10.60): voice eval embeddings only
+SCOPE_RELEASE_CHECK = "release_check"  # the release check (10.80): test excerpts only
 
 
 class ServiceToken(OrgScoped, Base):

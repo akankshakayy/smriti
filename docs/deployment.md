@@ -189,10 +189,25 @@ make deploy        # = python scripts/eko_deploy.py upload && python scripts/eko
 ```
 
 **Real recordings before every change to transcription or speaker separation** (10.79):
-`python scripts/release_check.py start` runs the committed code on real recordings on the
-R730, end to end, and on every audio window that once stopped the separation library;
-`python scripts/release_check.py status` shows the numbers. `deploy` and the Indic
-worker's `upload` refuse transcription code or settings that have not passed.
+`python scripts/release_check.py start` runs the committed code on real speech on the R730,
+beside the live worker at low priority; `python scripts/release_check.py status` shows the
+numbers. `deploy` and the Indic worker's `upload` refuse code that has not passed
+(`~/conversational_intelligence/release-check/passed.json`, numbers and a hash only).
+
+What it runs on are **short excerpts** (10.80), at most 5 minutes each, named in
+`OPS_TEST_EXCERPTS` as `<meeting id>@<start ms>-<end ms>` (`!` behind a window that once
+stopped the separation library). Smriti cuts them itself, seals them with
+`TEST_EXCERPT_KEY` (created on the server) in the meeting's own folder, and deletes them
+with the meeting, at the end of its organization's retention, or when they leave the list
+(checked every minute). Only the check's own service token (scope `release_check`) can
+fetch them; the check holds them in memory (tmpfs) while it runs. Never copy a recording
+into a folder for testing. Once per install: `python scripts/release_check.py token`,
+then `eko_deploy.py secrets`.
+
+**The recorder when a device sleeps** (12.10): `make qa-recorder-check` stops the test
+browser's processes for 25 s while it records, then ends its microphone, as an Android and
+as an Edge profile of Chromium. Real phones are tried by hand (checklist in
+`reports/2026-12-30-recorder-awake.md`).
 
 **Page checks before every deploy** (14.21, `qa/README.md`): `deploy` first makes sure
 this checkout is clean and is exactly the uploaded commit, then runs `make qa-app-check`

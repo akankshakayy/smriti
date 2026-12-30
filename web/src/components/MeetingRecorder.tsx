@@ -3,7 +3,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import * as api from "../api/endpoints";
 import type { Conversation, ReceivedChunks } from "../api/types";
-import { formatBytes, formatTimestamp } from "../lib/format";
+import { formatBytes, formatTime, formatTimestamp } from "../lib/format";
+import { GapDetector, missedText, type Gap } from "../lib/recordingGap";
+import { gapReason, gapTimes } from "./RecordingGapsNote";
+import { isPhone, ScreenAwake } from "../lib/wakeLock";
 import { ChunkUploader, type UploaderState } from "../lib/chunkUploader";
 import { ErrorAlert } from "./ui";
 import { LiveWaveform } from "./LiveWaveform";
@@ -18,13 +21,14 @@ export const CHUNK_MS = 10_000;
 export const SILENCE_MS = 60_000;
 const SILENCE_LEVEL = 0.01;
 
-type Phase = "idle" | "notice" | "recording" | "finishing" | "done";
+/** "stopped": the browser ended the recording by itself; what was recorded is kept. */
+type Phase = "idle" | "notice" | "recording" | "stopped" | "finishing" | "done";
 
 /** Window event another part of the app sends to this page's recorder. */
 export const RECORDER_EVENT = "smriti:recorder";
 
 function pickMimeType(): string {
-  const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+  const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"]; // Safari: mp4
   const supported = typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported;
   return candidates.find((t) => (supported ? MediaRecorder.isTypeSupported(t) : false)) ?? "";
 }
@@ -81,6 +85,51 @@ function InRoomRecorder({ conversation, onDone }: Props) {
   const starting = useRef(false);
   const lastSound = useRef(0);
   const mimeType = useRef("");
+  // 12.10: minutes missed while the device slept or the microphone was taken away.
+  const [gaps, setGaps] = useState<Gap[]>([]);
+  const [seen, setSeen] = useState(0); // gaps the person has acknowledged
+  const [screenOn, setScreenOn] = useState(false);
+  const [now, setNow] = useState(0);
+  const detector = useRef<GapDetector | undefined>(undefined);
+  const heardMs = useRef(0);
+  const missed = useRef(0);
+  const partClosed = useRef(false);
+  const lastChunk = useRef(0);
+  const unsent = useRef<Gap[]>([]);
+  const awake = useRef<ScreenAwake | undefined>(undefined);
+  if (!awake.current) awake.current = new ScreenAwake(setScreenOn);
+  useEffect(() => () => awake.current?.stop(), []);
+
+  /** Keep the gap on the meeting too (its page names it); sent again until it arrives. */
+  const sendGaps = useCallback(async () => {
+    const waiting = unsent.current.splice(0);
+    for (const gap of waiting) {
+      try {
+        await api.reportRecordingGap(id, gap);
+      } catch {
+        unsent.current.push(gap);
+      }
+    }
+  }, [id]);
+
+  const noteGap = useCallback(
+    (gap: Gap) => {
+      setGaps((all) => [...all.filter((g) => g.start !== gap.start), gap]);
+      if (gap.end) missed.current += gap.end - gap.start;
+      unsent.current.push(gap);
+      void sendGaps();
+    },
+    [sendGaps],
+  );
+
+  // How long nothing has been recorded, while that lasts.
+  const openGap = gaps.find((g) => !g.end);
+  useEffect(() => {
+    if (!openGap) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [openGap]);
 
   // A recording interrupted earlier (crash, closed tab): offer to keep what was saved.
   useEffect(() => {
@@ -128,14 +177,30 @@ function InRoomRecorder({ conversation, onDone }: Props) {
     setAnalyser(analyser);
     const samples = new Float32Array(analyser.fftSize);
     lastSound.current = Date.now();
+    const track = media.getAudioTracks()[0];
+    // The audio clock: it stands still while no sound is processed (12.10).
+    let before = Date.now();
+    let clock = context.currentTime ?? 0;
+    heardMs.current = 0;
     const timer = window.setInterval(() => {
+      const at = Date.now();
+      const passed = at - before;
+      const running = context.state === undefined || context.state === "running";
+      if (running && context.currentTime !== undefined) heardMs.current += (context.currentTime - clock) * 1000;
+      // A meter the browser holds back says nothing: the recorder's own parts do.
+      else if (passed < 2000 && at - lastChunk.current < CHUNK_MS + 3000) heardMs.current += passed;
+      before = at;
+      clock = context.currentTime ?? 0;
+      if (!running && document.visibilityState === "visible") void context.resume?.().catch(() => {});
+      const gap = detector.current?.tick(at, heardMs.current, Boolean(track?.muted));
+      if (gap) noteGap(gap);
       analyser.getFloatTimeDomainData(samples);
       const rms = Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
       setLevel(Math.min(1, rms * 4));
       const now = Date.now();
       if (rms > SILENCE_LEVEL) lastSound.current = now;
       setSilent(now - lastSound.current > SILENCE_MS);
-      if (startedAt.current) setElapsed(now - startedAt.current);
+      if (startedAt.current) setElapsed(now - startedAt.current - missed.current);
     }, 100);
     audio.current = { context, timer };
     return media;
@@ -168,7 +233,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
   async function start() {
     // One recorder only: a second click while the first is starting made two, and Stop
     // then waited for ever for the one whose parts the server refused.
-    if (starting.current || recorder.current?.state === "recording") return;
+    if (starting.current || recorder.current?.state === "recording") return false;
     starting.current = true;
     try {
       const media = stream.current ?? (await openMic(deviceId || undefined));
@@ -179,16 +244,27 @@ function InRoomRecorder({ conversation, onDone }: Props) {
       uploader.current = up;
       mimeType.current = pickMimeType();
       const rec = new MediaRecorder(media, mimeType.current ? { mimeType: mimeType.current } : undefined);
-      rec.ondataavailable = (e) => up.add(e.data);
+      rec.ondataavailable = (e) => {
+        lastChunk.current = Date.now();
+        up.add(e.data);
+      };
+      rec.onstop = lost; // not by us: the microphone was unplugged or taken away
+      rec.onerror = lost;
       recorder.current = rec;
       startedAt.current = Date.now();
+      lastChunk.current = Date.now();
+      missed.current = 0;
+      detector.current = new GapDetector(Date.now(), heardMs.current);
+      awake.current?.start();
       lastSound.current = Date.now();
       setElapsed(0);
       rec.start(CHUNK_MS);
       setPhase("recording");
+      return true;
     } catch (err) {
       setError(`Recording could not start: ${(err as Error).message}`);
       setPhase("idle");
+      return false;
     } finally {
       starting.current = false;
     }
@@ -203,13 +279,95 @@ function InRoomRecorder({ conversation, onDone }: Props) {
       rec.stop();
     });
     startedAt.current = 0;
+    detector.current = undefined;
+    awake.current?.stop();
     stopMeter();
     try {
       await uploader.current!.flush();
+      await sendGaps();
       await finish(uploader.current!.count, rec.mimeType || mimeType.current || "audio/webm");
     } catch (err) {
       setError(`Saving the recording failed: ${(err as Error).message}. Reload to retry; nothing uploaded is lost.`);
       setPhase("idle");
+    }
+  }
+
+  /** The browser ended the recording by itself. Everything up to here is kept. */
+  function lost() {
+    if (recorder.current === undefined || !startedAt.current) return;
+    startedAt.current = 0;
+    recorder.current.onstop = recorder.current.onerror = null;
+    const gap = detector.current?.stop(Date.now()) ?? { start: Date.now(), reason: "stopped" as const };
+    detector.current = undefined;
+    awake.current?.stop();
+    stopMeter();
+    noteGap(gap);
+    setPhase("stopped");
+  }
+
+  /** Close what was recorded so far as one part of the meeting and record the next part
+   *  (10.22). The person confirms again that everyone knows (the button says so). */
+  async function continueRecording(saved: number, type: string, since: Gap) {
+    setError(undefined);
+    try {
+      await openMic(deviceId || undefined); // first: without a microphone nothing changes
+    } catch (err) {
+      setError(`The microphone could not be opened: ${(err as Error).message}`);
+      return;
+    }
+    setPhase("finishing");
+    try {
+      if (saved > 0 && !partClosed.current) {
+        await uploader.current?.flush();
+        await api.finalizeChunks(id, "mic", saved, type);
+        await api.completeRecording(id);
+        partClosed.current = true;
+      }
+      if (partClosed.current) {
+        await api.continueRecording(id);
+        partClosed.current = false;
+      }
+      await api.confirmRecordingConsent(id, cloudSummaries ? CLOUD_NOTICE_VERSION : NOTICE_VERSION);
+      setRecovered(undefined);
+      recorder.current = undefined;
+      if (!(await start())) return;
+      noteGap({ ...since, end: Date.now() });
+      missed.current = 0; // the new part counts its own time
+      setSeen(0);
+    } catch (err) {
+      stopMeter();
+      setError(`Recording could not continue: ${(err as Error).message}. What was recorded is saved.`);
+      setPhase("stopped");
+    }
+  }
+
+  /** From the warnings: go on after a stop, or with a microphone that gives nothing. */
+  async function goOn() {
+    const rec = recorder.current;
+    if (!rec || !openGap) return;
+    if (startedAt.current) {
+      startedAt.current = 0;
+      detector.current = undefined;
+      await new Promise<void>((resolve) => {
+        rec.onerror = null;
+        rec.onstop = () => resolve();
+        if (rec.state === "inactive") resolve();
+        else rec.stop();
+      });
+    }
+    await continueRecording(uploader.current?.count ?? 0, rec.mimeType || mimeType.current || "audio/webm", openGap);
+  }
+
+  async function saveStopped() {
+    setPhase("finishing");
+    try {
+      await uploader.current!.flush();
+      await sendGaps();
+      if (partClosed.current) await onDone();
+      else await finish(uploader.current!.count, recorder.current?.mimeType || mimeType.current || "audio/webm");
+    } catch (err) {
+      setError(`Saving the recording failed: ${(err as Error).message}. Reload to retry; nothing uploaded is lost.`);
+      setPhase("stopped");
     }
   }
 
@@ -257,7 +415,9 @@ function InRoomRecorder({ conversation, onDone }: Props) {
     if (!recovered) return;
     setPhase("finishing");
     try {
-      await finish(recovered.next_index, "audio/webm");
+      if (recovered.last_received_at)
+        noteGap({ start: Date.parse(recovered.last_received_at), reason: "stopped" });
+      await finish(recovered.next_index, pickMimeType() || "audio/webm");
       setRecovered(undefined);
     } catch (err) {
       setError((err as Error).message);
@@ -266,6 +426,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
   }
 
   const recording = phase === "recording";
+  const phone = isPhone();
   return (
     <section className={`clay card rise recorder${recording ? " is-recording" : ""}`} aria-label="Meeting recorder">
       <h2 className="card-title">
@@ -278,7 +439,20 @@ function InRoomRecorder({ conversation, onDone }: Props) {
           {recovered.next_index === 1 ? "" : "s"} ({formatBytes(recovered.total_bytes)}) were saved.{" "}
           <button className="btn btn-sm" type="button" onClick={finalizeRecovered}>
             Keep what was saved
+          </button>{" "}
+          <button
+            className="btn btn-sm btn-primary"
+            type="button"
+            onClick={() =>
+              void continueRecording(recovered.next_index, pickMimeType() || "audio/webm", {
+                start: recovered.last_received_at ? Date.parse(recovered.last_received_at) : Date.now(),
+                reason: "stopped",
+              })
+            }
+          >
+            Continue recording
           </button>
+          <span className="faint"> By continuing you confirm everyone in the room knows it is being recorded.</span>
         </div>
       )}
 
@@ -289,6 +463,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
             {" "}
             · {upload.uploaded} part{upload.uploaded === 1 ? "" : "s"} saved
             {upload.pending > 0 ? `, ${upload.pending} waiting` : ""}
+            {screenOn ? " · screen stays on" : ""}
           </span>
         </div>
       ) : (
@@ -297,6 +472,57 @@ function InRoomRecorder({ conversation, onDone }: Props) {
           crash or a closed tab loses at most the last few seconds.
         </p>
       )}
+      {(phase === "idle" || phase === "notice") && <KeepOpen phone={phone} />}
+      {recording && !screenOn && (
+        <p className="faint" style={{ fontSize: 13 }}>
+          This browser is not keeping the screen on. Please keep it awake yourself:{" "}
+          {phone ? "do not lock the phone." : "leave the lid open and turn off sleep."}
+        </p>
+      )}
+
+      {openGap && (recording || phase === "stopped") && (
+        <div className="alert" role="alert" ref={inView} style={{ marginBottom: 12 }}>
+          <AlertTriangle size={18} style={{ flexShrink: 0 }} />
+          <div>
+            <strong>
+              {phase === "stopped" ? "Recording stopped" : "Nothing is being recorded"} since{" "}
+              {formatTime(new Date(openGap.start).toISOString())}.
+            </strong>{" "}
+            {missedText(Math.max(0, now - openGap.start))} missed so far.{" "}
+            {phase === "stopped"
+              ? "The microphone was disconnected or taken by a call or another app. Everything before is saved."
+              : "The microphone gives no sound: a call or another app may be using it."}
+            <div className="row" style={{ gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+              <button className="btn btn-sm btn-primary" type="button" onClick={() => void goOn()}>
+                Continue recording
+              </button>
+              {phase === "stopped" && (
+                <button className="btn btn-sm" type="button" onClick={() => void saveStopped()}>
+                  Save what was recorded
+                </button>
+              )}
+              <span className="faint">By continuing you confirm everyone in the room knows it is being recorded.</span>
+            </div>
+          </div>
+        </div>
+      )}
+      {recording && !openGap && gaps.length > seen && (
+        <div className="alert" role="alert" ref={inView} style={{ marginBottom: 12 }}>
+          <AlertTriangle size={18} style={{ flexShrink: 0 }} />
+          <div>
+            <strong>
+              Not recorded: about {missedText(gaps.slice(seen).reduce((sum, g) => sum + ((g.end ?? g.start) - g.start), 0))}
+            </strong>{" "}
+            ({gaps.slice(seen).map((g) => gapTimes(g)).join(", ")}). {gapReason(gaps[gaps.length - 1])} Recording is
+            running again; what was said in between is missing.
+            <div style={{ marginTop: 8 }}>
+              <button className="btn btn-sm btn-primary" type="button" onClick={() => setSeen(gaps.length)}>
+                Continue recording
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="row" style={{ flexWrap: "wrap", gap: 10 }}>
         {devices.length > 0 ? (
@@ -304,7 +530,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
             className="select"
             aria-label="Microphone"
             value={deviceId}
-            disabled={recording || phase === "finishing"}
+            disabled={recording || phase === "stopped" || phase === "finishing"}
             onChange={(e) => void openMic(e.target.value)}
           >
             {devices.map((d, i) => (
@@ -323,7 +549,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
           <div style={{ width: `${Math.round(level * 100)}%` }} />
         </div>
         <div className="spacer" />
-        {recording || phase === "finishing" ? (
+        {phase === "stopped" ? null : recording || phase === "finishing" ? (
           <button className="btn btn-vermillion" type="button" onClick={stop} disabled={phase === "finishing"}>
             <Square size={16} /> {phase === "finishing" ? "Saving…" : "Stop and save"}
           </button>
@@ -373,6 +599,12 @@ function InRoomRecorder({ conversation, onDone }: Props) {
               stored on Eko's servers and is visible only to people it is shared with.
             </p>
           )}
+          {phone && (
+            <p>
+              <strong>On a phone:</strong> switching apps, locking the screen or taking a call can stop the recording.
+              Keep Smriti open on the screen until you press Stop.
+            </p>
+          )}
           <label className="row" style={{ gap: 8, fontWeight: 750 }}>
             <input type="checkbox" checked={informed} onChange={(e) => setInformed(e.target.checked)} />
             I have told everyone in the room that this meeting is being recorded.
@@ -388,6 +620,30 @@ function InRoomRecorder({ conversation, onDone }: Props) {
         </div>
       )}
     </section>
+  );
+}
+
+/** The warning must be seen by someone who scrolled down or just woke the device. */
+function inView(el: HTMLElement | null) {
+  el?.scrollIntoView?.({ block: "center" });
+}
+
+/** 12.10: said before recording, where it can still be acted on. */
+function KeepOpen({ phone }: { phone: boolean }) {
+  return (
+    <p className="alert alert-info" role="note" style={{ display: "block" }}>
+      {phone ? (
+        <>
+          <strong>Keep Smriti open while recording.</strong> Switching to another app, locking the phone or taking a
+          call can stop the recording. Smriti keeps the screen on for you; plug the phone in for a long meeting.
+        </>
+      ) : (
+        <>
+          <strong>Keep the laptop open while recording.</strong> Smriti keeps the screen on, but closing the lid still
+          puts it to sleep and stops the recording.
+        </>
+      )}
+    </p>
   );
 }
 

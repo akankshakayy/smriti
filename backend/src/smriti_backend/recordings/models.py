@@ -9,7 +9,15 @@ it again is refused. A recording continued later (plan 10.22) has further parts;
 import uuid
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, ForeignKey, String, UniqueConstraint, func
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    String,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -51,6 +59,30 @@ class AudioTrack(OrgScoped, Base):
 
 
 CAPTURES = ("recorder", "web", "upload")
+
+
+class RecordingGap(OrgScoped, Base):
+    """A stretch of a recording in which nothing was recorded (plan 12.10): the device or
+    browser slept, or the microphone was taken away. Reported by the recorder; shown on
+    the meeting page, because whatever was said then is missing."""
+
+    __tablename__ = "recording_gaps"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "started_at", name="uq_recording_gap"),
+        CheckConstraint("reason IN ('slept', 'no_sound', 'stopped')", name="recording_gap_reason"),
+        CheckConstraint("ended_at IS NULL OR ended_at >= started_at", name="recording_gap_times"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    part: Mapped[int] = mapped_column(default=0, server_default="0")
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # None: recording had not started again when this was reported.
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(String(12))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class TrackChunk(OrgScoped, Base):

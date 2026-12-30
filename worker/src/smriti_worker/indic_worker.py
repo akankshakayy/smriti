@@ -23,7 +23,6 @@ import logging
 import os
 import resource
 import shutil
-import tempfile
 import threading
 import time
 import uuid
@@ -34,6 +33,7 @@ from typing import Any
 import httpx
 
 from smriti_backend.settings import Settings, get_settings
+from smriti_worker import workdir
 from smriti_worker.asr import SAMPLE_RATE
 from smriti_worker.diarization import Diarizer, IsolatedDiarizer, SpeakerTurn
 from smriti_worker.loudness import normalize
@@ -456,7 +456,7 @@ def evaluate_enhancement(job: Job, client: Client, engines: Engines) -> str:
 
     beat = Heartbeat(client, job, max(5.0, float(job.data.get("heartbeat_seconds", 30)) / 2))
     beat.start()
-    folder = Path(tempfile.mkdtemp(prefix="smriti-indic-eval-"))
+    folder = workdir.make("indic-eval")
     d = job.data
     try:
         enhancer = Enhancer()
@@ -511,7 +511,7 @@ def run_job(job: Job, client: Client, engines: Engines) -> str:
     beat.start()
     memory = Memory()
     memory.start()
-    folder = Path(tempfile.mkdtemp(prefix="smriti-indic-"))
+    folder = workdir.make("indic")
     started = time.monotonic()
     try:
         if job.data.get("live"):
@@ -591,6 +591,7 @@ def main(once: bool = False, evaluate: bool = False) -> int:
     engines = Engines(settings)
     logger.info("loading %s", engines.asr.model_name)
     engines.load()
+    workdir.sweep()
     logger.info("Indic worker ready; asking %s for work", settings.indic_worker_app_url)
     while True:
         try:

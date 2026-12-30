@@ -346,6 +346,17 @@ export const cancelPipeline = (id: string) =>
     { method: "POST" },
   );
 
+/** Tell the meeting that nothing was recorded for a while (12.10). */
+export const reportRecordingGap = (id: string, gap: { start: number; end?: number; reason: string }) =>
+  request(`/conversations/${id}/recording/gaps`, {
+    method: "POST",
+    json: {
+      started_at: new Date(gap.start).toISOString(),
+      ended_at: gap.end ? new Date(gap.end).toISOString() : null,
+      reason: gap.reason,
+    },
+  });
+
 /** Open a new part of a finished recording (owner only, plan 10.22). */
 export const continueRecording = (id: string) =>
   request<{ conversation_id: string; recording_parts: number; part: number }>(
