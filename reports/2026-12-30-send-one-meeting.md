@@ -3,7 +3,8 @@
 Asked for by the meeting's owner on 30-Dec-2026.
 
 - **One-off send** (`OPS_SEND_MEETING_EMAIL`, `ops/one_meeting.py`): one approved meeting goes
-  out at start-up, to the recipients ticked on it, only from its owner's own address, once.
+  out once its newest version has a checked summary, just before 9 pm at the latest, to the
+  recipients ticked on it, only from its owner's own address, once.
   Every other meeting keeps the rule: 9 pm after the owner's yes; a yes after 9 pm sends at once.
 - **No unconfirmed speaker in any meeting e-mail** (from now on, not only this one):
   "Speaker 3" becomes "a participant"; an owner nobody confirmed becomes "Owner: to be

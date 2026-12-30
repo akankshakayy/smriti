@@ -4,7 +4,8 @@ recipient gets only the meetings chosen for them; text is cited and PII-scrubbed
 Synthetic data only."""
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -517,11 +518,32 @@ def test_one_meeting_is_sent_now_with_no_unconfirmed_speaker(
         job = get_job_queue().enqueue("summarize", {"conversation_id": str(now)}, session=db)
     out = one_meeting.send_one(sessions, mailer, settings, now)
     assert out["reason"] == one_meeting.SUMMARY_NOT_READY and mailer.sent == []
+
+    # It keeps waiting until just before the evening sending time, then goes out anyway.
+    sent_with: list[bool] = []
+
+    def fake_send(*_: object, wait: bool) -> dict[str, str]:
+        sent_with.append(wait)
+        return {"status": "not_sent", "reason": one_meeting.SUMMARY_NOT_READY} if wait else {}
+
+    evening = datetime.now(UTC) + timedelta(hours=5)
+    with monkeypatch.context() as m:
+        m.setattr(settings, "ops_send_meeting_email", str(now))
+        m.setattr(one_meeting, "send_one", fake_send)
+        m.setattr(one_meeting, "past_send_time", lambda _s: False)
+        m.setattr(one_meeting, "next_send_at", lambda _s: evening)
+        clock = SimpleNamespace(now=lambda _tz: moments.pop(0))
+        moments = [evening - timedelta(hours=1), evening]
+        m.setattr(one_meeting, "datetime", clock)
+        m.setattr(one_meeting.time, "sleep", lambda _seconds: None)
+        one_meeting.run_send(sessions, mailer, settings)
+    assert sent_with == [True, False]
     with sessions.begin() as db:
         db.delete(db.get(Job, job))
 
     out = one_meeting.send_one(sessions, mailer, settings, now)
-    assert out["status"] == "sent" and out["left_out_unconfirmed_name"] == 1
+    assert out["status"] == "sent" and out["summary_checked"] is True
+    assert out["left_out_unconfirmed_name"] == 1
     assert out["owners_to_be_confirmed"] == 1
     assert [(d["to"], d["status"]) for d in out["deliveries"]] == [("tea…m@example.org", "sent")]
     assert "Now" not in str(out)
