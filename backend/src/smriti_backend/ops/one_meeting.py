@@ -39,6 +39,7 @@ from smriti_backend.meeting_email.service import (
     next_send_at,
     past_send_time,
     send_for_user,
+    short,
 )
 from smriti_backend.settings import Settings
 from smriti_backend.summaries.models import Summary
@@ -48,12 +49,6 @@ logger = logging.getLogger(__name__)
 SUMMARY_NOT_READY = "summary_not_ready"
 # Just before the evening run, which would hold this meeting while others wait for grouping.
 BEFORE_EVENING = timedelta(minutes=2)
-
-
-def short(address: str) -> str:
-    """Enough of an address for its owner to recognise it."""
-    local, _, domain = address.partition("@")
-    return f"{local[:3]}…{local[-1:]}@{domain}"
 
 
 # Until these are done for the version readers see, an e-mail would lack its summary.

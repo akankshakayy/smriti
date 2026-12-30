@@ -423,7 +423,13 @@ def meeting_email(payload: dict[str, Any]) -> None:
     if not settings.meeting_email_enabled:
         return
     only = _optional_id(payload, "user_id")
-    run_evening(get_sessionmaker(), get_mailer(settings), settings, only_user=only)
+    run_evening(
+        get_sessionmaker(),
+        get_mailer(settings),
+        settings,
+        only_user=only,
+        late=bool(payload.get("late")),
+    )
 
 
 @lru_cache(maxsize=1)

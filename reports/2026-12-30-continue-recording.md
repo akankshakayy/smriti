@@ -16,10 +16,9 @@ be closed once the server holds every piece the browser made, and both were clos
 
 ## Why
 
-- **The stop.** The recorder ended about 2 seconds after it started, not at 16 minutes. 16 minutes is
-  how long it went unnoticed. The server cannot tell what ended it. Two things can: the browser
-  lost the microphone, or another Smriti page was opened, which closed the recorder without a
-  word (reproduced in the code: only closing the browser tab was guarded).
+- **The stop.** The recorder ended about 2 seconds after it started, not at 16 minutes: another
+  Smriti page was opened right after Record (confirmed by the owner), which closed the recorder
+  without a word. 16 minutes is how long it went unnoticed.
 - **Continue recording** did reconnect a working microphone (table above).
 - **"No speech found" was wrong.** All of part 2 was transcribed by 19:02. The page showed part
   1's empty result while the speakers of the whole recording were being separated. That step was
@@ -39,7 +38,7 @@ be closed once the server holds every piece the browser made, and both were clos
 ## Tested
 
 Chromium as an Android phone and as Edge on Windows, with a made-up microphone: pass. **Not on a
-real phone or laptop: not released until that is done** (checklist below).
+real phone or laptop:** the owner runs the checklist below right after the release (30-Dec).
 
 1. Record, say a few words: "microphone works" shows.
 2. Tap Home and Back: the recording goes on and says so.
@@ -47,3 +46,9 @@ real phone or laptop: not released until that is done** (checklist below).
    with a tone; unmute and speak: it goes.
 4. Take a call or unplug the microphone: "Recording stopped"; Continue, speak: "microphone works".
 5. Stop and save: the transcript has both parts.
+
+## E-mail rule (18.6)
+
+An approval after 9 pm, or a meeting whose newest version is still being made at 9 pm, is e-mailed
+within a minute of that version's summary being checked, also after midnight, never with an earlier
+or unchecked summary. The log names each recipient (shortened) with the time and result.

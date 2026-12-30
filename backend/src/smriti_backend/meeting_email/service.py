@@ -14,12 +14,16 @@ is the summary items shown to employees and the meeting's cited action points, r
 with the owner's own permissions at sending time and passed through `for_channel`
 (every claim cited, PII scrubbed). Only a checked summary is e-mailed: while the newest
 version's is not checked, the last checked one goes out and the e-mail says so; with none
-the meeting is held and its owner told. Rows hold ids and states only. Every send is in the
+the meeting is held and its owner told. While the newest version is still being made, and
+for every approval after the sending time, the e-mail waits for that version's checked
+summary and goes out within a minute of it, also after midnight (`ensure_ready_sends`,
+owner rule 30-Dec). Rows hold ids and states only. Every send is in the
 audit log: whose meetings, which ones, when, and each recipient's address and result;
 never a title or any text.
 """
 
 import html
+import json
 import logging
 import uuid
 from collections import defaultdict
@@ -42,6 +46,7 @@ from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.guardrails.output import for_channel
 from smriti_backend.jobs.models import Job
 from smriti_backend.jobs.queue import JobQueue
+from smriti_backend.jobs.states import JobStatus
 from smriti_backend.meeting_email.mailer import Mailer, MailError, OutgoingEmail
 from smriti_backend.meeting_email.models import (
     EmailRecipient,
@@ -78,6 +83,20 @@ PROBLEM_KIND = "meeting_email_problem"
 # "unsupported" and never-judged items are not e-mailed.
 CHECKED_VERDICTS = ("supported", "partial")
 NO_CHECKED_SUMMARY = "summary_not_checked_yet"
+SUMMARY_COMING = "summary_not_ready"
+# Until these are done, the version readers will see has no complete checked summary.
+COMING_STAGES = (
+    "transcribe",
+    "transcribe_indic",
+    "ingest_transcription",
+    "diarize",
+    "screen",
+    "summarize",
+    "evaluate_summary",
+    "extract_actions",
+)
+# An approval in the small hours belongs to the evening before.
+NIGHT_ENDS = time(5)
 EARLIER_SUMMARY = (
     "Please note: this summary is from an earlier version of the meeting. The newest "
     "version's summary has not been checked yet, so names or details may still change."
@@ -116,6 +135,79 @@ def past_send_time(settings: Settings, now: datetime | None = None) -> bool:
     return local.time() >= send_time(settings)
 
 
+def is_late(settings: Settings, now: datetime | None = None) -> bool:
+    """After the sending time, the night that follows included."""
+    local = (now or datetime.now(UTC)).astimezone(_zone(settings))
+    return past_send_time(settings, now) or local.time() < NIGHT_ENDS
+
+
+def being_made(db: Session, conversation_id: uuid.UUID) -> bool:
+    """A newer version or its summary is on its way (Run again versions wait for a
+    person's choice, so they do not count)."""
+    return (
+        db.scalars(
+            select(Job.id)
+            .where(
+                Job.conversation_id == conversation_id,
+                Job.stage.in_(COMING_STAGES),
+                Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
+                ~Job.payload.has_key("run_id"),
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
+
+
+def newest_checked(db: Session, conversation_id: uuid.UUID) -> uuid.UUID | None:
+    """The checked summary of the version readers see, once nothing newer is coming."""
+    checked = db.scalars(
+        select(Summary.id).where(
+            Summary.conversation_id == conversation_id,
+            Summary.transcript_id.in_(current_transcript_ids()),
+            Summary.replaced_at.is_(None),
+            Summary.evaluated_at.is_not(None),
+        )
+    ).first()
+    return None if checked is None or being_made(db, conversation_id) else checked
+
+
+def ensure_ready_sends(
+    db: Session, queue: JobQueue, settings: Settings, now: datetime | None = None
+) -> int:
+    """Every minute: approved meetings whose sending time has passed go out as soon as
+    their newest version has a checked summary (the caller commits). One try per summary,
+    so a refusing mail server is not asked every minute. Returns the jobs queued."""
+    if not settings.meeting_email_enabled or not settings.smtp_configured:
+        return 0
+    now = now or datetime.now(UTC)
+    last_time = next_send_at(settings, now) - timedelta(days=1)
+    queued = 0
+    for user_id in owners_waiting(db):
+        rows = waiting(db, user_id)
+        if needs_grouping(rows):
+            continue
+        fresh = []
+        for r in rows:
+            decided = r.decided_at
+            if decided is None or not (decided <= last_time or is_late(settings, decided)):
+                continue  # approved today: it waits for this evening
+            summary = newest_checked(db, r.conversation_id)
+            if summary is None:
+                continue
+            tried = select(Job.id).where(
+                Job.stage == STAGE, Job.payload["summaries"].has_key(str(summary))
+            )
+            if db.scalars(tried.limit(1)).first() is None:
+                fresh.append(str(summary))
+        if fresh:
+            queue.enqueue(
+                STAGE, {"user_id": str(user_id), "late": True, "summaries": fresh}, session=db
+            )
+            queued += 1
+    return queued
+
+
 def ensure_evening_job(
     db: Session, queue: JobQueue, settings: Settings, now: datetime | None = None
 ) -> bool:
@@ -140,11 +232,13 @@ def send_now_if_late(db: Session, queue: JobQueue, user: User, settings: Setting
     """After an owner's yes (or grouping): once today's sending time has passed, their
     approved meetings go out right away instead of tomorrow (the caller commits). Not
     while two or more still wait for their grouping: choosing it sends them."""
-    if not settings.meeting_email_enabled or not past_send_time(settings):
+    if not settings.meeting_email_enabled or not is_late(settings):
         return False
     rows = waiting(db, user.id)
     if not rows or needs_grouping(rows):
         return False
+    if not any(newest_checked(db, r.conversation_id) for r in rows):
+        return False  # `ensure_ready_sends` sends it when its summary is checked
     queue.enqueue(STAGE, {"user_id": str(user.id), "late": True}, session=db)
     return True
 
@@ -594,10 +688,12 @@ def send_for_user(
     mailer: Mailer | None,
     settings: Settings,
     only: uuid.UUID | None = None,
+    late: bool = False,
 ) -> SendResult:
     """Send this owner's approved meetings now, as they grouped them (the caller
     commits; each group's result is flushed as it goes). `only`: just this meeting, on
-    its own, leaving the others and their grouping for the evening."""
+    its own, leaving the others and their grouping for the evening. `late`: only with
+    the newest version's checked summary, never an earlier one."""
     result = SendResult()
     # One send at a time per owner: a late approval's job and the evening job may meet,
     # and the second must see what the first already sent.
@@ -625,6 +721,13 @@ def send_for_user(
     for r in rows:
         groups[r.group_no or 1].append(r)
     for _, members in sorted(groups.items()):
+        if only is None and any(
+            newest_checked(db, r.conversation_id) is None
+            and (late or being_made(db, r.conversation_id))
+            for r in members
+        ):
+            result.waiting_for = SUMMARY_COMING  # stays approved: `ensure_ready_sends`
+            continue
         contents = {r.conversation_id: load_content(db, user, r.conversation_id) for r in members}
         held = [r for r in members if (c := contents[r.conversation_id]) and not c.summary_checked]
         for r in held:  # stays approved: tried again the next evening
@@ -661,6 +764,17 @@ def send_for_user(
                 error = exc.error_type
                 delivery.update(status="failed", error_type=exc.error_type)
                 logger.warning("MEETING EMAIL failed: %s", exc.error_type)
+        logger.info(
+            "MEETING EMAIL DELIVERIES %s",
+            json.dumps(
+                [
+                    {"to": short(d["address"]), "meetings": d["conversation_ids"], "at": d["at"],
+                     "status": d["status"], "error_type": d.get("error_type")}
+                    for d in deliveries
+                ],
+                ensure_ascii=False,
+            ),
+        )  # fmt: skip
         send = EmailSend(
             user_id=user.id,
             meetings=len(members),
@@ -713,6 +827,12 @@ def send_for_user(
     return result
 
 
+def short(address: str) -> str:
+    """Enough of an address for its owner to recognise it."""
+    local, _, domain = address.partition("@")
+    return f"{local[:3]}…{local[-1:]}@{domain}"
+
+
 def owners_waiting(db: Session) -> list[uuid.UUID]:
     return list(
         db.scalars(
@@ -728,6 +848,7 @@ def run_evening(
     mailer: Mailer | None,
     settings: Settings,
     only_user: uuid.UUID | None = None,
+    late: bool = False,
 ) -> dict[str, int]:
     """The evening e-mails of every owner (or one), each owner in its own transaction."""
     with sessions() as db:
@@ -738,7 +859,7 @@ def run_evening(
             user = db.get(User, user_id)
             if user is None or not user.is_active:
                 continue
-            res = send_for_user(db, user, mailer, settings)
+            res = send_for_user(db, user, mailer, settings, late=late)
             totals["owners"] += 1
             totals["emails"] += res.emails
             totals["meetings"] += res.meetings

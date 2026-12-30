@@ -30,7 +30,7 @@ from smriti_backend.actions.status import local_today
 from smriti_backend.db import get_sessionmaker
 from smriti_backend.jobs import get_job_queue
 from smriti_backend.killswitch.service import AI_STAGES, ai_enabled
-from smriti_backend.meeting_email.service import ensure_evening_job
+from smriti_backend.meeting_email.service import ensure_evening_job, ensure_ready_sends
 from smriti_backend.remote_asr.health import check_workers
 from smriti_backend.remote_asr.service import REMOTE_STAGES, hand_over_stale
 from smriti_backend.settings import get_settings
@@ -100,6 +100,7 @@ def _run() -> None:
             # 18.6: the evening e-mail of approved meetings, once a day.
             with sessions.begin() as db:
                 ensure_evening_job(db, get_job_queue(), settings)
+                ensure_ready_sends(db, get_job_queue(), settings)
         # Once per IST day: queue the overdue check (plan 10.7), the voice
         # enrollment summary for admins (10.12 follow-up) and, once per ISO week, the
         # voice matching recalibration (10.38).
