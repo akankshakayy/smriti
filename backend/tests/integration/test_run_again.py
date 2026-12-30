@@ -195,6 +195,26 @@ def test_who_may_and_limits(
         assert len(denied) == 1
 
 
+def test_a_run_never_keeps_a_version_without_the_added_audio(
+    client: TestClient, world: dict[str, Any], sessions: sessionmaker[Session]
+) -> None:
+    """30-Dec: part 1 was empty and separated, part 2 (126 minutes) only transcribed when
+    Run again was pressed; the empty version must not be the one that stays (12.11)."""
+    cid = world["cid"]
+    with sessions.begin() as db:
+        longer = Transcript(
+            conversation_id=cid, kind=TranscriptKind.RAW_ASR, provider="x", audio_parts=2
+        )
+        db.add(longer)
+        db.flush()
+        longer_id = longer.id
+        assert current_transcript(db, cid).id == world["dia"]
+    assert run(client, world["alice"], cid).status_code == 202
+    with sessions() as db:
+        assert db.get(Conversation, cid).current_transcript_id == longer_id
+        assert current_transcript(db, cid).id == longer_id
+
+
 def test_written_versions_link_runs_and_others_become_current(
     world: dict[str, Any], sessions: sessionmaker[Session]
 ) -> None:

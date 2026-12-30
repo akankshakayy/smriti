@@ -266,7 +266,8 @@ export function ConversationPage() {
   const summaryProps = {
     summary: summary.data,
     segments: segments.data ?? [],
-    pending: status === "summarizing" && running,
+    // An earlier part's empty summary is not the answer while the rest is processed (12.11).
+    pending: running && (status === "summarizing" || summary.data?.items.length === 0),
     failed: !summary.data && failed("summarize"),
     onCite: showSegment,
     onJump: jumpTo,
@@ -440,6 +441,14 @@ export function ConversationPage() {
                         onMoveSpeaker={async (s, to) => onSpeakers(await api.moveLine(c.id, s.id, to))}
                       />
                     </>
+                  ) : segments.data && jobs.data && jobs.data.state !== "succeeded" && jobs.data.state !== "idle" ? (
+                    // 12.11: an earlier part may be empty while the rest is processed.
+                    <Empty icon={<Loader2 size={30} className={running ? "spin" : undefined} />} tone="orb-sky"
+                           title={running ? "Still being processed" : "Processing didn't finish"}>
+                      {running
+                        ? "The transcript appears here when it's ready. Please don't stop it: every new start begins this step again."
+                        : "The recording is safe. Start the step again above to see the transcript."}
+                    </Empty>
                   ) : segments.data ? (
                     <Empty art={<QuietArt />} title="No speech found">
                       The recognizer didn't find any speech in this recording.

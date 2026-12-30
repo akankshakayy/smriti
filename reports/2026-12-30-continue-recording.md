@@ -1,0 +1,49 @@
+# "No speech found" after Continue recording (12.11), 30-Dec-2026
+
+Times are IST. Nothing was deleted and nothing was released during the investigation.
+
+## What the server received
+
+| Part | Recorded | Length | Size | Sound |
+|---|---|---|---|---|
+| 1 | about 16:23:20 | 2 s | not measured | no words recognized; loudness not measured |
+| 2 | about 16:39:50 to 18:46 | 7,559 s (126 min) | 121.7 MB | real: middle loudness -31 dBFS, 1 s of silence below -60 dBFS, 96.4 min of detected speech |
+
+Part 2 has no damaged packet; three gaps in its timestamps, 0.6 to 1.2 s each. A part can only
+be closed once the server holds every piece the browser made, and both were closed.
+
+**Lost:** about 16.5 minutes, 16:23:2x to about 16:39:50. No audio of them reached the server.
+
+## Why
+
+- **The stop.** The recorder ended about 2 seconds after it started, not at 16 minutes. 16 minutes is
+  how long it went unnoticed. The server cannot tell what ended it. Two things can: the browser
+  lost the microphone, or another Smriti page was opened, which closed the recorder without a
+  word (reproduced in the code: only closing the browser tab was guarded).
+- **Continue recording** did reconnect a working microphone (table above).
+- **"No speech found" was wrong.** All of part 2 was transcribed by 19:02. The page showed part
+  1's empty result while the speakers of the whole recording were being separated. That step was
+  stopped twice at 19:39 and is not finished.
+- **Run again** (19:39) then marked the empty version as the one to keep.
+
+## Changed
+
+- Each start and each Continue checks the microphone: "microphone works" at the first sound,
+  after 4 s without any a warning on the page, in the tab's title, a tone and a vibration, with
+  *Reconnect the microphone* and the choice of another one.
+- The same alarm when a recording stops by itself.
+- Links, the meeting's tabs and the back button no longer close a running recording.
+- An empty first part no longer reads "No speech found" while the rest is processed.
+- Run again never keeps a version that lacks audio added later.
+
+## Tested
+
+Chromium as an Android phone and as Edge on Windows, with a made-up microphone: pass. **Not on a
+real phone or laptop: not released until that is done** (checklist below).
+
+1. Record, say a few words: "microphone works" shows.
+2. Tap Home and Back: the recording goes on and says so.
+3. Mute the microphone in the system settings, start a recording: the warning comes in about 4 s
+   with a tone; unmute and speak: it goes.
+4. Take a call or unplug the microphone: "Recording stopped"; Continue, speak: "microphone works".
+5. Stop and save: the transcript has both parts.
