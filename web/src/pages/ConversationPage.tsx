@@ -25,6 +25,7 @@ import { getSpeakerVersions, matchingName, requestSpeakerVersion } from "../api/
 import type { Segment, SpeakerEditorView, StageName, SummaryItem, TrackSource, TranscriptView } from "../api/types";
 import { useUser } from "../auth/AuthContext";
 import { FallbackBanner } from "../components/FallbackBanner";
+import { SimpleSeparationNote } from "../components/SimpleSeparationNote";
 import { PipelineProblems } from "../components/PipelineProblems";
 import { PipelineStepper } from "../components/PipelineStepper";
 import { EditSpeakersButton, SPEAKERS_CARD_ID } from "../components/EditSpeakersButton";
@@ -345,6 +346,7 @@ export function ConversationPage() {
 
       <div className="stack" style={{ gap: 16 }}>
         <ErrorAlert error={jobs.error ?? stopError} />
+        <SimpleSeparationNote conversation={c} />
         <PipelineProblems status={jobs.data} canRetry={canEdit} onRetry={retry} onChanged={() => void reloadAll()} />
         {status !== "awaiting_audio" && jobs.data?.state === "idle" && status !== "summarized" && (
           <Empty icon={<CircleSlash size={30} />} tone="orb-sun" title="Processing isn't running">

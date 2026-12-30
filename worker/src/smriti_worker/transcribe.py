@@ -373,6 +373,7 @@ def write_raw_version(
     audio_parts: int = 1,
     base_id: uuid.UUID | None = None,
     run_id: uuid.UUID | None = None,
+    handled_windows: list[dict[str, Any]] | None = None,
 ) -> uuid.UUID | None:
     """Write the raw version (Storage + rows), its metrics and the audit entries, and
     queue `diarize`, in one transaction. Also used for the Indic worker's result
@@ -442,6 +443,7 @@ def write_raw_version(
                     model=model,
                     raw_output_key=raw_key,
                     audio_parts=audio_parts,
+                    handled_windows=handled_windows or None,
                 )
             )
             session.flush()

@@ -108,22 +108,24 @@ def test_requests_never_wait_for_a_stuck_database(
 
     # Prime: the background flusher picks up an event and gets stuck writing it.
     writer.emit(Event(EventType.QUESTION_ASKED, alice.id))
-    assert gated.waiting.wait(5)
-    timings = []
-    for i in range(20):
-        started = time.perf_counter()
-        response = client_with.post(
-            "/telemetry/events",
-            json={"type": "answer_copied", "properties": {"i": i}},
-            headers=alice.headers,
-        )
-        timings.append(time.perf_counter() - started)
-        assert response.status_code == 202
-        assert response.json() == {"accepted": True}
+    try:
+        assert gated.waiting.wait(30)
+        timings = []
+        for i in range(20):
+            started = time.perf_counter()
+            response = client_with.post(
+                "/telemetry/events",
+                json={"type": "answer_copied", "properties": {"i": i}},
+                headers=alice.headers,
+            )
+            timings.append(time.perf_counter() - started)
+            assert response.status_code == 202
+            assert response.json() == {"accepted": True}
 
-    assert max(timings) < 0.5  # no request waited for the stuck write (it would never return)
-    assert writer.pending() == 20
-    gated.gate.set()  # the database is back
+        assert max(timings) < 0.5  # no request waited for the stuck write (it would never return)
+        assert writer.pending() == 20
+    finally:
+        gated.gate.set()  # the database is back (also after a failure: closing waits for it)
     writer.flush()
     deadline = time.monotonic() + 5
     while len(stored(sessions)) < 21 and time.monotonic() < deadline:

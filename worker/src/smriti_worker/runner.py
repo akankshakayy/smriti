@@ -32,7 +32,7 @@ from typing import Any
 from sqlalchemy.exc import OperationalError
 
 from smriti_backend.jobs import ClaimedJob, JobQueue, JobStatus
-from smriti_backend.jobs.queue import conversation_of
+from smriti_backend.jobs.queue import TEST_STAGES, conversation_of
 from smriti_backend.llm.usage_limit import waiting_until
 from smriti_backend.settings import Settings
 from smriti_backend.telemetry import Event, EventType
@@ -170,6 +170,17 @@ def _cancelled(queue: JobQueue, job: ClaimedJob) -> bool:
         return False
 
 
+def _yields(queue: JobQueue, job: ClaimedJob) -> bool:
+    """A test job stops for a meeting that waits for this worker (10.78)."""
+    if job.stage not in TEST_STAGES:
+        return False
+    try:
+        return queue.should_yield(job)
+    except OperationalError as exc:
+        logger.warning("job %s: could not look for waiting meetings: %s", job.id, exc.orig)
+        return False
+
+
 def _renew(queue: JobQueue, job: ClaimedJob) -> bool:
     """Heartbeat; a database hiccup is not a lost lease (it may still expire)."""
     try:
@@ -209,6 +220,9 @@ def _run_isolated(
             if _cancelled(queue, job):
                 _stop(process)
                 return Outcome("cancelled", "cancelled; stopped the job process")
+            if _yields(queue, job):
+                _stop(process)
+                return Outcome("yielded", "stopped: a meeting needs the worker")
             next_check = now + config.cancel_check_seconds
         if now >= next_beat:
             if not _renew(queue, job):
@@ -375,6 +389,10 @@ def _run_claimed(
         else:
             logger.warning("%s: lease was taken over; wait not recorded", log)
             _record(telemetry, job, "lost", started)
+    elif outcome.kind == "yielded":
+        logger.info("%s: %s; it starts again later", log, outcome.detail)
+        queue.mark_yielded(job)
+        _record(telemetry, job, "waiting", started, "YieldedToMeeting")
     elif outcome.kind == "cancelled":
         logger.info("%s: %s", log, outcome.detail)
         _record(telemetry, job, "cancelled", started)

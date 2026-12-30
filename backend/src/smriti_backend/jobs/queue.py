@@ -12,21 +12,59 @@ holder can finish a job, so a worker that lost its lease cannot record a
 result over the one that took over.
 """
 
+import logging
 import uuid
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from sqlalchemy import func, or_, select, true, update
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select, true, update
+from sqlalchemy.orm import Session, aliased, sessionmaker
 
 from smriti_backend.jobs.models import Job
 from smriti_backend.jobs.states import JobStatus
 
+logger = logging.getLogger(__name__)
+
 MAX_ERROR_LENGTH = 4000
 # last_error of a job waiting for an AI usage limit to reset (plan 10.19).
 WAITING_PREFIX = "AIUsageLimitWait"
+
+# Measuring and trying things out: never at a real meeting's cost (10.78). They start only
+# when no meeting is being transcribed or separated, and one that runs in the worker is
+# stopped (and starts again later) as soon as a meeting needs the worker.
+TEST_STAGES = frozenset(
+    {
+        "diar_eval",
+        "key_eval",
+        "separation_set",
+        "voice_diag",
+        "voice_eval",
+        "voice_embed",
+        "voiceprint_check",
+        "llm_compare",
+        "prompt_compare",
+        "transcribe_indic_eval",
+        "diarize_candidate",
+        "separate_live",
+        "separate_batch",
+    }
+)
+# A meeting's own heavy work: anywhere, and the part that needs this machine's worker.
+WORKER_MEETING_STAGES = ("transcribe", "ingest_transcription", "diarize", "identify_speakers")
+MEETING_STAGES = ("transcribe_indic", *WORKER_MEETING_STAGES)
+YIELD_PAUSE = timedelta(seconds=60)
+
+
+def _meeting_work(stages: Collection[str], *, running: bool) -> ColumnElement[bool]:
+    """Some meeting has due (or, with `running`, also running) work of these stages."""
+    other = aliased(Job)
+    due = and_(other.status == JobStatus.PENDING, other.run_after <= func.now())
+    return exists().where(
+        other.stage.in_(stages),
+        or_(due, other.status == JobStatus.RUNNING) if running else due,
+    )
 
 
 def clip_error(error: str, limit: int = MAX_ERROR_LENGTH) -> str:
@@ -46,6 +84,18 @@ def conversation_of(payload: dict[str, Any]) -> uuid.UUID | None:
         return uuid.UUID(str(value)) if value is not None else None
     except ValueError:
         return None  # the handler rejects it as a permanent error
+
+
+def tell_owner(session: Session, job: Job) -> None:
+    """A meeting's stage failed for good: its owner and the admins are told (10.78). The
+    notice never stands in the way of recording the failure."""
+    from smriti_backend.pipeline.failures import notify_failed
+
+    try:
+        with session.begin_nested():
+            notify_failed(session, job)
+    except Exception:
+        logger.exception("job %s: nobody could be told that it failed", job.id)
 
 
 @dataclass(frozen=True)
@@ -87,6 +137,14 @@ class JobQueue(Protocol):
 
     def is_cancelled(self, job: ClaimedJob) -> bool:
         """True once the job was cancelled (the runner then stops it)."""
+        ...
+
+    def should_yield(self, job: ClaimedJob) -> bool:
+        """True for a test job while a meeting waits for this worker."""
+        ...
+
+    def mark_yielded(self, job: ClaimedJob) -> bool:
+        """A stopped test job goes back to waiting; the attempt is given back."""
         ...
 
     def mark_timed_out(self, job: ClaimedJob, limit_seconds: float) -> JobStatus | None:
@@ -168,6 +226,7 @@ class PostgresJobQueue:
                 Job.stage.not_in(skip_stages) if skip_stages else true(),
                 Job.stage.in_(only_stages) if only_stages is not None else true(),
                 Job.organization_id == organization_id if organization_id else true(),
+                or_(Job.stage.not_in(TEST_STAGES), ~_meeting_work(MEETING_STAGES, running=True)),
             )
             # Run again jobs (10.62) wait behind every other due job, so a run someone
             # asked for never holds up a new meeting or a live transcription.
@@ -215,6 +274,7 @@ class PostgresJobQueue:
             else:
                 job.transition(JobStatus.FAILED)
                 job.finished_at = datetime.now(UTC)
+                tell_owner(session, job)
 
     def heartbeat(self, job: ClaimedJob) -> bool:
         with self._sessions.begin() as session:
@@ -262,7 +322,27 @@ class PostgresJobQueue:
             else:
                 row.transition(JobStatus.FAILED)
                 row.finished_at = datetime.now(UTC)
+                tell_owner(session, row)
             return row.status
+
+    def should_yield(self, job: ClaimedJob) -> bool:
+        """True for a test job while a meeting waits for this worker (10.78)."""
+        if job.stage not in TEST_STAGES:
+            return False
+        with self._sessions() as session:
+            return bool(session.scalar(select(_meeting_work(WORKER_MEETING_STAGES, running=False))))
+
+    def mark_yielded(self, job: ClaimedJob) -> bool:
+        """A stopped test job goes back to waiting; the attempt is given back."""
+        with self._sessions.begin() as session:
+            row = self._held(session, job)
+            if row is None:
+                return False
+            row.transition(JobStatus.PENDING)
+            row.attempts = max(0, row.attempts - 1)
+            row.run_after = func.now() + YIELD_PAUSE
+            row.lease_token = row.lease_expires_at = None
+            return True
 
     def mark_waiting(self, job: ClaimedJob, until: datetime) -> bool:
         """An AI usage limit is reached until `until` (plan 10.19): the job waits until

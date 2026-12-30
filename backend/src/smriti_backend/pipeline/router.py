@@ -43,6 +43,7 @@ class StageOut(BaseModel):
     max_attempts: int | None
     # Exception type and message of the last attempt, when it failed (or is being retried).
     error: str | None
+    reason: str | None = None
     next_attempt_at: datetime | None
     started_at: datetime | None
     finished_at: datetime | None

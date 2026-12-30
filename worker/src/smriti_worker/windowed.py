@@ -11,7 +11,7 @@ from typing import Any, BinaryIO
 
 from smriti_backend.settings import Settings
 from smriti_worker.asr import SAMPLE_RATE, UnreadableAudioError
-from smriti_worker.diarization import Diarizer, SherpaOnnxDiarizer, SpeakerTurn
+from smriti_worker.diarization import Diarizer, IsolatedDiarizer, SpeakerTurn
 from smriti_worker.live import LiveTrack, assemble
 
 
@@ -31,7 +31,7 @@ def engines(settings: Settings) -> Any:  # noqa: ANN401
     return SimpleNamespace(
         settings=settings.model_copy(update={"indic_worker_loudness_target_dbfs": None}),
         asr=NoSpeechRecognition(),
-        diarizer=SherpaOnnxDiarizer(settings),
+        diarizer=IsolatedDiarizer(settings),
         voices=separation,  # no voiceprints are made here: one model is enough
         separation=None,
     )
@@ -108,6 +108,12 @@ class WindowedDiarizer:
 
     def __init__(self, settings: Settings) -> None:
         self._engines = engines(settings)
+        self._handled: list[dict[str, Any]] = []
+
+    def take_handled(self) -> list[dict[str, Any]]:
+        """As `IsolatedDiarizer.take_handled`, over the whole recording."""
+        found, self._handled = self._handled, []
+        return found
 
     @property
     def model_name(self) -> str:
@@ -124,7 +130,9 @@ class WindowedDiarizer:
         except av.error.InvalidDataError as exc:
             raise UnreadableAudioError(str(exc)) from exc
         data = cut_settings(self._engines.settings)
-        turns = separate(self._engines, pcm, "", data, num_speakers, lambda: None)
+        track = stretches(self._engines, pcm, "", data, lambda: None)
+        self._handled += track.handled
+        turns = turns_of(self._engines.settings, track, len(pcm), num_speakers)
         return [SpeakerTurn(*t) for t in turns]
 
 
@@ -132,4 +140,4 @@ def build_diarizer(settings: Settings) -> Diarizer:
     """The diarizer of whole recordings (uploads, Re-identify)."""
     if settings.diarization_method == "windowed":
         return WindowedDiarizer(settings)
-    return SherpaOnnxDiarizer(settings)
+    return IsolatedDiarizer(settings)

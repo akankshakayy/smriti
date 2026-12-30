@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from eko_deploy import ENV_FILE, env_values, ssh  # noqa: E402
+from eko_deploy import ENV_FILE, env_values, release_check_gate, ssh  # noqa: E402
 
 REMOTE = "conversational_intelligence/indic-worker"
 CANDIDATES = "conversational_intelligence/stt-candidates"
@@ -59,6 +59,10 @@ def token() -> int:
 def upload() -> int:
     if subprocess.run(["git", "diff", "--quiet", "HEAD"], cwd=ROOT).returncode != 0:
         print("commit first: upload sends the committed HEAD", file=sys.stderr)
+        return 1
+    ok, why = release_check_gate()
+    if not ok:
+        print(why, file=sys.stderr)
         return 1
     archive = subprocess.run(
         ["git", "archive", "--format=tar", "HEAD"], cwd=ROOT, capture_output=True, check=True

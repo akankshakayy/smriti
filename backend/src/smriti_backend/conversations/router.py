@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -81,6 +81,8 @@ class ConversationOut(BaseModel):
     # the first provider in ASR_PROVIDERS, why (plan 4.11); GET /conversations/{id} only.
     transcribed_with: str | None = None
     transcription_fallback: str | None = None
+    # Stretches whose speakers were told apart in a simpler way (10.78): please check.
+    simple_separation: list[dict[str, Any]] = []
 
 
 class SegmentOut(BaseModel):
@@ -257,7 +259,9 @@ def get_conversation(
     out.my_access = access_level(db, user, conversation)
     current = db.execute(
         restrict_to_accessible(
-            select(Transcript.provider, Transcript.fallback_reason).where(
+            select(
+                Transcript.provider, Transcript.fallback_reason, Transcript.handled_windows
+            ).where(
                 Transcript.conversation_id == conversation.id,
                 Transcript.id.in_(current_transcript_ids()),
             ),
@@ -266,7 +270,8 @@ def get_conversation(
         )
     ).first()
     if current is not None:
-        out.transcribed_with, out.transcription_fallback = current
+        out.transcribed_with, out.transcription_fallback, handled = current
+        out.simple_separation = [h for h in handled or [] if h["how"] == "simple"]
     out.pipeline_state = pipeline_states(db, user, [conversation])[conversation.id]
     out.processed_at = processed_at(db, user, [conversation])[conversation.id]
     return out

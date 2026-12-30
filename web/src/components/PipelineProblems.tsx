@@ -5,6 +5,7 @@ import type { ConversationStatus, StageName, StageStatus } from "../api/types";
 import { formatDateTime } from "../lib/format";
 import { PROVIDER_LABEL, STAGE_LABEL, troubledStages } from "../lib/status";
 import { IndicWaiting } from "./IndicWaiting";
+import { failureReason } from "../lib/failures";
 import { ErrorAlert } from "./ui";
 
 type Retry = (stage: StageName, providers?: string[]) => Promise<void>;
@@ -113,6 +114,12 @@ function StageProblem({
         <p className="faint" style={{ margin: 0, fontSize: 13, fontWeight: 700 }}>
           Processing was stopped{stage.finished_at ? ` at ${formatDateTime(stage.finished_at)}` : ""}. Everything done
           before it is kept.
+        </p>
+      )}
+      {!cancelled && failed && (
+        <p style={{ margin: 0 }}>
+          {failureReason(stage.reason)} The recording is safe.
+          {stage.finished_at ? ` It failed at ${formatDateTime(stage.finished_at)}.` : ""}
         </p>
       )}
       {!cancelled && stage.error && <pre className="stage-error">{stage.error}</pre>}

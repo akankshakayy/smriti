@@ -72,6 +72,8 @@ class LiveTrack:
     processed_ms: int = 0
     pieces: list[Piece] = field(default_factory=list)
     recognition_ms: int = 0
+    # Where the separation library stopped, and what was done instead (10.78).
+    handled: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _mean(vectors: list[list[float]], weights: list[float]) -> list[float]:
@@ -221,4 +223,5 @@ def assemble(
         "segments": segments,
         "turns": turns,
         "speakers": speakers,
+        "handled_windows": track.handled,
     }

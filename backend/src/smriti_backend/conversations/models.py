@@ -8,8 +8,10 @@ never modified; corrections will be added as new versions.
 import uuid
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 from sqlalchemy import DateTime, Float, ForeignKey, Index, String, Text, func, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from smriti_backend.db import Base, str_enum
@@ -113,6 +115,9 @@ class Transcript(OrgScoped, Base):
     speakers_requested: Mapped[int | None] = mapped_column()
     # Raw versions (plan 10.22): how many recording parts (0..n-1) the text covers.
     audio_parts: Mapped[int] = mapped_column(default=1, server_default="1")
+    # Where the separation library stopped (10.78): [{source, start_ms, end_ms, how}],
+    # how = "retried" (separated after all) or "simple" (told apart in a simpler way).
+    handled_windows: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

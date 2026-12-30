@@ -88,6 +88,21 @@ def transcribe_pieces(
     return pieces, round((time.monotonic() - started) * 1000), sum(boosted)
 
 
+def handled_at(diarizer: Any, start_ms: int, length_ms: int) -> list[dict]:  # noqa: ANN401
+    """Where the separation library just stopped (10.78), in the track's time. What
+    lies past `length_ms` is separated again with the next window."""
+    take = getattr(diarizer, "take_handled", None)
+    return [
+        {
+            "start_ms": start_ms + h["start_ms"],
+            "end_ms": start_ms + min(h["end_ms"], length_ms),
+            "how": h["how"],
+        }
+        for h in (take() if take else [])
+        if h["start_ms"] < length_ms
+    ]
+
+
 def process_window(
     engines: Any,  # noqa: ANN401
     track: LiveTrack,
@@ -116,6 +131,7 @@ def process_window(
             if length_ms < 3 * s.live_window_seconds * 1000:
                 return False
             end = length_ms - int(s.live_margin_seconds * 1000)  # no pause for minutes
+    track.handled += handled_at(engines.diarizer, start, end)
     pad = int(data["pad_ms"])
     max_ms = int(data["max_cut_seconds"] * 1000) - 2 * pad
     kept = [t for t in turns if t.start_ms < end]

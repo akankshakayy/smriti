@@ -22,6 +22,7 @@ import signal
 import threading
 import time
 import uuid
+from pathlib import Path
 from types import FrameType, SimpleNamespace
 
 from smriti_backend.actions.overdue import ensure_daily_job, mark_overdue
@@ -167,6 +168,10 @@ def main() -> None:
         action="store_true",
         help="take only speech-enhancement trial jobs (needs DeepFilterNet)",
     )
+    check = commands.add_parser(
+        "release-check", help="on the host: real recordings end to end before a release (10.79)"
+    )
+    check.add_argument("folder", type=Path)
     separation = commands.add_parser(
         "separation-host",
         help="on the host: separate past meetings as live ones are today (10.72)",
@@ -235,6 +240,10 @@ def main() -> None:
         from smriti_backend.llm.relay import serve
 
         return serve(get_settings(), once=args.once)
+    if args.command == "release-check":
+        from smriti_worker.release_check import run as release_check
+
+        return 0 if release_check(args.folder, get_settings(), Path.cwd()) else 1
     if args.command == "separation-host":
         from smriti_worker.separation_host import main as separation_main
 

@@ -265,6 +265,11 @@ def result_body(job: dict[str, Any], track_id: str) -> dict[str, Any]:
                     {"speaker": 0, "seconds": 5.0, "embedding": VOICE},
                     {"speaker": 1, "seconds": 5.0, "embedding": OTHER},
                 ],
+                # 10.78: the separation library stopped twice; once a simpler way was used.
+                "handled_windows": [
+                    {"start_ms": 0, "end_ms": 4_000, "how": "retried"},
+                    {"start_ms": 5_000, "end_ms": 9_000, "how": "simple"},
+                ],
             }
         ],
         "metrics": {
@@ -403,6 +408,16 @@ def test_the_indic_worker_transcribes_and_the_pipeline_follows(
     with sessions.begin() as db:  # what measure_levels stores (the test audio is not real)
         for line in lines:
             db.add(SegmentLevel(segment_id=line.id, conversation_id=cid, level_dbfs=-20.0))
+
+    # 10.78: the meeting page names the stretch separated in a simpler way, and it still
+    # does after a person corrected a line (below: the corrected version keeps it).
+    def simple() -> object:
+        page = client.get(f"/conversations/{cid}", headers=world["alice"].headers)
+        return page.json()["simple_separation"]
+
+    stretch = [{"source": "mic", "start_ms": 5_000, "end_ms": 9_000, "how": "simple"}]
+    assert simple() == stretch
+
     # A few seconds per speaker: the stored scores are not used, so nothing is suggested.
     made = identify_speakers(cid, sessions, storage, get_settings(), Refuses())  # type: ignore[arg-type]
     assert made == 0
@@ -432,6 +447,7 @@ def test_the_indic_worker_transcribes_and_the_pipeline_follows(
     assert fixed.status_code == 200, fixed.text
     shown = client.get(f"/conversations/{cid}/segments", headers=world["alice"].headers).json()
     assert not any(x["unclear"] for x in shown)
+    assert simple() == stretch
 
 
 def test_a_meeting_of_another_organization_is_not_sent_to_the_indic_worker(

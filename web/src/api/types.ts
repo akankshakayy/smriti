@@ -113,6 +113,8 @@ export interface Conversation {
   // Who transcribed the current version and, after a fallback, why (plan 4.11).
   transcribed_with?: string | null;
   transcription_fallback?: string | null;
+  // Stretches whose speakers were told apart in a simpler way (10.78).
+  simple_separation?: { source: string; start_ms: number; end_ms: number }[];
 }
 
 export interface Segment {
@@ -246,6 +248,8 @@ export interface StageStatus {
   max_attempts: number | null;
   /** Exception type and message of the last attempt, when it failed or is being retried. */
   error: string | null;
+  /** Why it failed, as a code (lib/failures.ts has the words). */
+  reason?: string | null;
   next_attempt_at: string | null;
   started_at: string | null;
   finished_at: string | null;
