@@ -73,6 +73,12 @@ def test_every_method_is_scored_on_the_labelled_blocks(
         row = db.scalars(select(EvalRun).where(EvalRun.suite == separation_set.SUITE)).one()
         assert row.sample_count == 1 and row.totals["voiceprints.wrong"] < 0.1
         assert {s["meeting"] for s in row.samples} == {str(cid)}
+        # Readable again after the log of the run is gone.
+        from smriti_backend.ops.voice_check import last_test_set
+
+        last = {x["method"]: x for x in last_test_set(db)}
+        assert last["voiceprints"]["wrong"] < 0.1 < last["current"]["wrong"]
+        assert [b["held_out"] for b in last["voiceprints"]["blocks"]] == [False, True] * 2
 
 
 def test_nothing_labelled_is_not_an_error(

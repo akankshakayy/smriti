@@ -708,6 +708,38 @@ def queue_test_set(db: Session, queue: JobQueue, org: uuid.UUID, label: str) -> 
     return {"status": "queued", "meetings": len(keys)}
 
 
+def last_test_set(db: Session) -> list[dict]:
+    """The newest stored test-set result, one row per method and meeting (numbers only):
+    logged at every start, as the log of the run itself is gone within an hour."""
+    from smriti_backend.metrics.models import EvalRun
+
+    newest = db.scalars(
+        select(EvalRun)
+        .where(EvalRun.suite == "separation-test-set")
+        .order_by(EvalRun.run_at.desc())
+        .limit(1)
+    ).first()
+    if newest is None:
+        return []
+    shown = ("wrong", "missed", "false", "confusion", "people", "speakers", "holding_two",
+             "voices_named", "voices_wrong", "named_seconds", "wrong_seconds")  # fmt: skip
+    return [
+        {
+            "run_at": newest.run_at.isoformat(timespec="seconds"),
+            "method": s["method"],
+            "meeting": s["meeting"],
+            "seconds": s["seconds"],
+            **{x: s[x] for x in shown},
+            "blocks": [
+                {"from_minute": b["from_minute"], "held_out": b["held_out"],
+                 **{x: b[x] for x in shown}}
+                for b in s["blocks"]
+            ],
+        }
+        for s in newest.samples
+    ]  # fmt: skip
+
+
 REBUILD_RESOURCE = "ops_rebuild_voiceprints"
 
 
@@ -958,6 +990,8 @@ def run_voice_check(
                 "SEPARATION TEST SET QUEUED",
                 queue_test_set(db, queue, org, settings.ops_separation_test_set),
             )
+            for row in last_test_set(db):
+                _log("SEPARATION TEST SET LAST", row)
     for title in (t.strip() for t in (settings.ops_speaker_version_meetings or "").split(",")):
         if title:
             with sessions.begin() as db:
