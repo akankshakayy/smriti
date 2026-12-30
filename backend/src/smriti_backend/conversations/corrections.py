@@ -79,6 +79,7 @@ def corrected_version(db: Session, base: Transcript) -> Transcript:
         derived_from_id=base.id,
         provider=base.provider,  # corrections by people over that recognizer's text
         fallback_reason=base.fallback_reason,
+        handled_windows=base.handled_windows,
     )
     db.add(version)
     db.flush()

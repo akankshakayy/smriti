@@ -176,12 +176,21 @@ class IsolatedDiarizer(SherpaOnnxDiarizer):
     HALVES_UP_TO_S = 600
     SMALLEST_S = 15
     PAD_S = 11  # longer than the engine's own 10 s chunk
+    # No answer in this long (or 10 times the audio) counts as a crash too.
+    PATIENCE_S = 900.0
 
     def __init__(self, settings: Settings) -> None:
         super().__init__(settings)
         self._child: Any = None
         self._command = [sys.executable, "-m", "smriti_worker.diar_child"]
         self.crashes = 0
+        # Where the library stopped and what was done instead, since `take_handled`:
+        # {start_ms, end_ms, how: "retried" (separated after all) | "simple"}.
+        self._handled: list[dict[str, Any]] = []
+
+    def take_handled(self) -> list[dict[str, Any]]:
+        found, self._handled = self._handled, []
+        return found
 
     def diarize(self, audio: BinaryIO, num_speakers: int | None = None) -> list[SpeakerTurn]:
         import av
@@ -193,16 +202,24 @@ class IsolatedDiarizer(SherpaOnnxDiarizer):
             raise UnreadableAudioError(str(exc)) from exc
         return self.turns(samples, num_speakers)
 
-    def turns(self, samples: Any, num_speakers: int | None = None) -> list[SpeakerTurn]:  # noqa: ANN401
+    def turns(
+        self,
+        samples: Any,  # noqa: ANN401
+        num_speakers: int | None = None,
+        at_ms: int = 0,
+    ) -> list[SpeakerTurn]:
+        """`at_ms`: where `samples` start in the audio first asked about."""
         import numpy as np
 
         got = self._ask(samples, num_speakers)
         if got is not None:
             return got
         length = len(samples) * 1000 // SAMPLE_RATE
+        span = {"start_ms": at_ms, "end_ms": at_ms + length}
         silence = np.zeros(self.PAD_S * SAMPLE_RATE, dtype=np.float32)
         got = self._ask(np.concatenate([samples, silence]), num_speakers)
         if got is not None:
+            self._handled.append({**span, "how": "retried"})
             return [
                 SpeakerTurn(t.start_ms, min(t.end_ms, length), t.speaker)
                 for t in got
@@ -215,16 +232,17 @@ class IsolatedDiarizer(SherpaOnnxDiarizer):
         if len(samples) <= self.SMALLEST_S * SAMPLE_RATE:
             from smriti_worker.voiceprint import speech_spans
 
+            self._handled.append({**span, "how": "simple"})
             per_ms = SAMPLE_RATE // 1000
             spans = speech_spans((np.clip(samples, -1, 1) * 32767).astype(np.int16))
             return [SpeakerTurn(a // per_ms, b // per_ms, 0) for a, b in spans]
         half = len(samples) // 2
-        first = self.turns(samples[:half], num_speakers)
+        first = self.turns(samples[:half], num_speakers, at_ms)
         after = max((t.speaker for t in first), default=-1) + 1
         shift = half * 1000 // SAMPLE_RATE
         return first + [
             SpeakerTurn(t.start_ms + shift, t.end_ms + shift, t.speaker + after)
-            for t in self.turns(samples[half:], num_speakers)
+            for t in self.turns(samples[half:], num_speakers, at_ms + shift)
         ]
 
     def _ask(self, samples: Any, num_speakers: int | None) -> list[SpeakerTurn] | None:  # noqa: ANN401
@@ -241,8 +259,13 @@ class IsolatedDiarizer(SherpaOnnxDiarizer):
                 )
         data = np.asarray(samples, dtype=np.float32)
         with self._lock:
+            watchdog: threading.Timer | None = None
             try:
                 child = self._running()
+                patience = max(self.PATIENCE_S, 10 * len(data) / SAMPLE_RATE)
+                watchdog = threading.Timer(patience, child.kill)
+                watchdog.daemon = True
+                watchdog.start()
                 head = {"samples": len(data), "num_speakers": num_speakers}
                 child.stdin.write(json.dumps(head).encode() + b"\n")
                 child.stdin.write(data.tobytes())
@@ -250,6 +273,9 @@ class IsolatedDiarizer(SherpaOnnxDiarizer):
                 line = child.stdout.readline()
             except BrokenPipeError:
                 line = b""
+            finally:
+                if watchdog is not None:
+                    watchdog.cancel()
             if not line:
                 code = self._child.wait()
                 self._child = None

@@ -16,7 +16,7 @@ Times are IST.
 
 Message each time: `ComputeEmbeddings: This segment is too short, which should not happen since we have already filtered short segments`, then the program ended (code 255).
 
-**Why.** On some audio the speaker separation library (sherpa-onnx) ends its own program instead of reporting an error, and that program was the whole transcription worker. Since 29-Dec 15:05 finished recordings are separated in many short windows (10.73), so the library meets many more places where this can happen. Not the cause: server restarts, disk, memory, the pyannote runs (the last ended 19:21) and the LLM step. The exact sound that triggers it was not reproduced on public voices.
+**Why.** On some audio the speaker separation library (sherpa-onnx) ends its own program instead of reporting an error, and that program was the whole transcription worker. Since 29-Dec 15:05 finished recordings are separated in many short windows (10.73), so the library meets many more places where this can happen. Not the cause: server restarts, disk, memory, the pyannote runs (the last ended 19:21) and the LLM step. The sound that triggers it is one window of 72.7 seconds, 19 min 47 s into the meeting; public voices did not trigger it.
 
 **Why no retry overnight.** Each run may be tried twice; both tries hit the same spot, and a run that used up its tries is not started again by itself.
 
@@ -26,3 +26,9 @@ Message each time: `ComputeEmbeddings: This segment is too short, which should n
 - The library runs in a small process of its own. If it ends, that window is tried with silence after it, then in halves, then as plain speech. Same results as before on public voices (26 of 26 turns). On the transcription worker since 30-Dec 11:10:50.
 - A meeting that fails for good sends a notice to its owner and the admins; its page says why in plain words and that the recording is safe.
 - Test jobs start only when no meeting is being transcribed or separated, on this machine or the R730, and one running in the app's worker stops when a meeting needs it.
+- A window that still fails after the second try is separated in a simpler way (its speech is cut out and each stretch's voice compared with the rest), the meeting carries on, and its page names the stretch so the speakers there can be checked. A library that never answers counts as a failure too.
+- That window is kept on Eko's server as a permanent test.
+
+**Rule from 30-Dec (10.79).** Any change to transcription or speaker separation is first run on 2-3 real recordings end to end. The deploy and the worker's upload refuse code or settings that have not passed. The recordings used are the 29-Dec meeting, an in-room recording and a phone call; they stay on Eko's server.
+
+**Today's recording that stopped at 11:40.** The recording page's sound parts and its once-a-minute check-ins both ended between 11:40:08 and 11:40:18, while another open tab carried on. The network and the app were working. A microphone that stops sends a last part first, and none came. So the page itself went away (closed, crashed, or its device slept); the server cannot tell which. 90 parts, about 15 minutes, are saved.

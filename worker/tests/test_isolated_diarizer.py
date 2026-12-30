@@ -92,3 +92,23 @@ def test_the_real_child_speaks_the_same_language(tmp_path: Path) -> None:
     d._command = [sys.executable, "-m", "smriti_worker.diar_child"]
     with contextlib.suppress(RuntimeError):
         assert isinstance(d.turns(np.zeros(RATE)), list)
+
+
+def test_what_was_done_about_a_crash_is_reported_with_its_place(tmp_path: Path) -> None:
+    d = diarizer(tmp_path, "x[-1] != 0")
+    d.turns(np.ones(3 * RATE))
+    assert d.take_handled() == [{"start_ms": 0, "end_ms": 3000, "how": "retried"}]
+    assert d.take_handled() == []  # reported once
+    # 40 s: halves of 20 s, then 10 s; only the third quarter keeps ending the library.
+    sound = np.zeros(40 * RATE, np.float32)
+    sound[20 * RATE : 30 * RATE] = 0.5
+    d = diarizer(tmp_path, "x.any()")
+    d.turns(sound)
+    assert d.take_handled() == [{"start_ms": 20_000, "end_ms": 30_000, "how": "simple"}]
+
+
+def test_a_library_that_never_answers_counts_as_a_crash(tmp_path: Path) -> None:
+    d = diarizer(tmp_path, "x[-1] != 0 and __import__('time').sleep(60) is None")
+    d.PATIENCE_S = 0.5
+    assert d.turns(np.ones(RATE // 100)) == [SpeakerTurn(0, 10, 0)]
+    assert d.crashes == 1

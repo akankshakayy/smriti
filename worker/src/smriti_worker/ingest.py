@@ -131,6 +131,13 @@ def ingest_transcription(
         audio_parts=work.audio_parts,
         base_id=work.base_id,
         run_id=run_id,
+        handled_windows=[
+            {"source": t["source"], **h}
+            for t in data["tracks"]
+            for h in t.get("handled_windows") or []
+        ]
+        if work.audio_parts == 1
+        else None,
     )
     storage.delete(result_key)
     return transcript_id

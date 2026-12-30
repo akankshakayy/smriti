@@ -113,6 +113,8 @@ export interface Conversation {
   // Who transcribed the current version and, after a fallback, why (plan 4.11).
   transcribed_with?: string | null;
   transcription_fallback?: string | null;
+  // Stretches whose speakers were told apart in a simpler way (10.78).
+  simple_separation?: { source: string; start_ms: number; end_ms: number }[];
 }
 
 export interface Segment {

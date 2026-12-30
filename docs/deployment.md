@@ -188,6 +188,12 @@ Merge to `main` as usual, then:
 make deploy        # = python scripts/eko_deploy.py upload && python scripts/eko_deploy.py deploy
 ```
 
+**Real recordings before every change to transcription or speaker separation** (10.79):
+`python scripts/release_check.py start` runs the committed code on real recordings on the
+R730, end to end, and on every audio window that once stopped the separation library;
+`python scripts/release_check.py status` shows the numbers. `deploy` and the Indic
+worker's `upload` refuse transcription code or settings that have not passed.
+
 **Page checks before every deploy** (14.21, `qa/README.md`): `deploy` first makes sure
 this checkout is clean and is exactly the uploaded commit, then runs `make qa-app-check`
 on it (every page as member and admin on made-up data: broken links, titles, noindex,

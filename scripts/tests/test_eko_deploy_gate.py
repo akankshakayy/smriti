@@ -20,6 +20,7 @@ class Fake:
         self.checks_run = 0
         self.checks_exit = 0
         self.passed = tmp_path / "passed.json"
+        self.real = (True, "passed on real recordings")
 
     def git(self, *argv: str) -> str:
         if argv[0] == "status":
@@ -48,6 +49,7 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
     monkeypatch.setattr(eko_deploy, "ssh", f.ssh)
     monkeypatch.setattr(eko_deploy, "run_page_checks", f.run_page_checks)
     monkeypatch.setattr(eko_deploy, "PASSED", f.passed)
+    monkeypatch.setattr(eko_deploy, "release_check_gate", lambda: f.real)
     return f
 
 
@@ -100,4 +102,13 @@ def test_a_pass_for_another_commit_is_not_reused(fake: Fake) -> None:
 
     assert eko_deploy.main(["deploy"]) == 1
     assert fake.checks_run == 1
+    assert not fake.deployed()
+
+
+def test_nothing_goes_live_before_the_real_recordings_passed(fake: Fake) -> None:
+    """10.79: page checks are not even started."""
+    fake.real = (False, "not run on real recordings")
+
+    assert eko_deploy.main(["deploy"]) == 1
+    assert fake.checks_run == 0
     assert not fake.deployed()

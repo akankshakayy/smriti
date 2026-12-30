@@ -343,6 +343,9 @@ def process(job: Job, client: Client, engines: Engines, beat: Heartbeat, folder:
             pcm = decode_pcm(f)
         duration_ms = len(pcm) * 1000 // SAMPLE_RATE
         audio_seconds += duration_ms / 1000
+        from smriti_worker.indic_live import handled_at
+
+        handled = handled_at(engines.whole, 0, duration_ms)
         cuts: list[Cut] = [
             c
             for c in plan_cuts(turns, pcm, pad_ms=pad, gap_ms=int(d["merge_gap_ms"]), max_ms=max_ms)
@@ -392,6 +395,7 @@ def process(job: Job, client: Client, engines: Engines, beat: Heartbeat, folder:
                     for t in turns
                 ],  # fmt: skip
                 "speakers": speakers,
+                "handled_windows": handled,
             }
         )
         path.unlink(missing_ok=True)

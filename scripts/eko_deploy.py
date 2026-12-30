@@ -145,11 +145,34 @@ def page_checks_gate() -> tuple[bool, str]:
     return True, f"page checks passed for {head[:7]}"
 
 
+# Real recordings for the release check (10.79); only on Eko's server.
+RECORDINGS = "conversational_intelligence/eval-data/release-check"
+
+
+def release_check_gate() -> tuple[bool, str]:
+    """No change to transcription or speaker separation goes live before it has run on
+    real recordings end to end (10.79, scripts/release_check.py)."""
+    from smriti_worker.release_check import fingerprint
+
+    done = ssh(f"cat ~/{RECORDINGS}/passed.json", capture=True)
+    try:
+        passed = json.loads(done.stdout).get("fingerprint") if done.returncode == 0 else None
+    except ValueError:
+        passed = None
+    if passed == fingerprint(ROOT):
+        return True, "the real-recordings check passed for this transcription code"
+    return False, (
+        "this transcription / speaker separation code has not passed on real recordings: "
+        "run `python scripts/release_check.py start`, then `status`"
+    )
+
+
 def deploy() -> int:
-    ok, why = page_checks_gate()
-    print(f"deploy gate: {why}")
-    if not ok:
-        return 1
+    for gate in (release_check_gate, page_checks_gate):
+        ok, why = gate()
+        print(f"deploy gate: {why}")
+        if not ok:
+            return 1
     return ssh(f"cd ~/{REMOTE_DIR} && eko-deploy deploy --no-prompt {SLUG}").returncode
 
 

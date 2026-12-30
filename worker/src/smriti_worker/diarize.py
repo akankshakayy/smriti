@@ -595,6 +595,8 @@ def diarize_conversation(
     model_name = diarizer.model_name
     if given:
         model_name = str((data.provider_output or {}).get("diarization_model") or "provider")
+    # Where the separation library stopped (10.78); None: the raw version's own turns.
+    handled: list[dict] | None = None if given else []
     for track in data.tracks:
         if track.source not in sources_with_speech:
             continue
@@ -610,6 +612,9 @@ def diarize_conversation(
                 turns[track.source] = diarizer.diarize(audio, num_speakers=wanted)
             else:
                 turns[track.source] = diarizer.diarize(audio)
+        take = getattr(diarizer, "take_handled", None)
+        if take and handled is not None:
+            handled += [{"source": track.source.value, **h} for h in take()]
 
     analysis: EchoAnalysis | None = None
     if online and TrackSource.MIC in sources_with_speech:
@@ -709,10 +714,10 @@ def diarize_conversation(
                 # Lost a race with another run; keep the first one.
                 storage.delete(output_key)
                 return None
-            raw_provider, raw_fallback = session.execute(
-                select(Transcript.provider, Transcript.fallback_reason).where(
-                    Transcript.id == data.raw_transcript_id
-                )
+            raw_provider, raw_fallback, raw_handled = session.execute(
+                select(
+                    Transcript.provider, Transcript.fallback_reason, Transcript.handled_windows
+                ).where(Transcript.id == data.raw_transcript_id)
             ).one()
             session.add(
                 Transcript(
@@ -723,6 +728,7 @@ def diarize_conversation(
                     # The text is the raw version's: same recognizer (and fallback).
                     provider=raw_provider,
                     fallback_reason=raw_fallback,
+                    handled_windows=raw_handled if handled is None else handled or None,
                     model=model_name,
                     raw_output_key=output_key,
                     speakers_requested=target if reidentify is not None else None,

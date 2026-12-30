@@ -108,6 +108,12 @@ class WindowedDiarizer:
 
     def __init__(self, settings: Settings) -> None:
         self._engines = engines(settings)
+        self._handled: list[dict[str, Any]] = []
+
+    def take_handled(self) -> list[dict[str, Any]]:
+        """As `IsolatedDiarizer.take_handled`, over the whole recording."""
+        found, self._handled = self._handled, []
+        return found
 
     @property
     def model_name(self) -> str:
@@ -124,7 +130,9 @@ class WindowedDiarizer:
         except av.error.InvalidDataError as exc:
             raise UnreadableAudioError(str(exc)) from exc
         data = cut_settings(self._engines.settings)
-        turns = separate(self._engines, pcm, "", data, num_speakers, lambda: None)
+        track = stretches(self._engines, pcm, "", data, lambda: None)
+        self._handled += track.handled
+        turns = turns_of(self._engines.settings, track, len(pcm), num_speakers)
         return [SpeakerTurn(*t) for t in turns]
 
 

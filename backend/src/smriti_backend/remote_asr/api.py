@@ -408,6 +408,14 @@ class SpeakerIn(BaseModel):
     embedding: list[float] = Field(min_length=8, max_length=4096)
 
 
+class HandledIn(BaseModel):
+    """Where the separation library stopped, and what was done instead (10.78)."""
+
+    start_ms: int = Field(ge=0)
+    end_ms: int = Field(ge=0)
+    how: Literal["retried", "simple"]
+
+
 class ResultTrackIn(BaseModel):
     track_id: uuid.UUID
     source: str
@@ -417,6 +425,7 @@ class ResultTrackIn(BaseModel):
     segments: list[SegmentIn] = Field(max_length=100_000)
     turns: list[TurnIn] = Field(max_length=100_000)
     speakers: list[SpeakerIn] = Field(default_factory=list, max_length=200)
+    handled_windows: list[HandledIn] = Field(default_factory=list, max_length=10_000)
 
 
 class ResultIn(BaseModel):
