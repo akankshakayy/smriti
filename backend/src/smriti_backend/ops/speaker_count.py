@@ -10,6 +10,8 @@
   it teaches (even) or is held out (odd), labelled seconds, and per voice of the newest
   speaker version the seconds it speaks there and the key person it matched inside the
   labelled stretch ("P1" = most speech). Learning needs labelled speech in both kinds.
+- `LABEL BLOCKS {...}`: the same meetings before anyone labelled them: which blocks to
+  label first so that most enrolled people are covered (`blocks_to_label`).
 """
 
 import json
@@ -33,8 +35,8 @@ from smriti_backend.conversations.models import (
 )
 from smriti_backend.conversations.versions import current_transcript_ids
 from smriti_backend.jobs import Job, JobQueue
-from smriti_backend.settings import Settings
-from smriti_backend.speaker_id.models import MeetingAttendee
+from smriti_backend.settings import Settings, get_settings
+from smriti_backend.speaker_id.models import MeetingAttendee, SpeakerMatchResult
 from smriti_backend.speaker_versions import service as versions
 from smriti_backend.speaker_versions.models import SpeakerVersion
 from smriti_backend.storage import Storage, get_storage
@@ -43,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 MIN_SECONDS = 15.0  # a voice with less is not counted as a person
 BLOCK_MS = 5 * 60 * 1000  # as `smriti_worker.key_eval.BLOCK_MS`: even teach, odd held out
+LABEL_MIN_MS = 20_000  # of one person's speech in a block worth labelling for them
 
 
 def _log(tag: str, data: dict[str, Any]) -> None:
@@ -195,6 +198,92 @@ def log_key_blocks(db: Session, storage: Storage, version_id: uuid.UUID) -> None
     key = latest(db, version.conversation_id)
     if key is not None and key.labelled:
         _log("KEY BLOCKS", key_blocks(db, storage, version.conversation_id))
+    elif str(version.conversation_id) in (get_settings().ops_key_blocks_meetings or ""):
+        _log("LABEL BLOCKS", blocks_to_label(db, storage, version.conversation_id))
+
+
+def pick_blocks(said: dict[int, dict[str, int]], most: int = 6) -> list[dict[str, Any]]:
+    """Which 5-minute blocks to label first: each step the block where the most people not
+    covered yet speak at least LABEL_MIN_MS, then the one with the most of their speech."""
+    steps: list[dict[str, Any]] = []
+    covered: set[str] = set()
+    left = dict(said)
+    while left and len(steps) < most:
+        gains = {}
+        for n, people in left.items():
+            new = [ms for p, ms in people.items() if p not in covered and ms >= LABEL_MIN_MS]
+            gains[n] = (len(new), sum(new), -n)
+        best = max(gains, key=gains.__getitem__)
+        if not gains[best][0]:
+            break
+        heard = {p for p, ms in left.pop(best).items() if ms >= LABEL_MIN_MS}
+        steps.append({"from_min": best * 5, "new": len(heard - covered), "people": len(heard)})
+        covered |= heard
+    return steps
+
+
+def blocks_to_label(db: Session, storage: Storage, cid: uuid.UUID) -> dict[str, Any]:
+    """For a meeting nobody labelled yet: where enrolled people probably speak, from the
+    current speakers' matching and, when ready, the newest speaker version's. A guess
+    until people label; aliases, minutes and seconds only."""
+    said: dict[str, dict[int, Counter[str]]] = {}
+    alias: dict[str, str] = {}
+
+    def add(source: str, who: str, start: int, end: int) -> None:
+        name = alias.setdefault(who, f"P{len(alias) + 1}")
+        for n in range(start // BLOCK_MS, end // BLOCK_MS + 1):
+            ms = min(end, (n + 1) * BLOCK_MS) - max(start, n * BLOCK_MS)
+            if ms > 0:
+                said.setdefault(source, {}).setdefault(n, Counter())[name] += ms
+
+    run_id = db.scalar(
+        select(SpeakerMatchResult.run_id)
+        .where(SpeakerMatchResult.conversation_id == cid)
+        .order_by(SpeakerMatchResult.created_at.desc())
+        .limit(1)
+    )
+    results = db.scalars(select(SpeakerMatchResult).where(SpeakerMatchResult.run_id == run_id))
+    who = {r.speaker_label: str(r.best_user_id) for r in results
+           if r.best_user_id and _probable(r.outcome, r.reason)}  # fmt: skip
+    segments = db.scalars(
+        select(TranscriptSegment).where(
+            TranscriptSegment.conversation_id == cid,
+            TranscriptSegment.transcript_id.in_(current_transcript_ids()),
+        )
+    ).all()
+    for s in segments:
+        if s.speaker_label in who:
+            add("current", who[s.speaker_label], s.start_ms, s.end_ms)
+    base = versions.newest_ready_base(db, cid)
+    version = (versions.joint_of(db, base) or base) if base else None
+    if version is not None and version.status != "ready":
+        version = base
+    if version is not None and version.turns_key:
+        who = {v["label"]: str(v["best_user"]) for v in version.speakers or []
+               if v.get("best_user") and _probable(v.get("outcome"), v.get("reason"))}  # fmt: skip
+        with storage.open(version.turns_key) as f:
+            for t in json.loads(f.read())["turns"]:
+                if t["label"] in who:
+                    add("new_version", who[t["label"]], t["start_ms"], t["end_ms"])
+    return {
+        "meeting": str(cid),
+        "minutes": max((s.end_ms for s in segments), default=0) // 60000,
+        **{
+            source: {
+                "enrolled_heard": len({p for b in blocks.values() for p in b}),
+                "label_first": pick_blocks({n: dict(b) for n, b in blocks.items()}),
+                "seconds": {
+                    n * 5: {p: round(ms / 1000) for p, ms in b.most_common()}
+                    for n, b in sorted(blocks.items())
+                },
+            }
+            for source, blocks in said.items()
+        },
+    }
+
+
+def _probable(outcome: str | None, reason: str | None) -> bool:
+    return outcome == "suggested" or reason == "ambiguous"
 
 
 def label_next(
@@ -334,6 +423,10 @@ def run(
                 _log("KEY BLOCKS", {"matches": 0})
                 continue
             _log("KEY BLOCKS", key_blocks(db, get_storage(), cid))
+            key = latest(db, cid)
+            if key is None or not key.labelled:
+                _log("LABEL BLOCKS", blocks_to_label(db, get_storage(), cid))
+                continue
             if queue_check(db, queue, cid, key_number=None, requested_by=None):
                 _log("VOICEPRINT CHECK QUEUED", {"meeting": str(cid)})
             # Versions made ready before scoring followed them (10.70).

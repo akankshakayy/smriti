@@ -114,6 +114,10 @@ class Settings(BaseSettings):
     # One-time: send one test e-mail (no meeting content) to this address at start-up
     # (ops/mail_test.py; once per address and sending account, audited).
     ops_test_email: str | None = None
+    # One-off, asked for by the meeting's owner (ops/one_meeting.py): send one approved
+    # meeting now; save a meeting's true speaker count (`<id>=<n>`).
+    ops_send_meeting_email: str | None = None
+    ops_expected_speakers: str | None = None
     # Maker-checker for making someone an admin: a different admin approves the
     # request. Off until a second approver is named.
     admin_grant_requires_approval: bool = False
@@ -860,6 +864,8 @@ class Settings(BaseSettings):
         "smtp_from",
         "meeting_email_contact",
         "ops_test_email",
+        "ops_send_meeting_email",
+        "ops_expected_speakers",
         mode="before",
     )
     @classmethod

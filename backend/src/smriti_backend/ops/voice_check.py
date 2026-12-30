@@ -992,6 +992,11 @@ def run_voice_check(
             )
             for row in last_test_set(db):
                 _log("SEPARATION TEST SET LAST", row)
+    if settings.ops_expected_speakers:  # before the versions: their target
+        from smriti_backend.ops.one_meeting import set_speaker_count
+
+        with sessions.begin() as db:
+            _log("EXPECTED SPEAKERS", set_speaker_count(db, org, settings.ops_expected_speakers))
     for title in (t.strip() for t in (settings.ops_speaker_version_meetings or "").split(",")):
         if title:
             with sessions.begin() as db:
