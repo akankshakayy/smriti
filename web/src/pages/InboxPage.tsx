@@ -7,7 +7,9 @@ import type { AdminApprovalRequest, AppNotification, PendingProposal, ToolApprov
 import { useOptionalUser } from "../auth/AuthContext";
 import { STATUS_LABEL } from "../components/ActionCard";
 import { Empty, ErrorAlert, Loading } from "../components/ui";
+import { failureReason } from "../lib/failures";
 import { formatDateTime } from "../lib/format";
+import { STAGE_LABEL } from "../lib/status";
 import { useAsync } from "../lib/useAsync";
 import { usePageTitle } from "../lib/title";
 import { toast, toastError } from "../lib/toast";
@@ -305,6 +307,10 @@ export function notificationText(n: AppNotification): string {
   }
   if (n.kind === "asr_fallback") {
     return `Transcription fell back from ${String(p.from ?? "the first provider")} to ${String(p.to ?? "another")} (${String(p.reason ?? "").replace(/_/g, " ")}) for meeting ${String(p.conversation_id ?? "")}.`;
+  }
+  if (n.kind === "meeting_failed") {
+    const step = STAGE_LABEL[String(p.stage) as keyof typeof STAGE_LABEL] ?? "Processing";
+    return `A meeting could not be finished: ${step} failed. ${failureReason(p.reason)} The recording is safe; open the meeting to try again.`;
   }
   if (n.kind === "indic_worker_down") {
     return `Indic-Transcribe is down (last heard ${p.down_since ? formatDateTime(String(p.down_since)) : "a while ago"}). New meetings wait for it; on a meeting's page you can choose another model now.`;

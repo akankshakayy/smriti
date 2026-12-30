@@ -246,3 +246,110 @@ def test_two_workers_never_take_over_the_same_job(sessions: sessionmaker[Session
 
     assert len([c for c in claims if c is not None]) == 1
     assert load(sessions, job_id).attempts == 2
+
+
+# --- 10.78: a failed meeting tells its owner; tests give way to meetings -----------------
+
+
+def meeting(sessions: sessionmaker[Session]) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
+    from smriti_backend.auth.models import Role
+    from smriti_backend.auth.service import create_local_user
+    from smriti_backend.conversations.models import Conversation, MeetingType
+
+    with sessions.begin() as db:
+        owner = create_local_user(db, username="owner78", password="x" * 12)
+        admin = create_local_user(db, username="admin78", password="x" * 12, role=Role.ADMIN)
+        c = Conversation(title="T", owner_id=owner.id, meeting_type=MeetingType.IN_ROOM)
+        db.add(c)
+        db.flush()
+        return c.id, owner.id, admin.id
+
+
+def notices(sessions: sessionmaker[Session]) -> list:
+    from smriti_backend.notifications.models import Notification
+
+    with sessions() as db:
+        return list(db.scalars(select(Notification).where(Notification.kind == "meeting_failed")))
+
+
+def test_a_meeting_whose_worker_died_every_time_tells_owner_and_admin_once(
+    sessions: sessionmaker[Session],
+) -> None:
+    cid, owner, admin = meeting(sessions)
+    queue = make_queue(sessions)
+    job_id = queue.enqueue("transcribe_indic", {"conversation_id": str(cid)}, max_attempts=2)
+    for _ in range(2):
+        assert queue.claim_next(only_stages=["transcribe_indic"]) is not None
+        assert notices(sessions) == []  # not while it is still tried again
+        with sessions.begin() as db:
+            db.execute(update(Job).values(lease_expires_at=func.now() - timedelta(seconds=1)))
+    assert queue.claim_next() is None
+    assert load(sessions, job_id).status == JobStatus.FAILED
+    got = notices(sessions)
+    assert {n.user_id for n in got} == {owner, admin} and len(got) == 2
+    assert got[0].conversation_id == cid
+    assert (got[0].payload["stage"], got[0].payload["reason"]) == ("transcribe", "worker_stopped")
+    assert "lease" not in str(got[0].payload)  # a code, never the raw error
+
+
+def test_a_failure_that_is_retried_or_not_a_meetings_own_step_tells_nobody(
+    sessions: sessionmaker[Session],
+) -> None:
+    cid, *_ = meeting(sessions)
+    queue = make_queue(sessions, backoff=3600)
+    queue.enqueue("summarize", {"conversation_id": str(cid)})
+    job = queue.claim_next()
+    assert job is not None and queue.mark_failed(job, "LLMError: no") == JobStatus.PENDING
+    queue.enqueue("romanize", {"conversation_id": str(cid)})
+    job = queue.claim_next()
+    assert job is not None and queue.mark_failed(job, "x", retryable=False) == JobStatus.FAILED
+    assert notices(sessions) == []
+
+
+def test_the_failure_is_recorded_even_if_nobody_can_be_told(
+    sessions: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from smriti_backend.pipeline import failures
+
+    def broken(*_: object) -> None:
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(failures, "notify_failed", broken)
+    cid, *_ = meeting(sessions)
+    queue = make_queue(sessions)
+    job_id = queue.enqueue("diarize", {"conversation_id": str(cid)})
+    job = queue.claim_next()
+    assert job is not None
+    queue.mark_failed(job, "x", retryable=False)
+    assert load(sessions, job_id).status == JobStatus.FAILED
+
+
+def test_tests_start_only_when_no_meeting_is_worked_on(sessions: sessionmaker[Session]) -> None:
+    queue = make_queue(sessions)
+    queue.enqueue("separation_set", {})
+    queue.enqueue("diarize_candidate", {})
+    queue.enqueue("transcribe_indic", {})
+    real = queue.claim_next(only_stages=["transcribe_indic"])
+    assert real is not None
+    assert queue.claim_next() is None  # while it runs, on this worker or another machine
+    assert queue.claim_next(only_stages=["diarize_candidate"]) is None
+    queue.mark_succeeded(real)
+    assert queue.claim_next(only_stages=["diarize_candidate"]) is not None
+    test = queue.claim_next()
+    assert test is not None and test.stage == "separation_set"
+
+
+def test_a_running_test_gives_way_and_keeps_its_attempts(sessions: sessionmaker[Session]) -> None:
+    queue = make_queue(sessions)
+    job_id = queue.enqueue("key_eval", {})
+    test = queue.claim_next()
+    assert test is not None and not queue.should_yield(test)
+    queue.enqueue("transcribe_indic", {})  # another machine's work: no reason to stop
+    assert not queue.should_yield(test)
+    queue.enqueue("diarize", {})
+    assert queue.should_yield(test)
+    assert queue.mark_yielded(test)
+    job = load(sessions, job_id)
+    assert (job.status, job.attempts) == (JobStatus.PENDING, 0)
+    real = queue.claim_next({"transcribe_indic"})
+    assert real is not None and real.stage == "diarize" and not queue.should_yield(real)

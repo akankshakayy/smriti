@@ -7,6 +7,7 @@ no duplicates."""
 import multiprocessing
 import os
 import signal
+import threading
 import time
 from pathlib import Path
 
@@ -185,3 +186,25 @@ def test_an_ai_usage_limit_waits_until_the_reset_without_using_an_attempt(
     assert job.run_after == until
     assert (job.last_error or "").startswith("AIUsageLimitWait")
     assert run_once(queue, {"limited": testing.usage_limited}, FAST) is False  # not due yet
+
+
+def test_a_test_job_is_stopped_for_a_meeting_and_starts_again_later(
+    sessions: sessionmaker[Session],
+) -> None:
+    """10.78: `key_eval` hangs here; a meeting's diarization arrives."""
+    queue = make_queue(sessions)
+    job_id = queue.enqueue("key_eval", {})
+    config = RunnerConfig(heartbeat_seconds=0.5, cancel_check_seconds=0.5)
+    done = threading.Event()
+    threading.Thread(
+        target=lambda: (run_once(queue, {"key_eval": testing.hang}, config), done.set()),
+        daemon=True,
+    ).start()
+    wait_for(lambda: load(sessions, job_id).status == JobStatus.RUNNING)
+    queue.enqueue("diarize", {})
+    assert done.wait(20)
+    job = load(sessions, job_id)
+    assert (job.status, job.attempts, job.last_error) == (JobStatus.PENDING, 0, None)
+    real = queue.claim_next()
+    assert real is not None and real.stage == "diarize"
+    assert multiprocessing.active_children() == []

@@ -35,7 +35,7 @@ import httpx
 
 from smriti_backend.settings import Settings, get_settings
 from smriti_worker.asr import SAMPLE_RATE
-from smriti_worker.diarization import Diarizer, SherpaOnnxDiarizer, SpeakerTurn
+from smriti_worker.diarization import Diarizer, IsolatedDiarizer, SpeakerTurn
 from smriti_worker.loudness import normalize
 from smriti_worker.turn_cuts import Cut, plan_cuts
 from smriti_worker.windowed import build_diarizer
@@ -269,7 +269,7 @@ class Engines:
 
         self.settings = settings
         self.asr = IndicTranscribeTranscriber(settings, "core")
-        self.diarizer = SherpaOnnxDiarizer(settings)  # a live meeting's windows
+        self.diarizer = IsolatedDiarizer(settings)  # a live meeting's windows
         self.whole = build_diarizer(settings)  # a finished recording (10.73)
         self.voices = VoiceprintExtractor(settings)
         # 10.70: tells people apart in live meetings (the voiceprint model cannot).

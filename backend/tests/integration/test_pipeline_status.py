@@ -125,6 +125,7 @@ def test_states_attempts_and_errors(
         "attempts": 0,
         "max_attempts": None,
         "error": None,
+        "reason": None,
         "next_attempt_at": None,
         "started_at": None,
         "finished_at": None,

@@ -246,6 +246,8 @@ export interface StageStatus {
   max_attempts: number | null;
   /** Exception type and message of the last attempt, when it failed or is being retried. */
   error: string | null;
+  /** Why it failed, as a code (lib/failures.ts has the words). */
+  reason?: string | null;
   next_attempt_at: string | null;
   started_at: string | null;
   finished_at: string | null;

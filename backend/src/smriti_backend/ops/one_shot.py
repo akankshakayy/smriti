@@ -204,7 +204,7 @@ def ops_run_stages(sessions: sessionmaker[Session], queue: JobQueue, settings: S
     stages = [
         s
         for s in data.get("stages") or []
-        if (s in STAGES and s != "transcribe")
+        if s in STAGES
         or s in ("measure_levels", "enhancement_eval", "llm_compare", "prompt_compare")
     ]
     cid = uuid.UUID(str(data["conversation_id"]))

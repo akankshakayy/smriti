@@ -64,6 +64,14 @@ describe("PipelineProblems", () => {
     expect(screen.getByText(/owner or an editor/)).toBeInTheDocument();
   });
 
+  it("says why in plain words", () => {
+    const s = status("failed", { reason: "worker_stopped", finished_at: "2026-12-29T16:13:06Z" });
+    render(<PipelineProblems status={s} canRetry onRetry={vi.fn()} />);
+    expect(screen.getByRole("alert", { name: "Summary failed" })).toHaveTextContent(
+      /stopped in the middle, every time it was tried\. The recording is safe\. It failed at/,
+    );
+  });
+
   it("shows a retry in progress after an error, without a button", () => {
     const retrying = status("running", { state: "pending", attempts: 1, next_attempt_at: "2026-11-03T10:00:00Z" });
     render(<PipelineProblems status={retrying} canRetry onRetry={vi.fn()} />);

@@ -87,6 +87,8 @@ class StageStatus:
     max_attempts: int | None = None
     # The last attempt's error: why it failed, or why it is being retried.
     error: str | None = None
+    # Why, as a code with plain words in the app (`pipeline.failures.REASONS`).
+    reason: str | None = None
     # When a retry after an error is due (pending after a failed attempt).
     next_attempt_at: datetime | None = None
     started_at: datetime | None = None
@@ -108,6 +110,8 @@ def error_summary(error: str | None) -> str | None:
 
 
 def stage_status(stage: str, job: Job | None) -> StageStatus:
+    from smriti_backend.pipeline.failures import reason_of
+
     if job is None:
         return StageStatus(stage, StageState.NOT_STARTED)
     waiting = job.status == JobStatus.PENDING and (job.last_error or "").startswith(WAITING_PREFIX)
@@ -120,6 +124,7 @@ def stage_status(stage: str, job: Job | None) -> StageStatus:
         attempts=job.attempts,
         max_attempts=job.max_attempts,
         error=error_summary(job.last_error) if job.status == JobStatus.FAILED or retrying else None,
+        reason=reason_of(job.last_error) if job.status == JobStatus.FAILED else None,
         next_attempt_at=job.run_after if retrying else None,
         started_at=job.started_at,
         finished_at=job.finished_at,

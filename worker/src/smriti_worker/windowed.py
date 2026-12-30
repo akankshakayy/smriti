@@ -11,7 +11,7 @@ from typing import Any, BinaryIO
 
 from smriti_backend.settings import Settings
 from smriti_worker.asr import SAMPLE_RATE, UnreadableAudioError
-from smriti_worker.diarization import Diarizer, SherpaOnnxDiarizer, SpeakerTurn
+from smriti_worker.diarization import Diarizer, IsolatedDiarizer, SpeakerTurn
 from smriti_worker.live import LiveTrack, assemble
 
 
@@ -31,7 +31,7 @@ def engines(settings: Settings) -> Any:  # noqa: ANN401
     return SimpleNamespace(
         settings=settings.model_copy(update={"indic_worker_loudness_target_dbfs": None}),
         asr=NoSpeechRecognition(),
-        diarizer=SherpaOnnxDiarizer(settings),
+        diarizer=IsolatedDiarizer(settings),
         voices=separation,  # no voiceprints are made here: one model is enough
         separation=None,
     )
@@ -132,4 +132,4 @@ def build_diarizer(settings: Settings) -> Diarizer:
     """The diarizer of whole recordings (uploads, Re-identify)."""
     if settings.diarization_method == "windowed":
         return WindowedDiarizer(settings)
-    return SherpaOnnxDiarizer(settings)
+    return IsolatedDiarizer(settings)
