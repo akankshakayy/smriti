@@ -160,6 +160,16 @@ def run_one_shot(delay: float) -> None:
         logger.info("TEST EXCERPTS: queued %d", queued)
     except Exception:
         logger.exception("test excerpts failed")
+    try:
+        from smriti_backend.db import get_sessionmaker
+        from smriti_backend.ops import recordings_check
+        from smriti_backend.storage import get_storage
+
+        if spec := get_settings().ops_verify_recordings:
+            with get_sessionmaker()() as db:
+                recordings_check.run(db, get_storage(), spec)
+    except Exception:
+        logger.exception("the recordings check failed")
     try:  # after the delay too: the previous release's worker has no romanize stage
         from smriti_backend.db import get_sessionmaker
         from smriti_backend.jobs import get_job_queue

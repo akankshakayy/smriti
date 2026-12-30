@@ -352,6 +352,10 @@ class Settings(BaseSettings):
     # bytes of base64), deleted with their meeting, its retention or this list; read only
     # with RELEASE_CHECK_TOKEN (service token of scope `release_check`).
     ops_test_excerpts: str | None = None
+    # At start-up, read every stored recording once and compare it with its upload
+    # checksum (ops/recordings_check.py): "true", or "<bytes>:<sha256 prefix>" items to
+    # also say which recording a leftover copy elsewhere belongs to. Read-only.
+    ops_verify_recordings: str | None = None
     test_excerpt_key: SecretStr | None = None
     release_check_token: SecretStr | None = None
     voice_embed_key: SecretStr | None = None
