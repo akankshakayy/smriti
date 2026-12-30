@@ -6,6 +6,9 @@ Asked for by the meeting's owner on 30-Dec-2026.
   out once its newest version has a checked summary, just before 9 pm at the latest, to the
   recipients ticked on it, only from its owner's own address, once.
   Every other meeting keeps the rule: 9 pm after the owner's yes; a yes after 9 pm sends at once.
+- **Only a checked summary is ever e-mailed** (every meeting e-mail, the 9 pm run too). While the
+  newest version's summary is not checked, the last checked one goes out and the e-mail says so;
+  if none was ever checked, the meeting is held, its owner is told, and it is tried the next evening.
 - **No unconfirmed speaker in any meeting e-mail** (from now on, not only this one):
   "Speaker 3" becomes "a participant"; an owner nobody confirmed becomes "Owner: to be
   confirmed" (before, the e-mail showed "unconfirmed (Speaker 3)"); an item naming a person

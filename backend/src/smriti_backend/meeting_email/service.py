@@ -12,7 +12,9 @@ e-mail, one per meeting, or their own groups); approving another meeting asks ag
 Each recipient gets their own e-mail with only the meetings chosen for them. The text
 is the summary items shown to employees and the meeting's cited action points, read
 with the owner's own permissions at sending time and passed through `for_channel`
-(every claim cited, PII scrubbed). Rows hold ids and states only. Every send is in the
+(every claim cited, PII scrubbed). Only a checked summary is e-mailed: while the newest
+version's is not checked, the last checked one goes out and the e-mail says so; with none
+the meeting is held and its owner told. Rows hold ids and states only. Every send is in the
 audit log: whose meetings, which ones, when, and each recipient's address and result;
 never a title or any text.
 """
@@ -58,7 +60,6 @@ from smriti_backend.summaries.models import (
     SummaryCitation,
     SummaryItem,
     SummaryItemKind,
-    shown_to_employees,
 )
 from smriti_backend.summaries.speakers import (
     TO_BE_CONFIRMED,
@@ -74,6 +75,13 @@ ASK_KIND = "meeting_email_ask"
 GROUPING_KIND = "meeting_email_grouping"
 SENT_KIND = "meeting_email_sent"
 PROBLEM_KIND = "meeting_email_problem"
+# "unsupported" and never-judged items are not e-mailed.
+CHECKED_VERDICTS = ("supported", "partial")
+NO_CHECKED_SUMMARY = "summary_not_checked_yet"
+EARLIER_SUMMARY = (
+    "Please note: this summary is from an earlier version of the meeting. The newest "
+    "version's summary has not been checked yet, so names or details may still change."
+)
 
 
 class MeetingEmailError(Exception):
@@ -338,6 +346,10 @@ class MeetingContent:
     # Items naming a person Smriti only suggested as a speaker: never e-mailed.
     unconfirmed_left_out: int = 0
     owners_to_be_confirmed: int = 0
+    # Only a summary the evaluator has checked is ever e-mailed; without one: held.
+    summary_checked: bool = False
+    # Said under the title when the summary is an earlier version's.
+    note: str | None = None
 
 
 SECTION = {
@@ -377,18 +389,29 @@ def load_content(db: Session, owner: User, conversation_id: uuid.UUID) -> Meetin
         conversation.title,
         conversation.recording_completed_at or conversation.created_at,
     )
+    checked = select(Summary).where(
+        Summary.conversation_id == conversation.id, Summary.evaluated_at.is_not(None)
+    )
     summary = db.scalars(
-        select(Summary).where(
-            Summary.conversation_id == conversation.id,
-            Summary.transcript_id.in_(current_transcript_ids()),
-            Summary.replaced_at.is_(None),
+        checked.where(
+            Summary.transcript_id.in_(current_transcript_ids()), Summary.replaced_at.is_(None)
         )
     ).first()
+    if summary is None:
+        summary = db.scalars(
+            checked.order_by(Summary.evaluated_at.desc(), Summary.created_at.desc()).limit(1)
+        ).first()
+        if summary is not None:
+            out.note = EARLIER_SUMMARY
     if summary is not None:
+        out.summary_checked = True
         items = list(
             db.scalars(
                 select(SummaryItem)
-                .where(SummaryItem.summary_id == summary.id, shown_to_employees())
+                .where(
+                    SummaryItem.summary_id == summary.id,
+                    SummaryItem.verdict.in_(CHECKED_VERDICTS),
+                )
                 .order_by(SummaryItem.position)
             )
         )
@@ -505,6 +528,9 @@ def compose(
         if meeting_link:
             head = f'<a href="{html.escape(meeting_link)}">{head}</a>'
         html_parts.append(f'<h2>{head}</h2><p style="color:#555">{html.escape(when)}</p>')
+        if m.note:
+            text_parts.append(f"{m.note}\n")
+            html_parts.append(f"<p><strong>{html.escape(m.note)}</strong></p>")
         section = None
         for kind, _, _ in m.items:
             claim = next(claims)
@@ -559,7 +585,7 @@ class SendResult:
     emails: int = 0
     meetings: int = 0
     failed: int = 0
-    waiting_for: str | None = None  # grouping | mail_server | None
+    waiting_for: str | None = None  # grouping | mail_server | summary_not_checked_yet | None
 
 
 def send_for_user(
@@ -600,6 +626,14 @@ def send_for_user(
         groups[r.group_no or 1].append(r)
     for _, members in sorted(groups.items()):
         contents = {r.conversation_id: load_content(db, user, r.conversation_id) for r in members}
+        held = [r for r in members if (c := contents[r.conversation_id]) and not c.summary_checked]
+        for r in held:  # stays approved: tried again the next evening
+            result.waiting_for = NO_CHECKED_SUMMARY
+            payload = {"reason": NO_CHECKED_SUMMARY, "meetings": 1}
+            _notify(db, user.id, PROBLEM_KIND, payload, r.conversation_id)
+        members = [r for r in members if r not in held]
+        if not members:
+            continue
         per_recipient: dict[str, list[MeetingContent]] = defaultdict(list)
         for r in members:
             content = contents[r.conversation_id]

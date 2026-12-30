@@ -2,7 +2,9 @@
 
     OPS_SEND_MEETING_EMAIL=<meeting id>     send this one approved meeting as soon as its
                                             newest version has a checked summary, at the
-                                            evening sending time (9 pm) at the latest
+                                            evening sending time (9 pm) at the latest:
+                                            then with the last checked summary and a
+                                            note, or not at all if none was checked
     OPS_EXPECTED_SPEAKERS=<meeting id>=<n>  save how many people really spoke
 
 The e-mail follows every normal rule: the owner's yes, the recipients ticked on that
@@ -32,6 +34,7 @@ from smriti_backend.jobs.states import JobStatus
 from smriti_backend.meeting_email.mailer import Mailer
 from smriti_backend.meeting_email.models import MeetingEmail, MeetingEmailState
 from smriti_backend.meeting_email.service import (
+    NO_CHECKED_SUMMARY,
     load_content,
     next_send_at,
     past_send_time,
@@ -102,6 +105,8 @@ def send_one(
         if wait and not is_ready:
             return {"status": "not_sent", "reason": SUMMARY_NOT_READY}
         content = load_content(db, owner, meeting)
+        if content is not None and not content.summary_checked:
+            return {"status": "not_sent", "reason": NO_CHECKED_SUMMARY}
         if content is None or not content.items:
             return {"status": "not_sent", "reason": "nothing_to_send"}
         result = send_for_user(db, owner, mailer, settings, only=meeting)
@@ -118,7 +123,7 @@ def send_one(
             "status": "sent" if result.emails else "not_sent",
             "waiting_for": result.waiting_for,
             "items": len(content.items),
-            "summary_checked": is_ready,
+            "summary": "earlier_checked_version" if content.note else "newest_version",
             "left_out_unconfirmed_name": content.unconfirmed_left_out,
             "owners_to_be_confirmed": content.owners_to_be_confirmed,
             "deliveries": [

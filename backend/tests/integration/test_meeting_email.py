@@ -542,7 +542,7 @@ def test_one_meeting_is_sent_now_with_no_unconfirmed_speaker(
         db.delete(db.get(Job, job))
 
     out = one_meeting.send_one(sessions, mailer, settings, now)
-    assert out["status"] == "sent" and out["summary_checked"] is True
+    assert out["status"] == "sent" and out["summary"] == "newest_version"
     assert out["left_out_unconfirmed_name"] == 1
     assert out["owners_to_be_confirmed"] == 1
     assert [(d["to"], d["status"]) for d in out["deliveries"]] == [("tea…m@example.org", "sent")]
@@ -559,6 +559,90 @@ def test_one_meeting_is_sent_now_with_no_unconfirmed_speaker(
     with sessions() as db:
         states = {m.conversation_id: m.state for m in db.scalars(select(MeetingEmail))}
     assert states[other] == MeetingEmailState.APPROVED
+
+
+def test_an_unchecked_summary_is_never_e_mailed(
+    client: TestClient,
+    sessions: sessionmaker[Session],
+    make_actor: MakeActor,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Newest version not checked: the last checked summary with a note, else held."""
+    from smriti_backend.ops import one_meeting
+
+    alice = make_actor("alice")
+    older, never, tonight = (summarized(sessions, alice, t) for t in ("Older", "Never", "Tonight"))
+    with sessions.begin() as db:
+        db.get(User, alice.id).email = "alice@example.org"
+        for cid in (older, tonight):  # summarized again; the new one is not checked yet
+            old = db.scalars(select(Summary).where(Summary.conversation_id == cid)).one()
+            old.replaced_at = datetime.now(UTC)
+            db.flush()
+            new = Summary(
+                conversation_id=cid,
+                transcript_id=old.transcript_id,
+                model="test",
+                prompt_version="test",
+                raw_output_key="y",
+            )
+            db.add(new)
+            db.flush()
+            item = SummaryItem(
+                summary_id=new.id,
+                conversation_id=cid,
+                kind=SummaryItemKind.POINT,
+                position=0,
+                text="Nobody checked this",
+            )
+            db.add(item)
+            db.flush()
+            seg = db.scalars(
+                select(TranscriptSegment.id).where(TranscriptSegment.conversation_id == cid)
+            ).first()
+            db.add(SummaryCitation(item_id=item.id, segment_id=seg, position=0))
+        db.scalars(
+            select(Summary).where(Summary.conversation_id == never)
+        ).one().evaluated_at = None
+    monkeypatch.setattr(settings, "smtp_from", "alice@example.org")
+    add_recipient(client, alice, "team@example.org")
+    for cid in (older, never, tonight):
+        r = client.put(f"/conversations/{cid}/email", json={"send": True}, headers=alice.headers)
+        assert r.status_code == 200
+    mailer = FakeMailer()
+
+    # At the evening limit (wait=False): never checked means not sent.
+    out = one_meeting.send_one(sessions, mailer, settings, never, wait=False)
+    assert out == {"status": "not_sent", "reason": "summary_not_checked_yet"}
+    assert mailer.sent == []
+    out = one_meeting.send_one(sessions, mailer, settings, older, wait=False)
+    assert out["status"] == "sent" and out["summary"] == "earlier_checked_version"
+
+    # The ordinary evening run keeps the same rule, and tells the owner what it held.
+    with sessions.begin() as db:
+        for n, row in enumerate(service.waiting(db, alice.id), start=1):
+            row.group_no = n
+    service.run_evening(sessions, mailer, settings)
+    assert len(mailer.sent) == 2
+    for mail, title in zip(mailer.sent, ("Older", "Tonight"), strict=True):
+        for body in (mail.text, mail.html):
+            assert f"{title}: launch on Monday" in body and "Nobody checked this" not in body
+            assert "this summary is from an earlier version of the meeting" in body
+            assert "Never" not in body
+    with sessions() as db:
+        states = {m.conversation_id: m.state for m in db.scalars(select(MeetingEmail))}
+        told = db.scalars(
+            select(Notification).where(
+                Notification.kind == "meeting_email_problem",
+                Notification.conversation_id == never,
+            )
+        ).all()
+    assert states == {
+        older: MeetingEmailState.SENT,
+        tonight: MeetingEmailState.SENT,
+        never: MeetingEmailState.APPROVED,
+    }
+    assert [n.payload["reason"] for n in told] == ["summary_not_checked_yet"]
 
 
 def test_the_true_speaker_count_is_saved_once(
