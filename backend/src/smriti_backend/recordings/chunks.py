@@ -80,6 +80,8 @@ class ChunksOut(BaseModel):
     next_index: int
     # A track already exists for this source: nothing more to upload.
     finalized: bool
+    # When the last chunk arrived: an interrupted recording stopped about then.
+    last_received_at: datetime | None = None
 
 
 class FinalizeIn(BaseModel):
@@ -284,6 +286,7 @@ def list_chunks(
         total_bytes=sum(c.size_bytes for c in chunks),
         next_index=next_index,
         finalized=_track_exists(db, conversation, source),
+        last_received_at=max((c.created_at for c in chunks), default=None),
     )
 
 

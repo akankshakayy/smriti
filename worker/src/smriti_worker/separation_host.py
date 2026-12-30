@@ -14,14 +14,13 @@ what the current live setup makes of it, scored on its answer key.
 import contextlib
 import logging
 import shutil
-import tempfile
 import time
-from pathlib import Path
 from typing import Any
 
 import httpx
 
 from smriti_backend.settings import get_settings
+from smriti_worker import workdir
 from smriti_worker.asr import SAMPLE_RATE
 from smriti_worker.windowed import build_diarizer, engines, separate
 
@@ -37,7 +36,7 @@ def run_job(job: Any, client: Any, eng: Any, stage: str = STAGE) -> str:  # noqa
 
     beat = Heartbeat(client, job, max(5.0, float(job.data.get("heartbeat_seconds", 30)) / 2))
     beat.start()
-    folder = Path(tempfile.mkdtemp(prefix="smriti-separation-"))
+    folder = workdir.make("separation")
     started, audio_seconds = time.monotonic(), 0.0
     target = job.data.get("num_speakers_hint")
     turns: dict[str, list[list[int]]] = {}

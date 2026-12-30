@@ -38,6 +38,7 @@ from smriti_backend.speaker_id.calibration import ensure_weekly_job as ensure_we
 from smriti_backend.speaker_id.enrollment_admin import ensure_daily_digest
 from smriti_backend.storage import get_storage
 from smriti_backend.telemetry.direct import DirectTelemetry
+from smriti_backend.test_excerpts.service import purge as purge_excerpts
 from smriti_backend.voice_host.service import STAGE as VOICE_EMBED_STAGE
 from smriti_backend.voice_host.service import on_startup, purge_stale
 from smriti_worker import actions, diarize, index, screen, summarize
@@ -93,6 +94,9 @@ def _run() -> None:
             # 10.60: temporary voice embeddings past their use or 24 hours go.
             with sessions.begin() as db:
                 purge_stale(db, get_storage(), settings)
+            # 10.80: test excerpts past their meeting's retention, or off the list, go.
+            with sessions.begin() as db:
+                purge_excerpts(db, get_storage(), settings)
             # 18.6: the evening e-mail of approved meetings, once a day.
             with sessions.begin() as db:
                 ensure_evening_job(db, get_job_queue(), settings)
@@ -171,7 +175,8 @@ def main() -> None:
     check = commands.add_parser(
         "release-check", help="on the host: real recordings end to end before a release (10.79)"
     )
-    check.add_argument("folder", type=Path)
+    check.add_argument("passed", type=Path, help="where to write what code passed")
+    check.add_argument("--folder", type=Path, help="recordings here, instead of the app's")
     separation = commands.add_parser(
         "separation-host",
         help="on the host: separate past meetings as live ones are today (10.72)",
@@ -241,9 +246,9 @@ def main() -> None:
 
         return serve(get_settings(), once=args.once)
     if args.command == "release-check":
-        from smriti_worker.release_check import run as release_check
+        from smriti_worker.release_check import main as release_check
 
-        return 0 if release_check(args.folder, get_settings(), Path.cwd()) else 1
+        return release_check(args.passed, args.folder)
     if args.command == "separation-host":
         from smriti_worker.separation_host import main as separation_main
 

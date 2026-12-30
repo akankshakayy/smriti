@@ -96,12 +96,12 @@ def test_one_recording_is_not_enough(tmp_path: Path, monkeypatch: pytest.MonkeyP
     for name in ("a", "b"):
         (tmp_path / name).mkdir()
         (tmp_path / name / "audio.webm").write_bytes(b"x")
-        assert release_check.run(tmp_path, None, ROOT) is (name == "b")  # type: ignore[arg-type]
+        assert release_check.run(tmp_path, None, ROOT, tmp_path / "passed.json") is (name == "b")  # type: ignore[arg-type]
         assert (tmp_path / "passed.json").exists() is (name == "b")
 
     def broken(*_: object) -> dict[str, Any]:
         raise RuntimeError("stopped")
 
     monkeypatch.setattr(release_check, "check_recording", broken)
-    assert not release_check.run(tmp_path, None, ROOT)  # type: ignore[arg-type]
+    assert not release_check.run(tmp_path, None, ROOT, tmp_path / "passed.json")  # type: ignore[arg-type]
     assert not (tmp_path / "passed.json").exists()  # an older pass no longer counts

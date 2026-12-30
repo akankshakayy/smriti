@@ -48,7 +48,7 @@ from smriti_backend.notifications.models import Notification
 from smriti_backend.orgs.models import Organization
 from smriti_backend.pii.models import PiiScreening, PiiSpan
 from smriti_backend.qa.models import Question, QuestionSource
-from smriti_backend.recordings.models import AudioTrack, TrackChunk
+from smriti_backend.recordings.models import AudioTrack, RecordingGap, TrackChunk
 from smriti_backend.remote_asr.health import TranscriptionWorkerOutage
 from smriti_backend.remote_asr.models import ServiceToken
 from smriti_backend.runs.models import PipelineRun
@@ -72,6 +72,7 @@ from smriti_backend.speaker_versions.models import SpeakerVersion
 from smriti_backend.summaries.edits import SummaryItemEdit
 from smriti_backend.summaries.models import Summary, SummaryCitation, SummaryItem
 from smriti_backend.telemetry.models import TelemetryEvent
+from smriti_backend.test_excerpts.models import TestExcerpt
 
 __all__ = [
     "SpeakerVersion",
@@ -135,6 +136,7 @@ __all__ = [
     "PinnedNote",
     "Question",
     "QuestionSource",
+    "RecordingGap",
     "RefreshToken",
     "SearchChunk",
     "SegmentCorrection",
@@ -145,6 +147,7 @@ __all__ = [
     "SummaryCitation",
     "SummaryItem",
     "TelemetryEvent",
+    "TestExcerpt",
     "ToolApproval",
     "ToolSetting",
     "TrackChunk",

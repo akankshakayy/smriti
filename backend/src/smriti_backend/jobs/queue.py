@@ -39,6 +39,7 @@ TEST_STAGES = frozenset(
         "diar_eval",
         "key_eval",
         "separation_set",
+        "test_excerpt",
         "voice_diag",
         "voice_eval",
         "voice_embed",

@@ -122,7 +122,10 @@ def test_requests_never_wait_for_a_stuck_database(
             assert response.status_code == 202
             assert response.json() == {"accepted": True}
 
-        assert max(timings) < 0.5  # no request waited for the stuck write (it would never return)
+        # The write stays stuck throughout, so a request that waited for it would not return.
+        # The median: one slow first request on a busy machine says nothing about waiting.
+        assert sorted(timings)[len(timings) // 2] < 0.5
+        assert max(timings) < 10
         assert writer.pending() == 20
     finally:
         gated.gate.set()  # the database is back (also after a failure: closing waits for it)

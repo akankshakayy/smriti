@@ -57,6 +57,9 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=ROOT / "qa" / "out" / "app")
     parser.add_argument("--no-shots", action="store_true", help="crawl only, no screenshots")
     parser.add_argument("--keep", action="store_true", help="leave the server running")
+    parser.add_argument(
+        "--recorder", action="store_true", help="only the recorder when a device sleeps (12.10)"
+    )
     args = parser.parse_args()
 
     from smriti_backend.ops.db_guard import check_scratch, recreate_database
@@ -126,6 +129,11 @@ def main() -> int:
             str(ROOT / "qa" / "app_check" / "crawl.py"), "--base-url", url,
             "--seed", str(args.out / "seed.json"), "--out", str(args.out),
         ]  # fmt: skip
+        if args.recorder:
+            crawl[crawl.index(str(ROOT / "qa" / "app_check" / "crawl.py"))] = str(
+                ROOT / "qa" / "app_check" / "recorder.py"
+            )
+            return subprocess.run(crawl, cwd=ROOT, check=False).returncode
         if args.no_shots:
             crawl.append("--no-shots")
         code = subprocess.run(crawl, cwd=ROOT, check=False).returncode

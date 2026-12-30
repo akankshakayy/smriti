@@ -38,6 +38,7 @@ from smriti_backend.orgs.router import router as organization_router
 from smriti_backend.pipeline.router import router as pipeline_router
 from smriti_backend.qa.router import router as questions_router
 from smriti_backend.recordings.chunks import router as chunks_router
+from smriti_backend.recordings.gaps import router as gaps_router
 from smriti_backend.recordings.router import router as recordings_router
 from smriti_backend.remote_asr.admin_api import router as service_tokens_router
 from smriti_backend.remote_asr.api import router as remote_worker_router
@@ -53,6 +54,7 @@ from smriti_backend.speaker_versions.router import router as speaker_versions_ro
 from smriti_backend.summaries.router import router as summaries_router
 from smriti_backend.telemetry.router import router as telemetry_router
 from smriti_backend.telemetry.writer import get_telemetry
+from smriti_backend.test_excerpts.api import router as test_excerpts_router
 from smriti_backend.users.router import router as users_router
 from smriti_backend.voice.router import router as voice_command_router
 from smriti_backend.voice.router import worker_router as voice_command_worker_router
@@ -106,6 +108,8 @@ def create_app() -> FastAPI:
     app.include_router(accountability_router)
     app.include_router(recordings_router)
     app.include_router(chunks_router)
+    app.include_router(gaps_router)
+    app.include_router(test_excerpts_router)
     app.include_router(pipeline_router)
     app.include_router(summaries_router)
     app.include_router(users_router)
