@@ -310,6 +310,57 @@ describe("MeetingRecorder", () => {
       expect(screen.getByText(/Recording ·/)).toBeInTheDocument();
     });
 
+    it("warns at once when the microphone is silent after Continue recording (12.11)", async () => {
+      let level = 0.2;
+      controlled();
+      const Controlled = AudioContext;
+      vi.stubGlobal("AudioContext", class extends (Controlled as unknown as typeof FakeAudioContext) {
+        createAnalyser() {
+          return { fftSize: 2048, getFloatTimeDomainData: (a: Float32Array) => a.fill(level) };
+        }
+      });
+      render(<MeetingRecorder conversation={consented} onDone={() => {}} />);
+      await userEvent.click(screen.getByRole("button", { name: /Record meeting/ }));
+      await screen.findByText(/Recording ·/);
+      pass(1000);
+      expect(screen.getByText(/microphone works/)).toBeInTheDocument();
+      act(() => FakeRecorder.last.stop());
+      expect(document.title).toMatch(/NOT RECORDING/);
+      level = 0;
+      await userEvent.click(await screen.findByRole("button", { name: "Continue recording" }));
+      expect(await screen.findByText(/checking the microphone/)).toBeInTheDocument();
+      pass(2000);
+      expect(screen.queryByText(/The microphone is silent/)).not.toBeInTheDocument();
+      pass(2000);
+      expect(screen.getByText(/The microphone is silent/).closest("[role=alert]")).toBeInTheDocument();
+      expect(document.title).toMatch(/NOT RECORDING/);
+      const silentPart = FakeRecorder.last;
+      level = 0.2;
+      pass(100);
+      expect(screen.queryByText(/The microphone is silent/)).not.toBeInTheDocument();
+      expect(document.title).not.toMatch(/NOT RECORDING/);
+      expect(FakeRecorder.last).toBe(silentPart); // nothing was restarted
+    });
+
+    it("reconnects a silent microphone as a new part (12.11)", async () => {
+      const { calls } = controlled();
+      const Controlled = AudioContext;
+      vi.stubGlobal("AudioContext", class extends (Controlled as unknown as typeof FakeAudioContext) {
+        createAnalyser() {
+          return { fftSize: 2048, getFloatTimeDomainData: (a: Float32Array) => a.fill(0) };
+        }
+      });
+      render(<MeetingRecorder conversation={consented} onDone={() => {}} />);
+      await userEvent.click(screen.getByRole("button", { name: /Record meeting/ }));
+      await screen.findByText(/Recording ·/);
+      pass(4000);
+      const first = FakeRecorder.last;
+      await userEvent.click(screen.getByRole("button", { name: "Reconnect the microphone" }));
+      await waitFor(() => expect(FakeRecorder.last).not.toBe(first));
+      expect(calls.some((c) => c.url.endsWith("/recording/continue"))).toBe(true);
+      await waitFor(() => expect(gapsSent(calls).pop()).toMatchObject({ reason: "no_sound" }));
+    });
+
     it("warns on a phone, before recording and in the notice, and records mp4 on Safari", async () => {
       controlled();
       vi.stubGlobal("navigator", { ...navigator, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X)",

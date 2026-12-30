@@ -38,7 +38,17 @@ PROFILES = {
 }  # fmt: skip
 KEEP_TRACK = """
 const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
-navigator.mediaDevices.getUserMedia = async (c) => (window.__mic = await real(c));
+// `__silence` makes the next microphone a connected but silent one (12.11): `__volume`.
+navigator.mediaDevices.getUserMedia = async (c) => {
+  const mic = await real(c);
+  if (!window.__silence) return (window.__mic = mic);
+  const context = new AudioContext();
+  const out = context.createMediaStreamDestination();
+  window.__volume = context.createGain();
+  window.__volume.gain.value = 0;
+  context.createMediaStreamSource(mic).connect(window.__volume).connect(out);
+  return (window.__mic = out.stream);
+};
 const ask = navigator.wakeLock.request.bind(navigator.wakeLock);
 window.__awake = [];
 navigator.wakeLock.request = async (t) => {
@@ -100,7 +110,8 @@ def check(page: Page, base: str, seed: dict, phone: bool, shots: Path, name: str
                    "meeting_type": "in_room"}, token)["id"]  # fmt: skip
     page.add_init_script(KEEP_TRACK)
     sign_in(page, base, "qa-member", seed["password"], seed["member_id"])
-    page.goto(f"{base}/conversations/{meeting}")
+    page.goto(f"{base}/conversations")
+    page.locator(f"a[href$='/conversations/{meeting}']").first.click()  # inside the app
     note = page.get_by_role("note").filter(has_text="while recording")
     expect(note).to_contain_text("locking the phone" if phone else "closing the lid")
     page.get_by_role("button", name="Record meeting").click()
@@ -114,6 +125,16 @@ def check(page: Page, base: str, seed: dict, phone: bool, shots: Path, name: str
     expect(page.get_by_text("screen stays on")).to_be_visible(timeout=15_000)
     assert page.evaluate("window.__awake.length === 1 && !window.__awake[0].released")
     done.append("screen kept on")
+    expect(page.get_by_text("microphone works")).to_be_visible(timeout=15_000)
+    here = page.url
+    page.evaluate("document.querySelector('a[href]:not([href^=\"#\"])').click()")
+    page.wait_for_timeout(500)
+    assert page.url == here, "a link left the page while recording"
+    page.evaluate("history.back()")
+    page.wait_for_timeout(1000)
+    assert page.url == here, "back left the page while recording"
+    expect(page.get_by_text("Recording ·")).to_be_visible()
+    done.append("a link and the back button do not end the recording")
     page.wait_for_timeout(12_000)
     expect(page.get_by_role("alert")).to_have_count(0)
     done.append("no false warning in 12 s")
@@ -134,7 +155,16 @@ def check(page: Page, base: str, seed: dict, phone: bool, shots: Path, name: str
     expect(stopped).to_be_visible(timeout=10_000)
     page.wait_for_timeout(6000)
     page.screenshot(path=shots / f"{name}-3-stopped.png")
+    assert "NOT RECORDING" in page.title()
+    page.evaluate("window.__silence = true")
     stopped.get_by_role("button", name="Continue recording").click()
+    silent = page.get_by_role("alert").filter(has_text="The microphone is silent")
+    expect(silent).to_be_visible(timeout=12_000)
+    page.screenshot(path=shots / f"{name}-3b-silent.png")
+    page.evaluate("window.__volume.gain.value = 1")
+    expect(silent).to_have_count(0, timeout=5_000)
+    assert "NOT RECORDING" not in page.title()
+    done.append("continued with a silent microphone: warned; the warning left with the sound")
     expect(page.get_by_text("screen stays on")).to_be_visible(timeout=20_000)
     page.wait_for_timeout(4000)
     page.get_by_role("button", name="Stop and save").click()

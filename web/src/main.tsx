@@ -1,3 +1,4 @@
+import "./lib/pageHold"; // before the router (see there)
 import "@fontsource-variable/nunito";
 import "@fontsource-variable/baloo-2";
 import "./styles/theme.css";

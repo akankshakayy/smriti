@@ -58,7 +58,7 @@ export function SummaryPanel({
   kind, summary, segments, pending, failed = false, onCite, onJump, conversationId, onEditItem,
 }: Props) {
   const tab = SUMMARY_TABS.find((t) => t.kind === kind)!;
-  if (!summary) {
+  if (!summary || (pending && summary.items.length === 0)) {
     return (
       <div className="tab-empty muted">
         {failed ? (

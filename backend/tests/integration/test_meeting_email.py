@@ -418,6 +418,7 @@ def test_an_approval_after_the_sending_time_is_sent_right_away(
     s = _settings(meeting_email_time="00:00")  # always past it
     monkeypatch.setattr(email_router, "get_settings", lambda: s)
     monkeypatch.setattr(service, "past_send_time", lambda *_: False)
+    monkeypatch.setattr(service, "is_late", lambda *_: False)
     add_recipient(client, alice, "team@example.org")
     h = alice.headers
 
@@ -427,6 +428,7 @@ def test_an_approval_after_the_sending_time_is_sent_right_away(
 
     # After it: a no sends nothing; one approved meeting goes at once.
     monkeypatch.setattr(service, "past_send_time", lambda *_: True)
+    monkeypatch.setattr(service, "is_late", lambda *_: True)
     r = client.put(f"/conversations/{a}/email", json={"send": False}, headers=h).json()
     assert r["sending_now"] is False and late_jobs() == []
     r = client.put(f"/conversations/{b}/email", json={"send": True}, headers=h).json()
@@ -444,6 +446,67 @@ def test_an_approval_after_the_sending_time_is_sent_right_away(
     assert send(sessions, alice, mailer, s).meetings == 2
     assert send(sessions, alice, mailer, s).meetings == 0
     assert len(mailer.sent) == 1 and "Alpha" not in mailer.sent[0].text
+
+
+def test_a_late_approval_waits_for_the_newest_checked_summary(
+    client: TestClient,
+    sessions: sessionmaker[Session],
+    make_actor: MakeActor,
+    settings: Settings,
+) -> None:
+    """Owner rule of 30-Dec: out as soon as the newest version has a checked summary, also
+    after midnight; never with an earlier or unchecked one."""
+    from smriti_backend.jobs.states import JobStatus
+
+    alice = make_actor("alice")
+    cid = summarized(sessions, alice, "Late")
+    s = settings
+    zone = service._zone(s)
+    evening = datetime(2026, 12, 30, 22, 0, tzinfo=zone)
+    queue = get_job_queue()
+    add_recipient(client, alice, "team@example.org")
+    assert (
+        client.put(
+            f"/conversations/{cid}/email", json={"send": True}, headers=alice.headers
+        ).status_code
+        == 200
+    )
+
+    def ready_jobs(now: datetime) -> int:
+        with sessions.begin() as db:
+            return service.ensure_ready_sends(db, queue, s, now)
+
+    with sessions.begin() as db:
+        db.scalars(select(MeetingEmail)).one().decided_at = evening
+        # The meeting is processed again: its checked summary is an earlier version's.
+        job_id = queue.enqueue("diarize", {"conversation_id": str(cid)}, session=db)
+    mailer = FakeMailer()
+    assert ready_jobs(evening) == 0
+    service.run_evening(sessions, mailer, s, late=True)
+    service.run_evening(sessions, mailer, s)  # the 9 pm run waits too
+    assert mailer.sent == []
+    with sessions.begin() as db:
+        db.get(Job, job_id).status = JobStatus.CANCELLED
+        summary = db.scalars(select(Summary)).one()
+        checked, summary.evaluated_at = summary.evaluated_at, None
+    assert ready_jobs(evening) == 0  # not checked
+    service.run_evening(sessions, mailer, s, late=True)
+    assert mailer.sent == []
+
+    with sessions.begin() as db:
+        db.scalars(select(Summary)).one().evaluated_at = checked
+        row = db.scalars(select(MeetingEmail)).one()
+        row.decided_at = datetime(2026, 12, 30, 10, 0, tzinfo=zone)
+    assert ready_jobs(datetime(2026, 12, 30, 12, 0, tzinfo=zone)) == 0  # waits for 9 pm
+    after_midnight = datetime(2026, 12, 31, 0, 40, tzinfo=zone)
+    assert ready_jobs(after_midnight) == 1
+    assert ready_jobs(after_midnight + timedelta(minutes=1)) == 0  # one try per summary
+    service.run_evening(sessions, mailer, s, late=True)
+    assert len(mailer.sent) == 1 and "earlier version" not in mailer.sent[0].text
+    assert service.short("someone@example.org") == "som…e@example.org"
+    assert service.is_late(s, after_midnight) and not service.is_late(
+        s, datetime(2026, 12, 31, 9, 0, tzinfo=zone)
+    )
 
 
 def test_one_meeting_is_sent_now_with_no_unconfirmed_speaker(

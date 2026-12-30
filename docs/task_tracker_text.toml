@@ -36,7 +36,7 @@ p0 = [
   "4.11",                                           # transcription fallback
   "4.12", "4.13", "4.14", "4.15", "4.16", "4.17",   # open-source speech-to-text plan, speaker identification
   "5.8",                                            # development-only cloud providers
-  "12.8", "12.9", "12.10",                                   # web recorder, upload page
+  "12.8", "12.9", "12.10", "12.11",                                   # web recorder, upload page
   "13.2.5", "21.6",                                 # meeting deletion
   "14.4", "18.4", "18.6", "10.67", "14.22",                                   # accepting Smriti-set deadlines (action points)
   "14.7",                                           # light/dark mode
@@ -332,6 +332,7 @@ p0 = [
 "12.7" = { name = "30-minute recording test and a signed installer" }
 "12.8" = { name = "Record in-person meetings from the web browser", notes = "reports/2026-11-23-web-recorder.md" }
 "12.10" = { name = "The recorder keeps the screen on and says when minutes were missed", outcome = "Nobody loses part of a meeting without knowing it", notes = "reports/2026-12-30-recorder-awake.md" }
+"12.11" = { name = "Smriti warns at once when the microphone is silent or a recording stops", outcome = "Nobody loses part of a meeting without knowing it", notes = "reports/2026-12-30-continue-recording.md" }
 "12.9" = { name = "Page to upload meeting recordings", outcome = "Meeting recordings can be uploaded easily", notes = "Scope: New meeting from a file button (the upload panel on a meeting page only adds tracks to an existing meeting); reports/2026-11-25-rebaseline-pilot.md" }
 
 # Phase 13

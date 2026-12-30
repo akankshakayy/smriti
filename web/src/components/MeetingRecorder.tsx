@@ -6,6 +6,9 @@ import type { Conversation, ReceivedChunks } from "../api/types";
 import { formatBytes, formatTime, formatTimestamp } from "../lib/format";
 import { GapDetector, missedText, type Gap } from "../lib/recordingGap";
 import { gapReason, gapTimes } from "./RecordingGapsNote";
+import { holdPage } from "../lib/pageHold";
+import { MicCheck, soundAlarm, type MicState } from "../lib/recordingGuard";
+import { toast } from "../lib/toast";
 import { isPhone, ScreenAwake } from "../lib/wakeLock";
 import { ChunkUploader, type UploaderState } from "../lib/chunkUploader";
 import { ErrorAlert } from "./ui";
@@ -96,6 +99,9 @@ function InRoomRecorder({ conversation, onDone }: Props) {
   const partClosed = useRef(false);
   const lastChunk = useRef(0);
   const unsent = useRef<Gap[]>([]);
+  // 12.11: is the microphone live after every start and continue?
+  const [mic, setMic] = useState<MicState>("checking");
+  const micCheck = useRef<MicCheck | undefined>(undefined);
   const awake = useRef<ScreenAwake | undefined>(undefined);
   if (!awake.current) awake.current = new ScreenAwake(setScreenOn);
   useEffect(() => () => awake.current?.stop(), []);
@@ -149,6 +155,22 @@ function InRoomRecorder({ conversation, onDone }: Props) {
 
   useEffect(() => stopMeter, [stopMeter]);
 
+  // 12.11: another page or tab of the meeting would close the recorder: held back while
+  // it runs; if it is closed all the same, the person hears and reads it.
+  const running = phase === "recording";
+  useEffect(() => {
+    if (!running) return;
+    return holdPage(() => toast("Recording is running. Press Stop and save before leaving this page."));
+  }, [running]);
+  useEffect(
+    () => () => {
+      if (!startedAt.current) return;
+      soundAlarm();
+      toast("Recording stopped: the meeting page was closed. Open the meeting and press Continue recording.");
+    },
+    [],
+  );
+
   // Warn before the tab is closed while recording or uploading.
   useEffect(() => {
     if (phase !== "recording" && phase !== "finishing") return;
@@ -173,7 +195,13 @@ function InRoomRecorder({ conversation, onDone }: Props) {
     const context = new AudioContext();
     const analyser = context.createAnalyser();
     analyser.fftSize = 2048;
-    context.createMediaStreamSource(media).connect(analyser);
+    const source = context.createMediaStreamSource(media);
+    source.connect(analyser);
+    // For the microphone check: 170 ms at a time, so no sound falls between two looks.
+    const listener = context.createAnalyser();
+    listener.fftSize = 8192;
+    source.connect(listener);
+    const all = new Float32Array(listener.fftSize);
     setAnalyser(analyser);
     const samples = new Float32Array(analyser.fftSize);
     lastSound.current = Date.now();
@@ -197,6 +225,12 @@ function InRoomRecorder({ conversation, onDone }: Props) {
       analyser.getFloatTimeDomainData(samples);
       const rms = Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
       setLevel(Math.min(1, rms * 4));
+      if (micCheck.current && micCheck.current.state !== "live") {
+        listener.getFloatTimeDomainData(all);
+        const heard = micCheck.current.tick(at, all.reduce((most, x) => Math.max(most, Math.abs(x)), 0));
+        if (heard) setMic(heard);
+        if (heard === "silent") soundAlarm();
+      }
       const now = Date.now();
       if (rms > SILENCE_LEVEL) lastSound.current = now;
       setSilent(now - lastSound.current > SILENCE_MS);
@@ -257,6 +291,8 @@ function InRoomRecorder({ conversation, onDone }: Props) {
       detector.current = new GapDetector(Date.now(), heardMs.current);
       awake.current?.start();
       lastSound.current = Date.now();
+      micCheck.current = new MicCheck(Date.now());
+      setMic("checking");
       setElapsed(0);
       rec.start(CHUNK_MS);
       setPhase("recording");
@@ -303,14 +339,15 @@ function InRoomRecorder({ conversation, onDone }: Props) {
     stopMeter();
     noteGap(gap);
     setPhase("stopped");
+    soundAlarm();
   }
 
   /** Close what was recorded so far as one part of the meeting and record the next part
    *  (10.22). The person confirms again that everyone knows (the button says so). */
-  async function continueRecording(saved: number, type: string, since: Gap) {
+  async function continueRecording(saved: number, type: string, since: Gap, micId = deviceId) {
     setError(undefined);
     try {
-      await openMic(deviceId || undefined); // first: without a microphone nothing changes
+      await openMic(micId || undefined); // first: without a microphone nothing changes
     } catch (err) {
       setError(`The microphone could not be opened: ${(err as Error).message}`);
       return;
@@ -341,10 +378,13 @@ function InRoomRecorder({ conversation, onDone }: Props) {
     }
   }
 
-  /** From the warnings: go on after a stop, or with a microphone that gives nothing. */
-  async function goOn() {
+  /** From the warnings: go on after a stop, or with a microphone that gives nothing
+   *  (`micId`: another one the person picked). */
+  async function goOn(micId?: string) {
     const rec = recorder.current;
-    if (!rec || !openGap) return;
+    if (!rec) return;
+    // A silent microphone (12.11): nothing was heard since this part started.
+    const since: Gap = openGap ?? { start: startedAt.current || Date.now(), reason: "no_sound" };
     if (startedAt.current) {
       startedAt.current = 0;
       detector.current = undefined;
@@ -355,7 +395,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
         else rec.stop();
       });
     }
-    await continueRecording(uploader.current?.count ?? 0, rec.mimeType || mimeType.current || "audio/webm", openGap);
+    await continueRecording(uploader.current?.count ?? 0, rec.mimeType || mimeType.current || "audio/webm", since, micId);
   }
 
   async function saveStopped() {
@@ -425,7 +465,18 @@ function InRoomRecorder({ conversation, onDone }: Props) {
     }
   }
 
-  const recording = phase === "recording";
+  const recording = running;
+  const silentMic = recording && !openGap && mic === "silent";
+  // Seen in the browser's tab bar too, whatever tab is open (12.11).
+  const trouble = phase === "stopped" || (recording && Boolean(openGap)) || silentMic;
+  useEffect(() => {
+    if (!trouble) return;
+    const before = document.title;
+    document.title = "⚠ NOT RECORDING – Smriti";
+    return () => {
+      document.title = before;
+    };
+  }, [trouble]);
   const phone = isPhone();
   return (
     <section className={`clay card rise recorder${recording ? " is-recording" : ""}`} aria-label="Meeting recorder">
@@ -464,6 +515,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
             · {upload.uploaded} part{upload.uploaded === 1 ? "" : "s"} saved
             {upload.pending > 0 ? `, ${upload.pending} waiting` : ""}
             {screenOn ? " · screen stays on" : ""}
+            {mic === "live" ? " · microphone works" : mic === "checking" ? " · checking the microphone" : ""}
           </span>
         </div>
       ) : (
@@ -506,6 +558,22 @@ function InRoomRecorder({ conversation, onDone }: Props) {
           </div>
         </div>
       )}
+      {silentMic && (
+        <div className="alert" role="alert" ref={inView} style={{ marginBottom: 12 }}>
+          <AlertTriangle size={18} style={{ flexShrink: 0 }} />
+          <div>
+            <strong>The microphone is silent.</strong> Nothing has been heard since recording started. Say a few
+            words: this warning goes away as soon as there is sound. If it stays, pick another microphone below or
+            reconnect this one.
+            <div className="row" style={{ gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+              <button className="btn btn-sm btn-primary" type="button" onClick={() => void goOn()}>
+                Reconnect the microphone
+              </button>
+              <span className="faint">By continuing you confirm everyone in the room knows it is being recorded.</span>
+            </div>
+          </div>
+        </div>
+      )}
       {recording && !openGap && gaps.length > seen && (
         <div className="alert" role="alert" ref={inView} style={{ marginBottom: 12 }}>
           <AlertTriangle size={18} style={{ flexShrink: 0 }} />
@@ -530,8 +598,8 @@ function InRoomRecorder({ conversation, onDone }: Props) {
             className="select"
             aria-label="Microphone"
             value={deviceId}
-            disabled={recording || phase === "stopped" || phase === "finishing"}
-            onChange={(e) => void openMic(e.target.value)}
+            disabled={(recording && !silentMic) || phase === "stopped" || phase === "finishing"}
+            onChange={(e) => void (recording ? goOn(e.target.value) : openMic(e.target.value))}
           >
             {devices.map((d, i) => (
               <option key={d.deviceId || i} value={d.deviceId}>
@@ -568,7 +636,7 @@ function InRoomRecorder({ conversation, onDone }: Props) {
       {recording && <LiveWaveform analyser={analyser} />}
       {recording && stream.current && <VoiceStop stream={stream.current} onStop={() => void stopRef.current()} />}
 
-      {silent && recording && (
+      {silent && recording && !silentMic && (
         <div className="alert" role="alert" style={{ marginTop: 12 }}>
           <AlertTriangle size={18} /> No sound from the microphone for over a minute. Check that the right
           microphone is selected and not muted.

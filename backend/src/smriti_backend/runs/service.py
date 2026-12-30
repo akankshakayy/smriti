@@ -219,6 +219,12 @@ def request_run(
     base = current_raw_id(db, meeting.id)
     if replaces is None or base is None:
         raise RunError("no transcript yet: it is transcribed when the recording completes")
+    newest, shown = db.get(Transcript, replaces), db.get(Transcript, base)
+    unpinned = meeting.current_transcript_id is None
+    if unpinned and newest and shown and newest.audio_parts > shown.audio_parts:
+        # Audio was added and its speakers are not separated yet: keeping the version
+        # without that audio would hide it (on 30-Dec, 126 minutes).
+        base = newest.id
     if meeting.current_transcript_id is None:
         # The current version stays current until a person chooses another.
         meeting.current_transcript_id = base
