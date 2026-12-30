@@ -16,6 +16,7 @@ from smriti_backend.actions.models import ActionPoint, ActionPointAssignee
 from smriti_backend.audit.models import AuditAction, AuditLog
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import Transcript, TranscriptSegment
+from smriti_backend.jobs import Job, get_job_queue
 from smriti_backend.meeting_email import router as email_router
 from smriti_backend.meeting_email import service
 from smriti_backend.meeting_email.models import EmailSend, MeetingEmail, MeetingEmailState
@@ -510,6 +511,14 @@ def test_one_meeting_is_sent_now_with_no_unconfirmed_speaker(
     out = one_meeting.send_one(sessions, mailer, settings, now)
     assert out["reason"] == "sender_is_not_the_owner" and mailer.sent == []
     monkeypatch.setattr(settings, "smtp_from", address)
+
+    # A new version whose summary is still being written: it waits.
+    with sessions.begin() as db:
+        job = get_job_queue().enqueue("summarize", {"conversation_id": str(now)}, session=db)
+    out = one_meeting.send_one(sessions, mailer, settings, now)
+    assert out["reason"] == one_meeting.SUMMARY_NOT_READY and mailer.sent == []
+    with sessions.begin() as db:
+        db.delete(db.get(Job, job))
 
     out = one_meeting.send_one(sessions, mailer, settings, now)
     assert out["status"] == "sent" and out["left_out_unconfirmed_name"] == 1

@@ -11,6 +11,7 @@ the owner's own address. Sent once: the meeting is `sent` afterwards. The log li
 
 import json
 import logging
+import time
 import uuid
 from email.utils import parseaddr
 from typing import Any
@@ -22,18 +23,50 @@ from smriti_backend.audit.logger import record
 from smriti_backend.audit.models import AuditAction, AuditLog
 from smriti_backend.auth.models import User
 from smriti_backend.conversations.models import Conversation
+from smriti_backend.conversations.versions import current_transcript_ids
+from smriti_backend.jobs.models import Job
+from smriti_backend.jobs.states import JobStatus
 from smriti_backend.meeting_email.mailer import Mailer
 from smriti_backend.meeting_email.models import MeetingEmail, MeetingEmailState
 from smriti_backend.meeting_email.service import load_content, send_for_user
 from smriti_backend.settings import Settings
+from smriti_backend.summaries.models import Summary
 
 logger = logging.getLogger(__name__)
+
+SUMMARY_NOT_READY = "summary_not_ready"
+WAIT_MINUTES = 180
 
 
 def short(address: str) -> str:
     """Enough of an address for its owner to recognise it."""
     local, _, domain = address.partition("@")
     return f"{local[:3]}…{local[-1:]}@{domain}"
+
+
+# Until these are done for the version readers see, an e-mail would lack its summary.
+WRITING = ("screen", "summarize", "evaluate_summary", "extract_actions")
+
+
+def ready(db: Session, meeting: uuid.UUID) -> bool:
+    """The current version has a checked summary, and nothing of it is being written
+    (Re-identify speakers makes a new version that gets its own a little later)."""
+    checked = db.scalars(
+        select(Summary.id).where(
+            Summary.conversation_id == meeting,
+            Summary.transcript_id.in_(current_transcript_ids()),
+            Summary.replaced_at.is_(None),
+            Summary.evaluated_at.is_not(None),
+        )
+    ).first()
+    writing = db.scalars(
+        select(Job.id).where(
+            Job.conversation_id == meeting,
+            Job.stage.in_(WRITING),
+            Job.status.in_([JobStatus.PENDING, JobStatus.RUNNING]),
+        )
+    ).first()
+    return checked is not None and writing is None
 
 
 def send_one(
@@ -51,6 +84,8 @@ def send_one(
         sender = parseaddr(settings.smtp_from or settings.smtp_username or "")[1]
         if not owner.email or sender.casefold() != owner.email.casefold():
             return {"status": "not_sent", "reason": "sender_is_not_the_owner"}
+        if not ready(db, meeting):
+            return {"status": "not_sent", "reason": SUMMARY_NOT_READY}
         content = load_content(db, owner, meeting)
         if content is None or not content.items:
             return {"status": "not_sent", "reason": "nothing_to_send"}
@@ -80,7 +115,13 @@ def send_one(
 
 def run_send(sessions: sessionmaker[Session], mailer: Mailer | None, settings: Settings) -> None:
     if value := (settings.ops_send_meeting_email or "").strip():
-        out = send_one(sessions, mailer, settings, uuid.UUID(value))
+        for minute in range(WAIT_MINUTES + 1):
+            out = send_one(sessions, mailer, settings, uuid.UUID(value))
+            if out.get("reason") != SUMMARY_NOT_READY or minute == WAIT_MINUTES:
+                break
+            if minute == 0:
+                logger.info("MEETING EMAIL NOW waits for the summary of the newest version")
+            time.sleep(60)
         logger.info("MEETING EMAIL NOW %s", json.dumps(out, ensure_ascii=False))
 
 
