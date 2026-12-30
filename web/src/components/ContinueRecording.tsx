@@ -44,7 +44,7 @@ export function ContinueRecording({ conversation, tracks, isOwner, canEdit, onCh
   if (!open) {
     if (!isOwner) return null;
     return (
-      <section className="clay card rise" aria-label="Continue recording">
+      <section className="clay card" aria-label="Continue recording">
         <div className="row" style={{ flexWrap: "wrap", gap: 12 }}>
           <div style={{ minWidth: 0, flex: "1 1 260px" }}>
             <div style={{ fontWeight: 850 }}>Recording stopped too early?</div>

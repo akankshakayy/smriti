@@ -99,6 +99,9 @@ export function ConversationPage() {
   const [downloadsOpen, setDownloadsOpen] = useState(false);
   // Run again (10.62): bumped when a run is asked for, so the versions list reloads.
   const [runsKey, setRunsKey] = useState(0);
+  // Tabs fade in only when switched: on the first load a fade starts the page invisible
+  // and delays its first content (the 2.5 s first-load budget, 14.19).
+  const [tabChanged, setTabChanged] = useState(false);
   const reloadAll = useCallback(async () => {
     setSpeakerEdits(undefined);
     await Promise.all([
@@ -246,15 +249,18 @@ export function ConversationPage() {
       : [];
   const asked = params.get("tab") as MeetingTab | null;
   const tab: MeetingTab = asked && tabs.some((t) => t.key === asked) ? asked : "transcript";
-  const setTab = (next: MeetingTab) => setParams(
-    (prev) => {
-      const out = new URLSearchParams(prev);
-      if (next === "transcript") out.delete("tab");
-      else out.set("tab", next);
-      return out;
-    },
-    { replace: true },
-  );
+  const setTab = (next: MeetingTab) => {
+    setTabChanged(true);
+    setParams(
+      (prev) => {
+        const out = new URLSearchParams(prev);
+        if (next === "transcript") out.delete("tab");
+        else out.set("tab", next);
+        return out;
+      },
+      { replace: true },
+    );
+  };
   const online = c.meeting_type === "online";
   const trackList = tracks.data ?? [];
   const summaryProps = {
@@ -363,7 +369,7 @@ export function ConversationPage() {
       {tabs.length > 1 && <MeetingTabs tabs={tabs} current={tab} onChange={setTab} />}
 
       <div className="detail">
-        <div className="stack tab-enter" key={tab} style={{ gap: 20, minWidth: 0 }}>
+        <div className={tabChanged ? "stack tab-enter" : "stack"} key={tab} style={{ gap: 20, minWidth: 0 }}>
           {tab === "transcript" && (
             <>
               {status !== "awaiting_audio" && (
